@@ -112,49 +112,83 @@ test "clicking elsewhere keeps the new name, and clicking in it goes on" {
     assert window.app.chats.orders[window.app.chats.orders.len() - 1] == .Rename { chat: 1, name: "Owls" }
 }
 
-test "the trash asks before it deletes, also when it is double clicked" {
+priv fn in_left(name: str) -> ui.Id { ui.key("window").child("panes").child("left").child(name) }
+
+test "the check settles a chat, and only the shelf deletes" {
     let window = window(.Quiet)
-    let trash = row(1).child("end").child("trash")
-    assert window.scene.rect_of(trash) is .None
+    let check = row(1).child("inside").child("title").child("settle")
+    assert window.scene.rect_of(check) is .None
     window.click(row(1))
-    let .Some(at) = window.scene.rect_of(trash) else { return }
+    window.click(check)
+    assert window.app.chats.orders == [.Open(1), .Settle(1)]
+    window.app.chats.orders.clear()
+    window.app.chats.all[0].settled = 5
+    window.redraw()
+    assert window.scene.rect_of(row(1)) is .None
+    window.click(in_left("settled"))
+    assert window.app.chats.shelf_open
+    let settled = in_left("shelf").index(1)
+    let trash = settled.child("inside").child("trash")
+    window.point_at(settled)
+    let at = window.scene.rect_of(trash) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     for _ in 0..2 {
-        window.click_at(at.x + 4.0, at.y + 4.0)
-        assert window.app.chats.deleting == .Some(1)
+        window.click_at(at.x + at.w - 4.0, at.y + 8.0)
+        assert window.app.chats.deleting == .Some(.One(1))
     }
     window.click(trash)
-    assert window.app.chats.orders == [.Open(1), .Delete(1)]
+    assert window.app.chats.orders == [.Delete(1)]
 }
 
-test "leaving the trash keeps the chat" {
+test "leaving the trash keeps the chats" {
     let window = window(.Quiet)
-    let trash = row(1).child("end").child("trash")
-    window.click(row(1))
-    window.click(trash)
+    window.app.chats.all[0].settled = 5
+    window.redraw()
+    window.point_at(in_left("settled"))
+    window.click(in_left("settled").child("inside").child("trash"))
+    assert window.app.chats.deleting == .Some(.Settled)
     window.input(.Move { x: 700.0, y: 200.0 })
     assert window.app.chats.deleting == .None
 }
 
-test "a model and how long it thinks are chosen from their lists" {
+test "a settled chat comes back when it is opened" {
+    let window = window(.Quiet)
+    window.app.chats.all[0].settled = 5
+    window.redraw()
+    window.click(in_left("settled"))
+    window.click(in_left("shelf").index(1))
+    assert window.app.chats.orders == [.Open(1)]
+}
+
+test "a model and how long it thinks are chosen in one panel" {
     let window = window(.Quiet)
     let owl = engine.Model { id: "owl", name: "Owl", levels: [engine.Level { id: "low" }, engine.Level { id: "high" }], usual: "low" }
     let wren = engine.Model { id: "wren", name: "Wren", levels: [engine.Level { id: "low" }], usual: "low" }
     window.app.chats.models = [owl, wren]
     window.app.chats.usual = engine.Choice { model: "owl", level: "low" }
     window.redraw()
-    let panel = ui.key("window").child("panes").child("main").child("chat").child("write").child("composer").child("list").child("panel")
-    window.click(card().child("tools").child("level"))
-    assert window.app.chats.picker == .Some(.Level)
-    window.click(panel.child("high"))
-    assert window.app.chats.picker == .None
-    assert window.app.chats.orders == [.Choose { chat: 2, choice: engine.Choice { model: "owl", level: "high" } }]
-    window.click(card().child("tools").child("model"))
+    let picker = card().child("tools").child("picker")
+    let panel = picker.child("above").child("panel")
+    let assert .Some(closed) = window.scene.rect_of(picker.child("choice"))
+    window.click(picker.child("choice"))
+    assert window.app.chats.picking
+    // The panel lies over the button and doesn't move it.
+    assert window.scene.rect_of(picker.child("choice")) is .Some(open) && open.x == closed.x && open.y == closed.y
+    assert window.scene.rect_of(panel) is .Some(over) && over.x + over.w == closed.x + closed.w && over.y + over.h <= closed.y
+    window.click(panel.child("models").child("all").child("wren"))
+    assert window.app.chats.picking
+    window.click(panel.child("levels").child("all").child("high"))
+    assert !window.app.chats.picking
+    assert window.app.chats.orders == [
+        .Choose { chat: 2, choice: engine.Choice { model: "wren", level: "low" } }
+        .Choose { chat: 2, choice: engine.Choice { model: "owl", level: "high" } }
+    ]
+    window.click(picker.child("choice"))
     window.input(.Key { key: .Escape, mods: ui.Mods {} })
-    assert window.app.chats.picker == .None
-    window.click(card().child("tools").child("model"))
+    assert !window.app.chats.picking
+    window.click(picker.child("choice"))
     window.click_at(700.0, 100.0)
-    assert window.app.chats.picker == .None
-    assert window.app.chats.orders.len() == 1
+    assert !window.app.chats.picking
+    assert window.app.chats.orders.len() == 2
 }
 
 test "after a rename the box to write in has the keys, and shortcuts still work there" {

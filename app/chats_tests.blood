@@ -69,16 +69,41 @@ test "a model that can't think that long gets its own usual level" {
     let chats = two_chats(.Quiet)
     let levels: Vec<engine.Level> = [engine.Level { id: "low" }]
     hear(mut chats, .Models { all: [engine.Model { id: "wren", name: "Wren", levels, usual: "low" }], usual: engine.Choice { model: "owl", level: "ultra" } })
-    assert chats.choice() == engine.Choice { model: "owl", level: "ultra" }
+    assert chats.choice(2) == engine.Choice { model: "owl", level: "ultra" }
     tell(mut chats, .ChooseModel("wren"))
     assert chats.orders == [.Choose { chat: 2, choice: engine.Choice { model: "wren", level: "low" } }]
 }
 
-test "deleting the open chat opens another, and an empty one goes at once" {
+test "settling the open chat opens another" {
     let chats = two_chats(.Quiet)
-    hear(mut chats, .Chats([engine.Chat { id: 1, name: "Owls" }, engine.Chat { id: 2 }]))
-    tell(mut chats, .Delete(2))
-    assert chats.orders == [.Delete(2), .OpenLast]
+    tell(mut chats, .Settle(1))
+    tell(mut chats, .Settle(2))
+    assert chats.orders == [.Settle(1), .Settle(2), .OpenLast]
+}
+
+test "the shelf has the last one first, and is emptied when asked twice" {
+    let chats = two_chats(.Quiet)
+    hear(mut chats, .Chats([engine.Chat { id: 1, settled: 20 }, engine.Chat { id: 2 }, engine.Chat { id: 3, settled: 10 }]))
+    assert [chat.id for chat in chats.settled()] == [1, 3]
+    assert [chat.id for chat in chats.active()] == [2]
+    tell(mut chats, .Delete(.Settled))
+    assert chats.orders.is_empty()
+    tell(mut chats, .Delete(.Settled))
+    assert chats.orders == [.Delete(1), .Delete(3)]
+}
+
+test "a chat that was answered meanwhile says so until it is opened" {
+    let chats = two_chats(.Answering)
+    hear(mut chats, .Opened { chat: 1, messages: [] })
+    hear(mut chats, .Chats([engine.Chat { id: 1, name: "Owls" }, engine.Chat { id: 2, name: "Bears" }]))
+    assert chats.unseen == [2]
+    hear(mut chats, .Opened { chat: 2, messages: [] })
+    assert chats.unseen.is_empty()
+}
+
+test "an age is short" {
+    assert age(0, 1000) == ""
+    assert [age(1_000_000 - ago, 1_000_000) for ago in [-9i64, 59, 60, 3600, 86_399, 200_000]] == ["now", "now", "1m", "1h", "23h", "2d"]
 }
 
 test "copying and cutting ask for the clipboard" {

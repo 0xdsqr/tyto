@@ -40,7 +40,7 @@ let
     dontInstall = true;
     dontFixup = true;
     outputHashMode = "recursive";
-    outputHash = "sha256-3EugTCznZjOBe4QwYZrAzQ3Do/id2fAgDZSyJqj7HFs=";
+    outputHash = "sha256-dpH4RarMmXxybjqHEhgBrCK0IzDaK5t+mNE23oUKC4A=";
   };
 
   infoPlist = builtins.toFile "Info.plist" (
@@ -67,6 +67,7 @@ stdenv.mkDerivation {
       ../../app
       ../../blood-lint.json
       ../../docs/assets/icon.svg
+      ../../docs/credits.md
       ../../libs
       ../../package.lock
       ../../workspace.blood
@@ -115,6 +116,7 @@ stdenv.mkDerivation {
     install -Dm644 ${infoPlist} "$contents/Info.plist"
     install -Dm644 Tyto.icns "$contents/Resources/Tyto.icns"
     install -Dm644 -t "$contents/Resources/Licenses/blood" ${blood}/share/licenses/blood/*
+    install -Dm644 docs/credits.md "$contents/Resources/Licenses/credits.md"
     # Not a link: macOS only sees the app around the program when it is run from inside it.
     makeWrapper "$contents/MacOS/tyto" "$out/bin/tyto"
     runHook postInstall

@@ -10,13 +10,19 @@ pub struct Chats {
     /// The chat whose name is being changed, and the new name.
     pub renaming: Option<u64> = .None
     pub name: ui.TextField = ui.TextField {}
-    /// The chat whose trash was clicked once. The second click deletes it.
-    pub deleting: Option<u64> = .None
+    /// What the trash was clicked for once. The second click deletes it.
+    pub deleting: Option<tyto.Deletion> = .None
+    /// Whether the settled chats show.
+    pub shelf_open: bool = false
+    /// Chats that were answered while another was open.
+    pub unseen: Vec<u64> = []
+    /// The time in seconds since 1970, to the minute, to say how long ago chats were used.
+    pub now: i64 = 0
     /// What can answer, and what does in a chat that didn't choose.
     pub models: Vec<engine.Model> = []
     pub usual: engine.Choice = engine.Choice {}
-    /// The list that is open over the box to write in.
-    pub picker: Option<tyto.Picker> = .None
+    /// Whether the panel to choose from is open.
+    pub picking: bool = false
     /// Why chats aren't being saved.
     pub unsaved: Option<str> = .None
     /// What the engine is to do, which `main` hands over.
@@ -26,7 +32,11 @@ pub struct Chats {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Picker { Model, Level }
+pub enum Deletion {
+    One(u64)
+    /// Everything that is settled.
+    Settled
+}
 
 @derive(Eq, Show)
 pub enum ClipboardWish {
@@ -60,11 +70,14 @@ pub enum ChatMsg {
     /// Like `SaveName`, when something else was clicked, which has the focus now.
     LeaveName
     CancelName
-    Delete(u64)
-    KeepChat
+    Settle(u64)
+    ToggleShelf
+    Delete(tyto.Deletion)
+    KeepChats
+    Clock(i64)
     EditDraft(tyto.EditorChange)
     Paste(str)
-    Pick(Option<tyto.Picker>)
+    Pick(bool)
     ChooseModel(str)
     ChooseLevel(str)
     Send
@@ -87,7 +100,7 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
         }
         .Open(id) => {
             chats.save_name()
-            if chats.open.id != id { chats.orders.push(.Open(id)) }
+            if chats.open.id != id || chats.is_settled(id) { chats.orders.push(.Open(id)) }
         }
         .Rename(id) => {
             let .Some(chat) = chats.find(id) else { return }
@@ -106,8 +119,15 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
             chats.renaming = .None
             cmds.focus(tyto.message_field())
         }
-        .Delete(id) => chats.delete(id)
-        .KeepChat => chats.deleting = .None
+        .Settle(id) => {
+            chats.save_name()
+            chats.orders.push(.Settle(id))
+            if chats.open.id == id { chats.orders.push(.OpenLast) }
+        }
+        .ToggleShelf => chats.shelf_open = !chats.shelf_open
+        .Delete(what) => chats.delete(what)
+        .KeepChats => chats.deleting = .None
+        .Clock(now) => chats.now = now
         .EditDraft(change) => {
             chats.draft.apply(change)
             match change {
@@ -122,17 +142,22 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
             }
         }
         .Paste(text) => chats.draft.insert(text)
-        .Pick(picker) => {
-            chats.picker = picker
-            if picker is .None { cmds.focus(tyto.message_field()) }
+        .Pick(picking) => {
+            chats.picking = picking
+            if !picking { cmds.focus(tyto.message_field()) }
         }
         .ChooseModel(id) => {
             let .Some(model) = chats.models.find({ model => model.id == id }) else { return }
             // The level stays, if this model has it.
-            let now = chats.choice().level
-            chats.choose(id, if model.levels.any({ level => level.id == now }) { now } else { model.usual.clone() }, mut cmds)
+            let now = chats.choice(chats.open.id).level
+            // The panel stays open to choose that next.
+            chats.choose(id, if model.levels.any({ level => level.id == now }) { now } else { model.usual.clone() })
         }
-        .ChooseLevel(level) => chats.choose(chats.choice().model, level, mut cmds)
+        .ChooseLevel(level) => {
+            chats.choose(chats.choice(chats.open.id).model, level)
+            chats.picking = false
+            cmds.focus(tyto.message_field())
+        }
         .Send => {
             let (chat, text) = (chats.open.id, chats.draft.text())
             // The message stays in the box while an answer is coming.
@@ -154,32 +179,49 @@ pub fn Chats.is_answering(chats: tyto.Chats, id: u64) -> bool {
     if chats.find(id) is .Some(chat) { chat.state == .Answering } else { false }
 }
 
-/// What answers in the open chat, with the usual filled in.
-pub fn Chats.choice(chats: tyto.Chats) -> engine.Choice {
-    let own = if chats.find(chats.open.id) is .Some(chat) { chat.choice } else { engine.Choice {} }
+/// What answers in a chat, with the usual filled in.
+pub fn Chats.choice(chats: tyto.Chats, id: u64) -> engine.Choice {
+    let own = if chats.find(id) is .Some(chat) { chat.choice } else { engine.Choice {} }
     if own.model == "" { return engine.Choice { model: chats.usual.model.clone(), level: if own.level == "" { chats.usual.level.clone() } else { own.level.clone() } } }
     if own.level != "" { return own.clone() }
     let level = if chats.models.find({ model => model.id == own.model }) is .Some(model) { model.usual.clone() } else { "" }
     engine.Choice { model: own.model.clone(), level }
 }
 
-priv fn Chats.choose(mut chats: tyto.Chats, model: str, level: str, mut cmds: ui.Cmds<tyto.Msg>) {
+priv fn Chats.choose(mut chats: tyto.Chats, model: str, level: str) {
     chats.orders.push(.Choose { chat: chats.open.id, choice: engine.Choice { model: model.clone(), level: level.clone() } })
-    chats.picker = .None
-    cmds.focus(tyto.message_field())
 }
 
-/// Asks first, unless there is nothing in it.
-priv fn Chats.delete(mut chats: tyto.Chats, id: u64) {
-    let .Some(chat) = chats.find(id) else { return }
-    let empty = chat.name == "" && chat.thread == ""
-    if !empty && chats.deleting != .Some(id) {
-        chats.deleting = .Some(id)
+/// Asks first. Only settled chats can be deleted, so an open one never is.
+priv fn Chats.delete(mut chats: tyto.Chats, what: tyto.Deletion) {
+    if chats.deleting != .Some(what) {
+        chats.deleting = .Some(what)
         return
     }
     chats.deleting = .None
-    chats.orders.push(.Delete(id))
-    if chats.open.id == id { chats.orders.push(.OpenLast) }
+    match what {
+        .One(id) => chats.orders.push(.Delete(id))
+        .Settled => for chat in chats.settled() { chats.orders.push(.Delete(chat.id)) }
+    }
+}
+
+/// The chats that aren't settled, the newest first.
+pub fn Chats.active(chats: tyto.Chats) -> Vec<engine.Chat> {
+    let active = [chat.clone() for chat in chats.all if chat.settled == 0]
+    active.reverse()
+    active
+}
+
+/// The settled chats, the last one first.
+pub fn Chats.settled(chats: tyto.Chats) -> Vec<engine.Chat> {
+    let settled = [chat.clone() for chat in chats.all if chat.settled != 0]
+    settled.sort_by_key({ chat => chat.settled })
+    settled.reverse()
+    settled
+}
+
+pub fn Chats.is_settled(chats: tyto.Chats, id: u64) -> bool {
+    if chats.find(id) is .Some(chat) { chat.settled != 0 } else { false }
 }
 
 /// Keeps the name that is being typed, if there is one.
@@ -190,9 +232,15 @@ priv fn Chats.save_name(mut chats: tyto.Chats) {
 
 priv fn Chats.hear(mut chats: tyto.Chats, move news: engine.News, mut cmds: ui.Cmds<tyto.Msg>) {
     match move news {
-        .Chats(all) => chats.all = all
+        .Chats(all) => {
+            for chat in all {
+                if chat.state == .Quiet && chat.id != chats.open.id && chats.is_answering(chat.id) { chats.unseen.push(chat.id) }
+            }
+            chats.all = all
+        }
         .Opened { chat, messages } => {
-            chats.picker = .None
+            chats.picking = false
+            chats.unseen.retain({ unseen => unseen != chat })
             chats.open = tyto.OpenChat { id: chat, messages: [tyto.show_message(message) for message in messages] }
             cmds.focus(tyto.message_field())
         }

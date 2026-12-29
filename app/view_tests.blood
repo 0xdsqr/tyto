@@ -43,6 +43,10 @@ pub fn Window.click(mut w: Window, id: ui.Id) {
     w.click_at(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
 }
 
+pub fn Window.point_at(mut w: Window, id: ui.Id) {
+    if w.scene.rect_of(id) is .Some(rect) { w.input(.Move { x: rect.x + rect.w / 2.0, y: rect.y + rect.h / 2.0 }) }
+}
+
 pub fn Window.click_at(mut w: Window, x: f32, y: f32) {
     w.input(.Move { x, y })
     w.input(.Down { x, y })

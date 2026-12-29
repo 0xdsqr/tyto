@@ -6,14 +6,14 @@ Tyto is one window for terminals and coding agents. It runs the agents you alrea
 
 ## What works today
 
-You can chat with Codex, choose its model and how long it thinks, keep several chats, rename or delete them, and come back to them after you quit.
+You can chat with Codex, choose its model and how long it thinks, keep several chats and rename them, settle the ones that are done, and come back to them after you quit. Opening a settled chat takes it back, and only settled chats can be deleted.
 
 ```mermaid
 flowchart LR
   subgraph app[Tyto]
     window["<b>Window</b><br><code>app/</code>"]
     engine["<b>Engine</b><br><code>libs/engine</code>"]
-    window -- "Open, New, Rename, Delete,<br>Choose, Say, Stop" --> engine
+    window -- "Open, New, Rename, Settle,<br>Delete, Choose, Say, Stop" --> engine
     engine -- "Models, Chats, Opened,<br>Added, More, Finished" --> window
   end
   engine --- db[("tyto.db")]

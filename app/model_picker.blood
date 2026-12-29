@@ -1,12 +1,11 @@
 /// Chooses the model that answers in a chat, and how long it thinks.
 namespace tyto
 
-priv const PANEL_W: f32 = 390.0
-priv const PANEL_PAD: f32 = 6.0
-priv const PANEL_GAP: f32 = 8.0
-priv const PANEL_H_MAX: f32 = 440.0
-priv const PANEL_H_MIN: f32 = 100.0
-priv const CHOICE_H: f32 = 44.0
+priv const MODELS_W: f32 = 186.0
+priv const LEVELS_W: f32 = 144.0
+priv const PANEL_PAD: f32 = 5.0
+priv const HEAD_H: f32 = 28.0
+priv const CHOICE_H: f32 = 30.0
 
 /// "GPT-6.3-Astra" as "GPT-6.3 Astra".
 pub fn model_name(name: str) -> str {
@@ -29,74 +28,62 @@ pub fn level_name(id: str) -> str {
     }
 }
 
-/// What the open chat uses, each a button that opens its list.
-pub fn picker_buttons(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, look: tyto.Palette) {
-    // Until Codex says what there is, there is nothing to choose.
-    if chats.models.is_empty() { return }
-    let choice = chats.choice()
-    let model = chats.models.find({ model => model.id == choice.model })
-    let name = if model is .Some(model) { model_name(model.name) } else if choice.model == "" { "Model" } else { model_name(choice.model) }
-    picker_button(mut v, "model", "Model", name, chats.picker == .Some(.Model), look.text, look, .Model)
-    if model is .Some(model) && !model.levels.is_empty() {
-        picker_button(mut v, "level", "Thinking", if choice.level == "" { "Thinking" } else { level_name(choice.level) }, chats.picker == .Some(.Level), look.quiet, look, .Level)
-    }
+/// What a chat uses, to show: a model, and how long it thinks, or "" if it has no choice of that.
+pub fn choice_names(chats: tyto.Chats, chat: u64) -> (str, str) {
+    let choice = chats.choice(chat)
+    let .Some(model) = chats.models.find({ model => model.id == choice.model }) else { return ("Codex", "") }
+    (model_name(model.name), if model.levels.is_empty() { "" } else { level_name(choice.level) })
 }
 
-priv fn picker_button(mut v: ui.View<tyto.Msg>, key: str, label: str, name: str, open: bool, ink: ui.Color, look: tyto.Palette, picker: tyto.Picker) {
+/// Shows what answers in the open chat, and opens the panel to choose from. The panel stands on it, and
+/// takes no room.
+pub fn model_picker(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, look: tyto.Palette) {
+    // Until Codex says what there is, there is nothing to choose.
+    if chats.models.is_empty() { return }
+    let (model, level) = choice_names(chats, chats.open.id)
     let font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
-    let width = v.measure_text(name, font).ceil() + 34.0
-    v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(30.0) }) { mut v =>
-        let button = v.style(ui.Style {
-            radius: 9.0
-            bg: .Some(if open { look.on } else { ui.Color.clear() })
-            hover_bg: .Some(look.on)
-            pressed_bg: .Some(look.on)
-            focus_for: v.scope_id().child("button")
-        })
-        v.button_box("button", "", .Fill, .Fill, button, .Chat(.Pick(if open { .None } else { .Some(picker) })))
-        v.describe_label("${label}: ${name}")
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 5.0, pad: ui.Insets { left: 10.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
-            v.decorative()
-            v.text_box("name", name, .Fill, .Hug, v.style(ui.Style { font, color: .Some(ink) }))
-            v.system_symbol("icon", "chevron.down", 10.0, 9.0, ui.FACE_SEMIBOLD, .Color { color: look.quiet })
+    let lit = chats.picking || v.hover_within(v.scope_id().child("picker"))
+    v.col("picker", ui.Box { w: .Hug, align: .End }) { mut v =>
+        if chats.picking { panel(mut v, chats, look) }
+        v.stack("choice", ui.Box { w: .Hug, h: .Fixed(30.0) }) { mut v =>
+            let button = v.style(ui.Style { radius: 9.0, bg: .Some(if lit { look.on } else { ui.Color.clear() }), focus_for: v.scope_id().child("button") })
+            v.button_box("button", "", .Fill, .Fill, button, .Chat(.Pick(!chats.picking)))
+            v.describe_label("Model: ${model}. Thinking: ${level}")
+            v.row("inside", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+                v.decorative()
+                tyto.codex_mark(mut v, 15.0, look)
+                v.text_box("model", model, .Hug, .Hug, v.style(ui.Style { font, color: .Some(look.text) }))
+                if level != "" { v.text_box("level", level, .Hug, .Hug, v.style(ui.Style { font, color: .Some(look.quiet) })) }
+                v.system_symbol("icon", "chevron.down", 10.0, 9.0, ui.FACE_SEMIBOLD, .Color { color: look.quiet })
+            }
         }
     }
 }
 
-/// Lies under the open list and over everything else, so that a click elsewhere closes it.
+/// Lies under the open panel and over everything else, so that a click elsewhere closes it.
 pub fn picker_backdrop(mut v: ui.View<tyto.Msg>) {
     v.stack("backdrop", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         v.rect("close", ui.Box.fill())
-        v.on_click(.Chat(.Pick(.None)))
+        v.on_click(.Chat(.Pick(false)))
         v.decorative()
     }
 }
 
-/// Where a list opens, seen from the box to write in.
-@derive(Copy, Eq)
-pub enum PanelSide { Above, Below }
-
-/// The open list. It lies over what is there, and takes no room.
-pub fn picker_panel(mut v: ui.View<tyto.Msg>, picker: tyto.Picker, side: tyto.PanelSide, chats: tyto.Chats, look: tyto.Palette) {
-    let choice = chats.choice()
-    let rows: Vec<(str, str, str, bool)> = match picker {
-        .Model => [(model.id.clone(), model_name(model.name), model.about.clone(), model.id == choice.model) for model in chats.models]
-        .Level => if chats.models.find({ model => model.id == choice.model }) is .Some(model) {
-            [(level.id.clone(), level_name(level.id), level.about.clone(), level.id == choice.level) for level in model.levels]
-        } else { [] }
-    }
-    // What the window leaves over the box, or under it when it is in the middle.
-    let room = match side {
-        .Above => v.height() * 0.5
-        .Below => v.height() * 0.5 - 110.0
-    }
-    let height = std.num.min(rows.len().to_f32() * CHOICE_H + 2.0 * PANEL_PAD, std.num.clamp(room, PANEL_H_MIN, PANEL_H_MAX))
-    v.col("list", ui.Box { h: .Fixed(0.0), align: .End, justify: if side == .Above { .End } else { .Start } }) { mut v =>
-        if side == .Below { v.spacer("above", .Fixed(1.0), .Fixed(PANEL_GAP)) }
-        let panel = v.style(ui.Style {
+/// The models, and beside them how long the chosen one can think.
+priv fn panel(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, look: tyto.Palette) {
+    let choice = chats.choice(chats.open.id)
+    let models: Vec<Entry> = [Entry { id: model.id.clone(), name: model_name(model.name), about: model.about.clone(), on: model.id == choice.model } for model in chats.models]
+    let levels: Vec<Entry> = if chats.models.find({ model => model.id == choice.model }) is .Some(model) {
+        [Entry { id: level.id.clone(), name: level_name(level.id), about: level.about.clone(), on: level.id == choice.level } for level in model.levels]
+    } else { [] }
+    let rows = std.num.max(models.len(), levels.len()).to_f32()
+    // What the window leaves over the button, also when that is in the middle of an empty chat.
+    let height = std.num.min(rows * CHOICE_H + HEAD_H, v.height() * 0.45 + 50.0)
+    v.col("above", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0), align: .End, justify: .End }) { mut v =>
+        let ground = v.style(ui.Style {
             overlay: true
             clip_children: true
-            radius: 14.0
+            radius: 13.0
             bg: .Some(look.raised)
             border_w: 1.0
             border: .Some(look.line)
@@ -104,39 +91,39 @@ pub fn picker_panel(mut v: ui.View<tyto.Msg>, picker: tyto.Picker, side: tyto.Pa
             shadow_dy: 10.0
             shadow_alpha: 0.28
         })
-        v.scroll("panel", ui.Box { style: panel, w: .Fixed(PANEL_W), h: .Fixed(height), pad: ui.Insets.all(PANEL_PAD) }) { mut v =>
-            v.key(.Escape, ui.Mods {}, .Chat(.Pick(.None)))
-            for (id, name, about, on) in rows {
-                let msg: tyto.ChatMsg = match picker {
-                    .Model => .ChooseModel(id.clone())
-                    .Level => .ChooseLevel(id.clone())
-                }
-                picker_row(mut v, id, name, about, on, look, .Chat(move msg))
+        let width = MODELS_W + (if levels.is_empty() { 0.0 } else { LEVELS_W + 1.0 }) + 2.0 * PANEL_PAD
+        v.row("panel", ui.Box { style: ground, w: .Fixed(width), h: .Fixed(height + 2.0 * PANEL_PAD), pad: ui.Insets.all(PANEL_PAD) }) { mut v =>
+            v.key(.Escape, ui.Mods {}, .Chat(.Pick(false)))
+            entries(mut v, "models", "Model", models, MODELS_W, look) { id => .Chat(.ChooseModel(id.clone())) }
+            if !levels.is_empty() {
+                tyto.line_v(mut v, "line", look)
+                entries(mut v, "levels", "Thinking", levels, LEVELS_W, look) { id => .Chat(.ChooseLevel(id.clone())) }
             }
         }
-        if side == .Above { v.spacer("below", .Fixed(1.0), .Fixed(PANEL_GAP)) }
+        v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
     }
 }
 
-priv fn picker_row(mut v: ui.View<tyto.Msg>, id: str, name: str, about: str, on: bool, look: tyto.Palette, move msg: tyto.Msg) {
-    v.stack(id, ui.Box { h: .Fixed(CHOICE_H) }) { mut v =>
-        let button = v.style(ui.Style {
-            radius: 9.0
-            bg: .Some(ui.Color.clear())
-            hover_bg: .Some(look.on)
-            pressed_bg: .Some(look.on)
-            focus_for: v.scope_id().child("button")
-        })
-        v.button_box("button", "", .Fill, .Fill, button, move msg)
-        v.describe_label("${name}. ${about}")
-        if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-            v.decorative()
-            v.col("words", ui.Box { gap: 1.0 }) { mut v =>
-                tyto.words(mut v, "name", name, 13.0, ui.FACE_MEDIUM, look.text)
-                if about != "" { tyto.one_line(mut v, "about", about, 12.0, ui.FACE_REGULAR, look.quiet, PANEL_W - 2.0 * PANEL_PAD - 20.0 - 24.0) }
+/// A line to choose.
+priv struct Entry { id: str, name: str, about: str, on: bool }
+
+priv fn entries(mut v: ui.View<tyto.Msg>, key: str, title: str, all: Vec<Entry>, width: f32, look: tyto.Palette, choose: |str| -> tyto.Msg) {
+    v.col(key, ui.Box { w: .Fixed(width), h: .Fill, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(HEAD_H), align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => tyto.words(mut v, "title", title, 12.0, ui.FACE_MEDIUM, look.quiet) }
+        v.scroll("all", ui.Box { h: .Fill }) { mut v =>
+            for entry in all {
+                v.stack(entry.id, ui.Box { h: .Fixed(CHOICE_H) }) { mut v =>
+                    let button = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(look.on), pressed_bg: .Some(look.on), focus_for: v.scope_id().child("button") })
+                    v.button_box("button", "", .Fill, .Fill, button, choose(entry.id))
+                    v.describe_label("${entry.name}. ${entry.about}")
+                    if entry.on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+                    v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+                        v.decorative()
+                        tyto.words(mut v, "name", entry.name, 13.0, if entry.on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, look.text)
+                        if entry.on { v.system_symbol("icon", "checkmark", 14.0, 11.0, ui.FACE_SEMIBOLD, .Color { color: look.accent }) }
+                    }
+                }
             }
-            if on { v.system_symbol("icon", "checkmark", 16.0, 12.0, ui.FACE_SEMIBOLD, .Color { color: look.accent }) }
         }
     }
 }

@@ -12,6 +12,7 @@ pub struct App {
     pub recorder: tyto.Recorder = tyto.Recorder {}
     /// The theme of macOS.
     pub system: tyto.Theme = .Dark
+    pub codex_mark: tyto.CodexMark = tyto.CodexMark {}
 }
 
 /// What the window shows. The settings take all of it, with their sections in the left sidebar.
@@ -43,6 +44,18 @@ pub enum Msg {
     SystemTheme(tyto.Theme)
 }
 
+/// The colours to draw with, and the images in them.
+pub fn App.palette(app: tyto.App) -> tyto.Palette {
+    let theme = app.theme()
+    tyto.Palette {
+        codex: match theme {
+            .Light => app.codex_mark.light
+            .Dark => app.codex_mark.dark
+        }
+        ..theme.palette()
+    }
+}
+
 /// The theme to draw with.
 pub fn App.theme(app: tyto.App) -> tyto.Theme { app.settings.theme.theme(app.system) }
 
@@ -68,7 +81,7 @@ pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut cmds: ui.Cmds<tyto.Msg>
             app.recorder = tyto.Recorder {}
             app.chats.draft.apply(.Point(false))
             app.chats.draft.apply(.Focus(false))
-            app.chats.picker = .None
+            app.chats.picking = false
         }
         .Chat(chat) => app.chats.update(chat.clone(), mut cmds)
         .ZoomIn => app.settings.zoom = app.settings.zoom.larger()

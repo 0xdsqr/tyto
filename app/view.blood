@@ -19,12 +19,12 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
         .Chats => tyto.fit_sidebars(shown_width("left", left, mut v), shown_width("right", right, mut v), v.width())
         .Settings(_) => (std.num.min(left.width, v.width() / 2.0), 0.0)
     }
-    let look = app.theme().palette()
+    let look = app.palette()
     let lines: f32 = (if left_w > 0.0 { 1.0 } else { 0.0 }) + (if right_w > 0.0 { 1.0 } else { 0.0 })
     let main_w = v.width() - left_w - right_w - lines
     let ground = v.style(ui.Style { bg: .Some(look.main) })
     v.stack("window", ui.Box { style: ground, h: .Fill }) { mut v =>
-        if app.chats.picker is .Some(_) { tyto.picker_backdrop(mut v) }
+        if app.chats.picking { tyto.picker_backdrop(mut v) }
         v.row("panes", ui.Box.fill()) { mut v =>
             if left_w > 0.0 {
                 sidebar("left", left_w, titlebar_h, look, mut v) { mut v =>

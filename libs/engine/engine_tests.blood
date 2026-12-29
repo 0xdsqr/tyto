@@ -24,6 +24,9 @@ priv fn open_with(folder: str, script: str) -> Engine needs { std.sys.Fs, std.sy
     Engine.open(Place { shell, folder: folder.clone() })?
 }
 
+/// Chats without their times, which are those of the clock.
+priv fn timeless(chats: Vec<Chat>) -> Vec<Chat> { [Chat { used: 0, settled: 0, ..chat.clone() } for chat in chats] }
+
 /// Runs the engine until it has nothing to wait for, for ten seconds at most.
 priv fn finish(mut e: Engine) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
     for _ in 0..1000 {
@@ -62,7 +65,7 @@ test "a chat is answered, and still there the next time" {
         first.close()
 
         let second = open_with(folder, STAND_IN)?
-        assert second.take_news() == [.Chats([Chat { id: 1, name: "Hello there", thread: "t1" }])]
+        assert second.take_news()[0] is .Chats(chats) && timeless(chats) == [Chat { id: 1, name: "Hello there", thread: "t1" }]
         assert messages(mut second, 1) == [(.You, "Hello there\nand more"), (.Agent, "Hi you")]
         second.close()
     }
@@ -106,7 +109,7 @@ test "new chats don't pile up, and names are kept" {
         e.send(.Rename { chat: 1, name: " " })
         e.send(.New)
         let kept = try e.store.kept()
-        assert kept is .Ok(all) && all.chats == [Chat { id: 1, name: "Plans" }, Chat { id: 2 }]
+        assert kept is .Ok(all) && timeless(all.chats) == [Chat { id: 1, name: "Plans" }, Chat { id: 2 }]
         e.close()
     }
 }
@@ -170,8 +173,29 @@ test "a new chat takes the choice of the one before, and a deleted one is gone f
         e.send(.New)
         let kept = try e.store.kept()
         let owl = Choice { model: "owl", level: "high" }
-        assert kept is .Ok(all) && all.chats == [Chat { id: 1, name: "One", choice: owl.clone() }, Chat { id: 3, choice: owl }]
+        assert kept is .Ok(all) && timeless(all.chats) == [Chat { id: 1, name: "One", choice: owl.clone() }, Chat { id: 3, choice: owl }]
         assert kept is .Ok(all) && all.last_message == 0
+        e.close()
+    }
+}
+
+test "a settled chat is put away until it is opened, and an empty one is deleted" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), STAND_IN)?
+        e.send(.New)
+        e.send(.Rename { chat: 1, name: "One" })
+        e.send(.Settle(1))
+        let kept = try e.store.kept()
+        assert kept is .Ok(all) && all.chats[0].settled > 0 && all.chats[0].used > 0
+        // Nothing else is left to open.
+        e.send(.OpenLast)
+        assert [chat.id for chat in e.chats] == [1, 2]
+        e.send(.Settle(2))
+        assert [chat.id for chat in e.chats] == [1]
+        e.send(.Open(1))
+        assert e.chats[0].settled == 0
         e.close()
     }
 }
@@ -180,7 +204,7 @@ test "a new chat takes the choice of the one before, and a deleted one is gone f
 priv fn write_first_version(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open_rw_trusted(path)?
     defer bsqlite.Database.close(move db)
-    let _ = db.exec("${STEPS[0]} INSERT INTO chat VALUES (4, 'Owls', 't4'); PRAGMA user_version = 1;")?
+    let _ = db.exec("${STEPS[0]} INSERT INTO chat VALUES (4, 'Owls', 't4'); INSERT INTO message VALUES (1, 4, 'you', 'Hi', 77); PRAGMA user_version = 1;")?
 }
 
 test "chats from the first version of the file are still there" {
@@ -192,7 +216,7 @@ test "chats from the first version of the file are still there" {
         for _ in 0..2 {
             let store = engine.Store.open(path)?
             let kept = try store.kept()
-            assert kept is .Ok(all) && all.chats == [Chat { id: 4, name: "Owls", thread: "t4" }]
+            assert kept is .Ok(all) && all.chats == [Chat { id: 4, name: "Owls", thread: "t4", used: 77 }]
             store.close()
         }
     }

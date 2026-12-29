@@ -22,6 +22,10 @@ pub struct Palette {
     pub accent: ui.Color
     /// For what can't be undone.
     pub danger: ui.Color
+    /// For what is done, and wasn't looked at yet.
+    pub success: ui.Color
+    /// Codex's mark in the colour of text.
+    pub codex: ui.ImageId = ui.ImageId.none()
 }
 
 pub fn Theme.palette(theme: tyto.Theme) -> tyto.Palette {
@@ -37,6 +41,7 @@ pub fn Theme.palette(theme: tyto.Theme) -> tyto.Palette {
             quiet: rgb(0xa89f98)
             accent: rgb(0xb8a2e3)
             danger: rgb(0xe5877f)
+            success: rgb(0x9dbf86)
         }
         .Light => tyto.Palette {
             side: rgb(0xf0eeec)
@@ -49,6 +54,7 @@ pub fn Theme.palette(theme: tyto.Theme) -> tyto.Palette {
             quiet: rgb(0x6a625d)
             accent: rgb(0x7153b8)
             danger: rgb(0xb8403a)
+            success: rgb(0x4d7a35)
         }
     }
 }

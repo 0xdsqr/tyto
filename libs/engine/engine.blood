@@ -18,6 +18,10 @@ pub struct Chat {
     pub thread: str = ""
     pub choice: engine.Choice = engine.Choice {}
     pub state: engine.ChatState = .Quiet
+    /// When something last happened in it, in seconds since 1970.
+    pub used: i64 = 0
+    /// When it was settled, which puts it away for now, or 0.
+    pub settled: i64 = 0
 }
 
 @derive(Copy, Eq, Show)
@@ -69,12 +73,15 @@ pub enum Author {
 @derive(Eq, Show)
 pub enum Order {
     New
+    /// Takes the chat back too, if it was settled.
     Open(u64)
-    /// Opens the newest chat, or a new one if there is none.
+    /// Opens the newest chat that isn't settled, or a new one if there is none.
     OpenLast
     Rename { chat: u64, name: str }
     /// Counts from the next message on.
     Choose { chat: u64, choice: engine.Choice }
+    /// Puts a chat away until it is opened again. One in which nothing was said is deleted instead.
+    Settle(u64)
     /// Deletes a chat for good, and stops what runs in it. The agent's own record of it stays.
     Delete(u64)
     /// Does nothing while the chat is answering.
@@ -210,12 +217,22 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
             e.last_chat += 1
             let id = e.last_chat
             // Most people stay with what they chose the last time.
-            e.chats.push(engine.Chat { id, choice: if count == 0 { engine.Choice {} } else { e.chats[count - 1].choice.clone() } })
+            e.chats.push(engine.Chat { id, used: seconds(), choice: if count == 0 { engine.Choice {} } else { e.chats[count - 1].choice.clone() } })
             e.save_chat(count)
             e.open_chat(id)
         }
-        .Open(chat) => e.open_chat(chat)
-        .OpenLast => if e.chats.is_empty() { e.send(.New) } else { e.open_chat(e.chats[e.chats.len() - 1].id) }
+        .Open(chat) => {
+            let at = e.find(chat) ?? return
+            if e.chats[at].settled != 0 {
+                e.chats[at].settled = 0
+                e.save_chat(at)
+            }
+            e.open_chat(chat)
+        }
+        .OpenLast => {
+            let active = [chat.id for chat in e.chats if chat.settled == 0]
+            if active.is_empty() { e.send(.New) } else { e.open_chat(active[active.len() - 1]) }
+        }
         .Rename { chat, name } => {
             let at = e.find(chat) ?? return
             if name.trim() == "" { return }
@@ -225,6 +242,12 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
         .Choose { chat, choice } => {
             let at = e.find(chat) ?? return
             e.chats[at].choice = choice
+            e.save_chat(at)
+        }
+        .Settle(chat) => {
+            let at = e.find(chat) ?? return
+            if e.chats[at].name == "" { return e.send(.Delete(chat)) }
+            e.chats[at].settled = seconds()
             e.save_chat(at)
         }
         .Delete(chat) => {
@@ -241,6 +264,7 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
             if e.chats[at].state == .Answering || text.trim() == "" { return }
             if e.chats[at].name == "" { e.chats[at].name = first_line(text) }
             e.chats[at].state = .Answering
+            e.chats[at].used = seconds()
             e.save_chat(at)
             e.add(chat, .You, text)
             e.codex.say(chat, e.chats[at].thread, e.chats[at].choice, text)
@@ -318,7 +342,8 @@ priv fn Engine.hear(mut e: engine.Engine, event: engine.CodexEvent) needs { std.
                 .Failed(why) => e.add(chat, .Tyto, why)
             }
             e.chats[at].state = .Quiet
-            e.news.push(.Chats(e.chats.clone()))
+            e.chats[at].used = seconds()
+            e.save_chat(at)
         }
     }
 }
@@ -374,13 +399,16 @@ priv fn Engine.finish_all(mut e: engine.Engine, chat: u64) needs { std.sys.Clock
 }
 
 priv fn Engine.save_message(mut e: engine.Engine, chat: u64, message: engine.Message) needs { std.sys.Clock, std.sys.Fs } {
-    let saved = try e.store.add_message(chat, message, std.sys.Clock.wall().ns / 1_000_000_000)
+    let saved = try e.store.add_message(chat, message, seconds())
     e.check(saved)
 }
 
 priv fn Engine.check(mut e: engine.Engine, saved: Result<(), bsqlite.Error>) {
     if saved is .Err(error) { e.news.push(.Unsaved("Your chats aren't being saved: ${error}")) }
 }
+
+/// Now, in seconds since 1970.
+priv fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
 /// The start of a message, to name its chat.
 priv fn first_line(text: str) -> str {

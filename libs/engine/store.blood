@@ -5,12 +5,15 @@ pub linear struct Store { priv db: bsqlite.Database }
 
 /// What brings a file from each version to the next. `user_version` counts how many it has had, so to
 /// change the tables, add a step and leave the others as they are.
-const STEPS: [str; 2] = [
+const STEPS: [str; 3] = [
     "CREATE TABLE chat (id INTEGER PRIMARY KEY, name TEXT NOT NULL, thread TEXT NOT NULL);
      CREATE TABLE message (id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
      CREATE INDEX message_chat ON message (chat, id);"
     "ALTER TABLE chat ADD COLUMN model TEXT NOT NULL DEFAULT '';
      ALTER TABLE chat ADD COLUMN level TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE chat ADD COLUMN used INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE chat ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
+     UPDATE chat SET used = coalesce((SELECT max(at) FROM message WHERE message.chat = chat.id), 0);"
 ]
 
 /// Opens the file at `path`, or makes it. Only one Tyto can have it open.
@@ -57,16 +60,16 @@ pub struct Kept {
 
 pub fn Store.kept(mut s: engine.Store) -> engine.Kept needs { std.sys.Fs } fails { bsqlite.Error } {
     let chats = [
-        engine.Chat { id: number(row, 0), name: text(row, 1), thread: text(row, 2), choice: engine.Choice { model: text(row, 3), level: text(row, 4) } }
-        for row in s.db.query("SELECT id, name, thread, model, level FROM chat ORDER BY id")?.rows
+        engine.Chat { id: number(row, 0), name: text(row, 1), thread: text(row, 2), choice: engine.Choice { model: text(row, 3), level: text(row, 4) }, used: time(row, 5), settled: time(row, 6) }
+        for row in s.db.query("SELECT id, name, thread, model, level, used, settled FROM chat ORDER BY id")?.rows
     ]
     let last = s.db.query("SELECT max(id) FROM message")?
     engine.Kept { chats, last_message: if last.rows.is_empty() { 0 } else { number(last.rows[0], 0) } }
 }
 
 pub fn Store.save_chat(mut s: engine.Store, chat: engine.Chat) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let row: [bsqlite.OwnedVal] = [.Int(chat.id.to_i64()), .text(chat.name), .text(chat.thread), .text(chat.choice.model), .text(chat.choice.level)]
-    let _ = s.db.exec_params("INSERT OR REPLACE INTO chat (id, name, thread, model, level) VALUES (?, ?, ?, ?, ?)", row)?
+    let row: [bsqlite.OwnedVal] = [.Int(chat.id.to_i64()), .text(chat.name), .text(chat.thread), .text(chat.choice.model), .text(chat.choice.level), .Int(chat.used), .Int(chat.settled)]
+    let _ = s.db.exec_params("INSERT OR REPLACE INTO chat (id, name, thread, model, level, used, settled) VALUES (?, ?, ?, ?, ?, ?, ?)", row)?
 }
 
 /// Deletes a chat with everything that was said in it.
@@ -108,5 +111,7 @@ priv fn author(name: str) -> engine.Author {
 }
 
 priv fn text(row: bsqlite.OutRow, at: u64) -> str { row.vals[at].as_str() ?? "" }
+
+priv fn time(row: bsqlite.OutRow, at: u64) -> i64 { row.vals[at].as_i64() ?? 0 }
 
 priv fn number(row: bsqlite.OutRow, at: u64) -> u64 { (row.vals[at].as_i64() ?? 0).to_u64() }

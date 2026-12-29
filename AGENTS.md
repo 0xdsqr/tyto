@@ -28,7 +28,7 @@ Read `docs/architecture.md` before you add a part, and `docs/agents.md` before y
 - `app/state.blood` holds what Tyto remembers by itself, such as the width of a sidebar. That is not a setting.
 - `app/theme.blood` has every colour, for light and dark. Take colours from the `Palette` there, and draw controls with `controls.blood`: the ones in `ui.kit` can't change their colours.
 - `app/chats.blood` holds the chats that the window shows, and turns clicks into orders. `chats_view.blood` draws the list, `chat_view.blood` the open chat, `markdown.blood` splits an answer into parts to draw, `rich_text.blood` draws the parts with bold words or code, and `reader.blood` scrolls.
-- `app/composer.blood` draws the box to write in, with `model_picker.blood` for its lists. `editor.blood` is the text in it, on `ui.doc`, and doesn't draw. `editor_view.blood` measures and draws it. Use `ui.TextField` for one line, and this for more.
+- `app/composer.blood` draws the box to write in, with `model_picker.blood` for the panel to choose from. `codex_mark.blood` is the mark of a chat with Codex. `editor.blood` is the text in it, on `ui.doc`, and doesn't draw. `editor_view.blood` measures and draws it. Use `ui.TextField` for one line, and this for more.
 - `libs/engine/` owns the chats: it saves them in SQLite and runs Codex. The window sends it an `Order` and shows its `News`. It can't draw or wait, and `codex.blood` only turns bytes into events, so it is tested without Codex.
 - `libs/` is for code that has to work without the window, or that more than one package needs. Each package lists the `caps` it uses, and no more. Everything else goes in `app/`.
 - `docs/assets/icon.svg` is the logo. Nix makes the Mac icon from it.
@@ -43,6 +43,7 @@ Read `docs/architecture.md` before you add a part, and `docs/agents.md` before y
 - **Test without a window.** Use `ui.Scene` with `ui.Window.headless`, as `view_tests.blood` does. Don't automate the screen.
 - **Nix is how it's built.** Don't rely on anything installed on the machine.
 - This repo is public. Keep personal paths, chats and keys out of it.
+- Credit what comes from others in `docs/credits.md`, in the same commit.
 
 ## Updating
 
