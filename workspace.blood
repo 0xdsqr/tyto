@@ -1,0 +1,5 @@
+/// Tyto: the Mac app in `app`, and later the libraries it needs in `libs`.
+Workspace {
+    toolchain: "0.0.26"
+    members: ["app"]
+}

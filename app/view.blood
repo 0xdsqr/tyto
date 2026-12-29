@@ -1,0 +1,42 @@
+/// How the window looks: a sidebar, and the space beside it.
+namespace tyto
+
+priv const SIDEBAR_W: f32 = 248.0
+
+/// The height of the titlebar, and where the window's own three buttons end in it.
+priv const TITLEBAR_H: f32 = 52.0
+priv const WINDOW_BUTTONS_W: f32 = 84.0
+
+pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
+    v.key(.Char('b'), ui.Mods { cmd: true }, .ToggleSidebar)
+    let ground = v.style(ui.Style { bg: .Some(ui.Theme.dark().bg) })
+    v.stack("window", ui.Box { style: ground, h: .Fill }) { mut v =>
+        v.row("panes", ui.Box.fill()) { mut v =>
+            sidebar(app.sidebar, mut v)
+            v.col("main", ui.Box.fill()) { _v => }
+        }
+        titlebar(mut v)
+    }
+}
+
+priv fn sidebar(state: tyto.Sidebar, mut v: ui.View<tyto.Msg>) {
+    let ground = v.style(ui.Style { bg: .Some(ui.Theme.dark().surface), clip_children: true })
+    let width = match state {
+        .Open => SIDEBAR_W
+        .Closed => 0.0
+    }
+    v.col("sidebar", ui.Box { style: ground, w: .Fixed(width), h: .Fill }) { _v => }
+    v.spring_size()
+    if state == .Open { ui.kit.divider_v(mut v, "edge", .Dark) }
+}
+
+priv fn titlebar(mut v: ui.View<tyto.Msg>) {
+    let bar = ui.Box {
+        h: .Fixed(TITLEBAR_H)
+        align: .Center
+        pad: ui.Insets { left: WINDOW_BUTTONS_W, top: 0.0, right: 0.0, bottom: 0.0 }
+    }
+    v.row("titlebar", bar) { mut v =>
+        ui.kit.icon_button(mut v, "toggle", "Toggle sidebar", "sidebar.left", .Sm, .Ghost, .Dark, .ToggleSidebar)
+    }
+}

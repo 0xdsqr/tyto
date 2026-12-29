@@ -1,0 +1,11 @@
+namespace tyto
+
+test "the sidebar starts open and closes and opens again" {
+    let app = tyto.App {}
+    let cmds = ui.Cmds.new<tyto.Msg>()
+    assert app.sidebar == .Open
+    tyto.update(mut app, .ToggleSidebar, mut cmds)
+    assert app.sidebar == .Closed
+    tyto.update(mut app, .ToggleSidebar, mut cmds)
+    assert app.sidebar == .Open
+}

@@ -1,0 +1,55 @@
+namespace tyto
+
+priv struct Window {
+    app: tyto.App = tyto.App {}
+    scene: ui.Scene<tyto.Msg>
+    shell: ui.Window
+}
+
+priv fn Window.open(width: f32) -> Window {
+    let scene = ui.Scene.open<tyto.Msg>(64, width, 600.0)
+    scene.prefer(.Instant)
+    let window = Window { scene: move scene, shell: ui.Window.headless(.Dark) }
+    window.step()
+    window
+}
+
+priv fn Window.step(mut w: Window) {
+    let _ = w.scene.step_with(w.app, mut w.shell, ui.OutlineText {}, draw_main)
+}
+
+priv fn Window.input(mut w: Window, event: ui.Input) {
+    w.scene.input_with(mut w.app, event, draw_main, update_main)
+    w.step()
+}
+
+priv fn Window.width_of(w: Window, pane: str) -> f32 {
+    let id = ui.key("window").child("panes").child(pane)
+    match w.scene.rect_of(id) {
+        .Some(rect) => rect.w
+        .None => -1.0
+    }
+}
+
+priv fn draw_main(app: tyto.App, mut v: ui.View<tyto.Msg>) { tyto.draw(ui.app.MAIN, app, mut v) }
+
+priv fn update_main(mut app: tyto.App, move msg: tyto.Msg, move cmds: ui.Cmds<tyto.Msg>) -> ui.Cmds<tyto.Msg> {
+    tyto.update(mut app, move msg, mut cmds)
+    move cmds
+}
+
+test "the main pane takes the width that the sidebar leaves" {
+    let window = Window.open(1200.0)
+    assert window.width_of("sidebar") == 248.0
+    assert window.width_of("main") == 1200.0 - 248.0 - 1.0
+}
+
+test "command B closes the sidebar and opens it again" {
+    let window = Window.open(1200.0)
+    let command_b = ui.Input.Key { key: .Char('b'), mods: ui.Mods { cmd: true } }
+    window.input(command_b)
+    assert window.width_of("sidebar") == 0.0
+    assert window.width_of("main") == 1200.0
+    window.input(command_b)
+    assert window.width_of("sidebar") == 248.0
+}

@@ -1,0 +1,32 @@
+/// What the app knows, what can happen to it, and the window it asks for.
+namespace tyto
+
+@derive(Copy, Eq, Show)
+pub enum Sidebar { Open, Closed }
+
+@derive(Copy, Eq, Show)
+pub struct App {
+    pub sidebar: tyto.Sidebar = .Open
+}
+
+@derive(Copy, Eq, Show)
+pub enum Msg { ToggleSidebar }
+
+pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut _cmds: ui.Cmds<tyto.Msg>) {
+    match msg {
+        .ToggleSidebar => app.sidebar = match app.sidebar {
+            .Open => .Closed
+            .Closed => .Open
+        }
+    }
+}
+
+pub fn windows(_app: tyto.App, mut shell: ui.app.Shell<ui.app.Main, tyto.Msg>) {
+    shell.window_with(ui.app.MAIN, "Tyto", ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.Size.new(1200.0, 780.0)
+            min: .Some(ui.Size.new(640.0, 400.0))
+            toolbar: .Unified {}
+        }
+    })
+}

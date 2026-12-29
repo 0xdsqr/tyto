@@ -1,0 +1,14 @@
+namespace tyto
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let runner = ui.app.Runner.open<ui.app.Main, tyto.Msg>()
+        defer runner.close()
+        let app = tyto.App {}
+        while runner.next(mut app, tyto.windows, tyto.draw, tyto.update) {
+            // The runner would wait forever for a window that macOS did not open.
+            if runner.has_open_error(ui.app.MAIN) { return 1 }
+        }
+        0
+    }
+}
