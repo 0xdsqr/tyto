@@ -1,0 +1,30 @@
+/// Whether macOS itself is light or dark. A Blood window can be either, but doesn't say.
+namespace tyto
+
+/// A CoreFoundation string.
+@derive(Copy)
+@repr(transparent)
+pub struct CfString { priv raw: u64 }
+
+pub extern service SystemSettings {
+    fn string(allocator: Option<tyto.CfString>, text: std.ffi.CStr, encoding: u32) -> tyto.CfString = "CFStringCreateWithCString"
+    fn get(key: tyto.CfString, app: tyto.CfString) -> Option<tyto.CfString> = "CFPreferencesCopyAppValue"
+    fn release(value: tyto.CfString) = "CFRelease"
+}
+
+priv const UTF8: u32 = 0x08000100
+
+/// macOS sets `AppleInterfaceStyle` only while it is dark, also when it changes with the time of day.
+pub fn system_theme() -> tyto.Theme needs { tyto.SystemSettings } {
+    let key = SystemSettings.string(.None, c"AppleInterfaceStyle", UTF8)
+    defer SystemSettings.release(key)
+    let app = SystemSettings.string(.None, c"dev.dsqr.tyto", UTF8)
+    defer SystemSettings.release(app)
+    match SystemSettings.get(key, app) {
+        .Some(style) => {
+            SystemSettings.release(style)
+            .Dark
+        }
+        .None => .Light
+    }
+}

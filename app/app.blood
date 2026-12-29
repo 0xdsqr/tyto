@@ -8,7 +8,16 @@ pub struct App {
     /// The sidebar whose edge the pointer is on.
     pub edge: Option<tyto.Side> = .None
     pub zoom: tyto.Zoom = tyto.Zoom {}
+    pub page: tyto.Page = .Blank
+    pub settings: tyto.Settings = tyto.Settings {}
+    pub problem: Option<tyto.SettingsProblem> = .None
+    /// The theme of macOS.
+    pub system: tyto.Theme = .Dark
 }
+
+/// What the main area shows.
+@derive(Copy, Eq, Show)
+pub enum Page { Blank, Settings }
 
 @derive(Copy, Eq, Show)
 pub enum Msg {
@@ -17,7 +26,14 @@ pub enum Msg {
     PointAtEdge(Option<tyto.Side>)
     ZoomIn
     ZoomOut
+    ToggleSettings
+    ChooseTheme(tyto.ThemeChoice)
+    SettingsSaved(Option<tyto.SettingsProblem>)
+    SystemTheme(tyto.Theme)
 }
+
+/// The theme to draw with.
+pub fn App.theme(app: tyto.App) -> tyto.Theme { app.settings.theme.theme(app.system) }
 
 pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut _cmds: ui.Cmds<tyto.Msg>) {
     match msg {
@@ -34,16 +50,24 @@ pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut _cmds: ui.Cmds<tyto.Msg
         .PointAtEdge(edge) => app.edge = edge
         .ZoomIn => app.zoom = app.zoom.larger()
         .ZoomOut => app.zoom = app.zoom.smaller()
+        .ToggleSettings => app.page = match app.page {
+            .Settings => .Blank
+            .Blank => .Settings
+        }
+        .ChooseTheme(theme) => app.settings.theme = theme
+        .SettingsSaved(problem) => app.problem = problem
+        .SystemTheme(theme) => app.system = theme
     }
 }
 
-pub fn windows(_app: tyto.App, mut shell: ui.app.Shell<ui.app.Main, tyto.Msg>) {
+pub fn windows(app: tyto.App, mut shell: ui.app.Shell<ui.app.Main, tyto.Msg>) {
     shell.window_with(ui.app.MAIN, "Tyto", ui.app.WindowSpec {
         kind: .Standard {
             initial_size: ui.Size.new(1200.0, 780.0)
             min: .Some(ui.Size.new(640.0, 400.0))
             toolbar: .Unified {}
         }
+        theme: app.theme().for_window()
     })
 }
 

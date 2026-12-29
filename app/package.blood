@@ -2,10 +2,17 @@
 Package {
     name: "tyto"
     entry: "tyto.main"
-    caps: []
+    caps: [.Env, .Fs]
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "motion", source: .Blood }
+        Dep { name: "toml", source: .Blood }
+        Dep { name: "ui.tokens", source: .Blood }
     ]
+    ffi: Ffi {
+        symbols: ["CFStringCreateWithCString", "CFPreferencesCopyAppValue", "CFRelease"]
+        macos: Link { frameworks: ["CoreFoundation"] }
+    }
+    test_deps: [Dep { name: "color", source: .Blood }]
 }

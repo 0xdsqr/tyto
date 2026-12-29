@@ -1,0 +1,51 @@
+namespace tyto
+
+priv const PATH: str = "/home/.config/tyto/settings.toml"
+
+test "without a file the theme follows the system" {
+    provide { std.sys.MemFs } {
+        assert tyto.load_settings(PATH) == (tyto.Settings { theme: .System }, .None)
+    }
+}
+
+test "every theme is saved and loaded again" {
+    provide { std.sys.MemFs } {
+        for i in 0..ui.Choice.count<tyto.ThemeChoice>() {
+            let settings = tyto.Settings { theme: ui.Choice.from_index<tyto.ThemeChoice>(i) ?? .System }
+            assert tyto.save_settings(PATH, settings) == .None
+            assert tyto.load_settings(PATH) == (settings, .None)
+        }
+    }
+}
+
+test "saving keeps comments and settings that Tyto doesn't know" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/.config/tyto")?
+        std.sys.write_text(PATH, "# mine\nfont = \"Mono\"\n\n[appearance]\ntheme = \"light\" # bright\n")?
+        assert tyto.save_settings(PATH, tyto.Settings { theme: .Dark }) == .None
+        assert std.sys.Fs.read_text(PATH)? == "# mine\nfont = \"Mono\"\n\n[appearance]\ntheme = \"dark\" # bright\n"
+    }
+}
+
+test "a file with a mistake is reported and left alone" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/.config/tyto")?
+        for text in ["[appearance\n", "[appearance]\ntheme = \"pink\"\n", "[appearance]\ntheme = 3\n"] {
+            std.sys.write_text(PATH, text)?
+            assert tyto.load_settings(PATH) == (tyto.Settings {}, .Some(.Unreadable))
+            assert tyto.save_settings(PATH, tyto.Settings { theme: .Dark }) == .Some(.Unreadable)
+            assert std.sys.Fs.read_text(PATH)? == text
+        }
+    }
+}
+
+test "saving through a link keeps the link" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/.config/tyto")?
+        std.sys.write_text("/dotfiles.toml", "")?
+        std.sys.Fs.symlink("/dotfiles.toml", PATH)?
+        assert tyto.save_settings(PATH, tyto.Settings { theme: .Light }) == .None
+        assert std.sys.Fs.lstat(PATH)?.kind == .Symlink
+        assert tyto.load_settings("/dotfiles.toml") == (tyto.Settings { theme: .Light }, .None)
+    }
+}

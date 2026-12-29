@@ -1,0 +1,24 @@
+namespace tyto
+
+priv fn contrast(a: ui.Color, b: ui.Color) -> f64 {
+    color.contrast_ratio(color.Rgb.new(a.r, a.g, a.b), color.Rgb.new(b.r, b.g, b.b))
+}
+
+test "words are easy to read on every ground in both themes" {
+    for theme in [tyto.Theme.Light, tyto.Theme.Dark] {
+        let look = theme.palette()
+        for ground in [look.side, look.main] {
+            assert contrast(look.text, ground) >= 7.0
+            assert contrast(look.quiet, ground) >= 4.5
+            assert contrast(look.accent, ground) >= 3.0
+        }
+    }
+}
+
+test "only the system choice follows macOS" {
+    let choice = tyto.ThemeChoice.System
+    assert choice.theme(.Dark) == .Dark
+    assert choice.theme(.Light) == .Light
+    assert tyto.ThemeChoice.Light.theme(.Dark) == .Light
+    assert tyto.ThemeChoice.Dark.theme(.Light) == .Dark
+}

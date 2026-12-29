@@ -32,17 +32,21 @@ priv fn Window.drag(mut w: Window, from: f32, to: f32) {
     w.input(.Up { x: to, y: 300.0 })
 }
 
-/// Clicks a button in the titlebar.
-priv fn Window.click(mut w: Window, button: str) {
-    let .Some(rect) = w.scene.rect_of(ui.key("window").child("titlebar").child(button)) else { return }
+priv fn Window.click(mut w: Window, id: ui.Id) {
+    let .Some(rect) = w.scene.rect_of(id) else { return }
     let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+    w.input(.Move { x, y })
     w.input(.Down { x, y })
     w.input(.Up { x, y })
 }
 
+priv fn in_titlebar(button: str) -> ui.Id { ui.key("window").child("titlebar").child(button) }
+
+priv fn in_panes(pane: str) -> ui.Id { ui.key("window").child("panes").child(pane) }
+
 /// The width of a pane, or 0 for one that is closed.
 priv fn Window.width_of(w: Window, pane: str) -> f32 {
-    match w.scene.rect_of(ui.key("window").child("panes").child(pane)) {
+    match w.scene.rect_of(in_panes(pane)) {
         .Some(rect) => rect.w
         .None => 0.0
     }
@@ -89,12 +93,12 @@ test "command with plus or minus zooms" {
 
 test "each titlebar button opens and closes its sidebar" {
     let window = Window.open(1200.0)
-    window.click("right")
+    window.click(in_titlebar("right"))
     assert window.width_of("right") == 248.0
     assert window.width_of("left") == 248.0
-    window.click("left")
+    window.click(in_titlebar("left"))
     assert window.width_of("left") == 0.0
-    window.click("right")
+    window.click(in_titlebar("right"))
     assert window.width_of("right") == 0.0
 }
 
@@ -108,7 +112,7 @@ test "dragging its edge resizes the left sidebar" {
 
 test "dragging its edge resizes the right sidebar" {
     let window = Window.open(1200.0)
-    window.click("right")
+    window.click(in_titlebar("right"))
     window.drag(1200.0 - 248.0, 1200.0 - 400.0)
     assert window.width_of("right") == 400.0
     assert window.width_of("left") == 248.0
@@ -134,4 +138,25 @@ test "the pointer stays on the edge for the whole drag" {
     assert window.app.edge == .Some(.Left)
     window.input(.Up { x: 700.0, y: 300.0 })
     assert window.app.edge == .None
+}
+
+test "the settings button opens the settings, and closing them brings the main area back" {
+    let window = Window.open(1200.0)
+    let page = in_panes("main").child("settings")
+    assert window.scene.rect_of(page) == .None
+    window.click(in_panes("left").child("settings"))
+    assert window.app.page == .Settings
+    assert window.scene.rect_of(page) is .Some(_)
+    window.click(page.child("middle").child("page").child("top").child("close"))
+    assert window.app.page == .Blank
+}
+
+test "clicking a theme chooses it" {
+    let window = Window.open(1200.0)
+    window.click(in_panes("left").child("settings"))
+    let themes = in_panes("main").child("settings").child("middle").child("page").child("appearance").child("themes")
+    for (name, choice) in [("Light", tyto.ThemeChoice.Light), ("Dark", tyto.ThemeChoice.Dark), ("System", tyto.ThemeChoice.System)] {
+        window.click(themes.child(name))
+        assert window.app.settings.theme == choice
+    }
 }

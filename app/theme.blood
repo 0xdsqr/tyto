@@ -1,0 +1,56 @@
+/// The colours of the window, light and dark. Blood's kit has a theme of its own, in cool grey with
+/// a red accent, so `controls.blood` draws the few controls Tyto needs in these.
+namespace tyto
+
+@derive(Copy, Eq, Show)
+pub enum Theme { Light, Dark }
+
+pub struct Palette {
+    /// The sidebars, and the main area between them.
+    pub side: ui.Color
+    pub main: ui.Color
+    /// Lines between areas and around things.
+    pub line: ui.Color
+    /// Behind a control that is pointed at, and behind one that is on.
+    pub hover: ui.Color
+    pub on: ui.Color
+    pub text: ui.Color
+    pub quiet: ui.Color
+    /// The purple of the owl, for what is chosen.
+    pub accent: ui.Color
+}
+
+pub fn Theme.palette(theme: tyto.Theme) -> tyto.Palette {
+    match theme {
+        .Dark => tyto.Palette {
+            side: rgb(0x1a1715)
+            main: rgb(0x211d1b)
+            line: rgb(0x38322e)
+            hover: rgb(0x2b2623)
+            on: rgb(0x37302c)
+            text: rgb(0xece6e1)
+            quiet: rgb(0xa89f98)
+            accent: rgb(0xb8a2e3)
+        }
+        .Light => tyto.Palette {
+            side: rgb(0xf0eeec)
+            main: rgb(0xfbfaf9)
+            line: rgb(0xdedad6)
+            hover: rgb(0xe7e4e1)
+            on: rgb(0xdcd8d4)
+            text: rgb(0x2b2624)
+            quiet: rgb(0x6a625d)
+            accent: rgb(0x7153b8)
+        }
+    }
+}
+
+/// The same theme for what macOS draws, such as the window's buttons.
+pub fn Theme.for_window(theme: tyto.Theme) -> ui.tokens.Theme {
+    match theme {
+        .Light => .Light
+        .Dark => .Dark
+    }
+}
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }

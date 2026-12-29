@@ -1,0 +1,93 @@
+/// The settings page, which takes the place of the main area.
+namespace tyto
+
+pub fn settings_page(mut v: ui.View<tyto.Msg>, app: tyto.App, look: tyto.Palette) {
+    v.scroll("settings", ui.Box { h: .Fill, pad: ui.Insets.xy(32.0, 24.0) }) { mut v =>
+        v.row("middle", ui.Box { justify: .Center }) { mut v =>
+            v.col("page", ui.Box { max_w: 600.0, gap: 28.0 }) { mut v =>
+                v.row("top", ui.Box { align: .Center }) { mut v =>
+                    tyto.words(mut v, "title", "Settings", 22.0, ui.FACE_SEMIBOLD, look.text)
+                    v.describe_heading()
+                    tyto.icon_button(mut v, "close", "Close settings", "xmark", false, look, .ToggleSettings)
+                }
+                v.col("appearance", ui.Box { gap: 14.0 }) { mut v =>
+                    v.col("heading", ui.Box { gap: 3.0 }) { mut v =>
+                        tyto.words(mut v, "name", "Appearance", 14.0, ui.FACE_SEMIBOLD, look.text)
+                        v.describe_heading()
+                        tyto.words(mut v, "about", "System follows your Mac between light and dark.", 13.0, ui.FACE_REGULAR, look.quiet)
+                    }
+                    v.row("themes", ui.Box { gap: 14.0 }) { mut v =>
+                        for i in 0..ui.Choice.count<tyto.ThemeChoice>() {
+                            if ui.Choice.from_index<tyto.ThemeChoice>(i) is .Some(choice) {
+                                theme_card(mut v, choice, choice == app.settings.theme, look)
+                            }
+                        }
+                    }
+                }
+                if app.problem is .Some(problem) {
+                    let words = match problem {
+                        .Unreadable => "settings.toml has a mistake or can't be read, so changes last until you quit."
+                        .ReadOnly => "settings.toml is read-only, so changes last until you quit."
+                    }
+                    tyto.words(mut v, "problem", words, 13.0, ui.FACE_REGULAR, look.quiet)
+                }
+            }
+        }
+    }
+}
+
+/// A small window in the theme, with its name below.
+priv fn theme_card(mut v: ui.View<tyto.Msg>, choice: tyto.ThemeChoice, chosen: bool, look: tyto.Palette) {
+    let name = ui.Choice.label<tyto.ThemeChoice>(ui.Choice.index(choice))
+    v.stack(name, ui.Box { h: .Fixed(128.0) }) { mut v =>
+        v.col("card", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+            v.decorative()
+            let frame = v.style(ui.Style {
+                radius: 10.0
+                border_w: if chosen { 2.0 } else { 1.0 }
+                border: .Some(if chosen { look.accent } else { look.line })
+                clip_children: true
+            })
+            v.row("window", ui.Box { style: frame, h: .Fill }) { mut v =>
+                match choice {
+                    .System => {
+                        small_window(mut v, "light", .Light)
+                        small_window(mut v, "dark", .Dark)
+                    }
+                    .Light => small_window(mut v, "light", .Light)
+                    .Dark => small_window(mut v, "dark", .Dark)
+                }
+            }
+            let label = v.style(ui.Style {
+                font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+                color: .Some(if chosen { look.text } else { look.quiet })
+            })
+            v.text_box("name", name, .Fill, .Hug, label)
+        }
+        let button = v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), focus_for: v.scope_id().child("choose") })
+        v.button_box("choose", "", .Fill, .Fill, button, .ChooseTheme(choice))
+        v.describe_label(name)
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
+}
+
+priv fn small_window(mut v: ui.View<tyto.Msg>, key: str, theme: tyto.Theme) {
+    let look = theme.palette()
+    v.row(key, ui.Box { style: v.style(ui.Style { bg: .Some(look.main) }), h: .Fill }) { mut v =>
+        let side = v.style(ui.Style { bg: .Some(look.side) })
+        v.col("side", ui.Box { style: side, w: .Fixed(34.0), h: .Fill, gap: 6.0, pad: ui.Insets.xy(8.0, 14.0) }) { mut v =>
+            bar(mut v, "one", 18.0, look.accent)
+            bar(mut v, "two", 14.0, look.on)
+            bar(mut v, "three", 16.0, look.on)
+        }
+        tyto.line_v(mut v, "line", look)
+        v.col("main", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.xy(10.0, 14.0) }) { mut v =>
+            bar(mut v, "one", 34.0, look.quiet)
+            bar(mut v, "two", 26.0, look.on)
+        }
+    }
+}
+
+priv fn bar(mut v: ui.View<tyto.Msg>, key: str, width: f32, color: ui.Color) {
+    v.rect(key, ui.Box { style: v.style(ui.Style { bg: .Some(color), radius: 2.0 }), w: .Fixed(width), h: .Fixed(4.0) })
+}

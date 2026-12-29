@@ -1,0 +1,33 @@
+/// The controls that Tyto draws itself, in its own colours.
+namespace tyto
+
+/// A square button with one of Apple's symbols. `on` marks the button of something that is open.
+pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, on: bool, look: tyto.Palette, msg: tyto.Msg) {
+    v.stack(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0) }) { mut v =>
+        let button = v.style(ui.Style {
+            radius: 7.0
+            bg: .Some(if on { look.on } else { ui.Color.clear() })
+            hover_bg: .Some(if on { look.on } else { look.hover })
+            pressed_bg: .Some(look.on)
+            focus_for: v.scope_id().child("button")
+        })
+        v.button_box("button", "", .Fill, .Fill, button, msg)
+        v.describe_label(label)
+        let middle = v.style(ui.Style { pad: ui.Insets.all(6.0) })
+        v.col("symbol", ui.Box { style: middle, h: .Fill }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", symbol, 16.0, 14.0, ui.FACE_MEDIUM, .Color { color: if on { look.text } else { look.quiet } })
+        }
+    }
+}
+
+/// A line that fills its parent's height.
+pub fn line_v(mut v: ui.View<tyto.Msg>, key: str, look: tyto.Palette) {
+    v.rect(key, ui.Box { style: v.style(ui.Style { bg: .Some(look.line) }), w: .Fixed(1.0), h: .Fill })
+    v.decorative()
+}
+
+pub fn words(mut v: ui.View<tyto.Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    let style = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
+    v.text_box(key, text, .Fill, .Hug, style)
+}
