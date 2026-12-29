@@ -10,7 +10,7 @@ priv const WINDOW_BUTTONS_W: f32 = 84.0
 priv const EDGE_W: f32 = 9.0
 
 pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
-    tyto.bind_shortcuts(mut v)
+    if app.recorder.shortcut is .None { app.settings.shortcuts.bind(mut v) }
     let titlebar_h = TITLEBAR_H / app.settings.zoom.factor()
     let (left, right) = (app.sidebars.left, app.sidebars.right)
     let (left_w, right_w): (f32, f32) = match app.page {

@@ -34,5 +34,26 @@ test "saved widths outside the limits, or that can't be read, don't get in" {
         assert tyto.load_sidebars("/window.toml").left.width == 480.0
         std.sys.write_text("/window.toml", "[left\n")?
         assert tyto.load_sidebars("/window.toml") == tyto.Sidebars {}
+        for width in ["-1", "0", "18446744073709551615", "99999999999999999999999", "\"wide\"", "nan", "1.5"] {
+            std.sys.write_text("/window.toml", "[left]\nwidth = ${width}\n")?
+            let shown = tyto.load_sidebars("/window.toml").left.width
+            assert shown >= 180.0 && shown <= 480.0
+        }
+    }
+}
+
+test "what couldn't be saved is saved with the next change" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Null } {
+        let disk = tyto.Disk.open()
+        let app = disk.app(.Dark)
+        std.sys.Fs.make_dir_all(std.path.parent(tyto.settings_path())?)?
+        std.sys.write_text(tyto.settings_path(), "[appearance\n")?
+        app.settings.theme = .Light
+        assert disk.save(app) == .Some(.SettingsSaved(.Some(.Mistake { line: 1 })))
+        assert disk.save(app) == .None
+        std.sys.write_text(tyto.settings_path(), "")?
+        app.settings.zoom = tyto.Zoom { percent: 125 }
+        assert disk.save(app) == .Some(.SettingsSaved(.None))
+        assert tyto.Disk.open().app(.Dark).settings == app.settings
     }
 }

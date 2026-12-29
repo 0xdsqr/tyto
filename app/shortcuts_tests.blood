@@ -1,15 +1,28 @@
 namespace tyto
 
-test "no two shortcuts share the same keys" {
+test "the table is in the order of the shortcuts, and its keys can be used" {
+    assert tyto.SHORTCUTS.len() == ui.Choice.count<tyto.Shortcut>()
+    let shortcuts = tyto.Shortcuts {}
     for i in 0..tyto.SHORTCUTS.len() {
-        for j in 0..i {
-            assert !(tyto.SHORTCUTS[i].key == tyto.SHORTCUTS[j].key && tyto.SHORTCUTS[i].mods == tyto.SHORTCUTS[j].mods)
-        }
+        let line = tyto.SHORTCUTS[i]
+        assert ui.Choice.index(line.shortcut) == i
+        assert shortcuts.refusal(line.shortcut, line.usual) == .None
     }
 }
 
-test "keys are shown as in a Mac menu" {
-    assert tyto.SHORTCUTS[0].keys() == "⌘B"
-    assert tyto.SHORTCUTS[1].keys() == "⌥⌘B"
-    assert tyto.SHORTCUTS[2].keys() == "⌘+"
+test "two shortcuts can't have the same keys, but both can be off" {
+    let shortcuts = tyto.Shortcuts {}
+    let left = shortcuts.keys(.LeftSidebar)
+    assert shortcuts.refusal(.ZoomIn, left) == .Some(.UsedBy { keys: left, shortcut: .LeftSidebar })
+    shortcuts.choose(.LeftSidebar, .Off)
+    assert shortcuts.refusal(.ZoomIn, left) == .None
+    assert shortcuts.refusal(.ZoomIn, .Off) == .None
+}
+
+test "choosing the usual keys again is no change" {
+    let shortcuts = tyto.Shortcuts {}
+    shortcuts.choose(.LeftSidebar, .Off)
+    assert shortcuts != tyto.Shortcuts {}
+    shortcuts.choose(.LeftSidebar, tyto.Shortcut.LeftSidebar.line().usual)
+    assert shortcuts == tyto.Shortcuts {}
 }

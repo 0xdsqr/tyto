@@ -4,37 +4,35 @@ namespace tyto
 pub struct Disk {
     priv settings_path: str
     priv state_path: str
-    /// What was last loaded, or tried to save.
-    priv settings: tyto.Settings
+    /// The settings as the file has them.
+    priv saved: tyto.Settings
+    /// The settings that were last tried to save, so that a failure isn't tried over and over.
+    priv tried: tyto.Settings
     priv problem: Option<tyto.SettingsProblem>
     priv sidebars: tyto.Sidebars
 }
 
 pub fn Disk.open() -> tyto.Disk needs { std.sys.Env, std.sys.Fs } {
     let (settings_path, state_path) = (tyto.settings_path(), tyto.state_path())
-    let (settings, problem): (tyto.Settings, Option<tyto.SettingsProblem>) = try {
-        (tyto.load_settings(settings_path)?, .None)
-    } catch {
-        problem => (tyto.Settings {}, .Some(problem))
-    }
+    let (settings, problem) = tyto.load_settings(settings_path)
     let sidebars = tyto.load_sidebars(state_path)
-    tyto.Disk { settings_path, state_path, settings, problem, sidebars }
+    tyto.Disk { settings_path, state_path, saved: settings.clone(), tried: settings, problem, sidebars }
 }
 
 /// The app as it was when it quit.
 pub fn Disk.app(disk: tyto.Disk, system: tyto.Theme) -> tyto.App {
-    tyto.App { settings: disk.settings, problem: disk.problem, sidebars: disk.sidebars, system }
+    tyto.App { settings: disk.saved.clone(), problem: disk.problem, sidebars: disk.sidebars, system }
 }
 
 /// Saves what changed, and says how that went for the settings. A sidebar is saved when the pointer
 /// leaves its edge, not at every step of a drag.
 pub fn Disk.save(mut disk: tyto.Disk, app: tyto.App) -> Option<tyto.Msg> needs { std.sys.Fs, std.sys.Stdio } {
     if app.edge is .None { disk.save_sidebars(app.sidebars) }
-    if app.settings == disk.settings { return .None }
-    let before = disk.settings
-    disk.settings = app.settings
+    if app.settings == disk.tried { return .None }
+    disk.tried = app.settings.clone()
     try {
-        tyto.save_settings(disk.settings_path, before, app.settings)?
+        tyto.save_settings(disk.settings_path, disk.saved, app.settings)?
+        disk.saved = app.settings.clone()
         .Some(.SettingsSaved(.None))
     } catch {
         problem => .Some(.SettingsSaved(.Some(problem)))

@@ -4,22 +4,22 @@ namespace tyto
 @derive(Copy, Eq, Show, ui.Choice)
 pub enum ThemeChoice { System, Light, Dark }
 
-@derive(Copy, Eq, Show, config.Config)
+@derive(Eq, Show)
 pub struct Settings {
-    @config.Config(key: "appearance.theme")
     pub theme: tyto.ThemeChoice = .System
-    @config.Config(key: "appearance.zoom")
     pub zoom: tyto.Zoom = tyto.Zoom {}
+    pub shortcuts: tyto.Shortcuts = tyto.Shortcuts {}
 }
 
 @derive(Copy, Eq, Show)
-pub enum Setting { Theme, Zoom }
+pub enum Setting { Theme, Zoom, Keys(tyto.Shortcut) }
 
 /// Its name in the file.
 pub fn Setting.key(setting: tyto.Setting) -> str {
     match setting {
         .Theme => "appearance.theme"
         .Zoom => "appearance.zoom"
+        .Keys(shortcut) => shortcut.line().name
     }
 }
 
@@ -30,6 +30,8 @@ pub enum SettingsProblem {
     Mistake { line: u64 }
     /// This setting has a value it can't have. Tyto leaves the file alone here too.
     Invalid { setting: tyto.Setting }
+    /// Both have the same keys. The second one goes without.
+    Clash { first: tyto.Shortcut, second: tyto.Shortcut }
     Unreadable
     /// The file can't be written, as when Nix made it.
     ReadOnly
@@ -44,41 +46,104 @@ pub fn ThemeChoice.theme(choice: tyto.ThemeChoice, system: tyto.Theme) -> tyto.T
     }
 }
 
-/// The settings in the file. Without a file they are the defaults, and so is what it leaves out.
-pub fn load_settings(path: str) -> tyto.Settings needs { std.sys.Fs } fails { tyto.SettingsProblem } {
+/// The settings in the file, and what is wrong with it. Without a file they are the defaults, and so
+/// is what it leaves out or has wrong.
+pub fn load_settings(path: str) -> (tyto.Settings, Option<tyto.SettingsProblem>) needs { std.sys.Fs } {
     try {
-        config.Loader.new().with_toml_file(path, true).decode<tyto.Settings>()?
+        settings_in(config.Loader.new().with_toml_file(path, true).finish()?)
     } catch {
         config.Error { issues } => {
             for issue in issues {
-                if issue.origin is .Some(.File { location: .Some(place), .. }) { fail .Mistake { line: place.line() } }
-                for setting in [tyto.Setting.Theme, .Zoom] {
-                    if issue.key == setting.key() { fail .Invalid { setting } }
+                if issue.origin is .Some(.File { location: .Some(place), .. }) {
+                    return (tyto.Settings {}, .Some(.Mistake { line: place.line() }))
                 }
             }
-            fail .Unreadable
+            (tyto.Settings {}, .Some(.Unreadable))
         }
     }
 }
 
 /// Puts what changed in the file, and leaves its comments and everything else in it as they were.
 pub fn save_settings(path: str, before: tyto.Settings, settings: tyto.Settings) needs { std.sys.Fs } fails { tyto.SettingsProblem } {
-    let _ = tyto.load_settings(path)?
+    if tyto.load_settings(path).1 is .Some(problem) { fail problem }
     let edits: Vec<toml.EditOp> = []
-    if settings.theme != before.theme {
-        edits.push(.Set { path: tyto.Setting.Theme.key(), raw_value: theme_name(settings.theme), as_string: true })
-    }
-    if settings.zoom != before.zoom {
-        edits.push(.Set { path: tyto.Setting.Zoom.key(), raw_value: "${settings.zoom.percent}", as_string: false })
+    for setting in every_setting() {
+        let (value, as_string) = settings.value(setting)
+        if value != before.value(setting).0 { edits.push(.Set { path: setting.key(), raw_value: value, as_string }) }
     }
     if edits.is_empty() { return }
-    try {
+    let (edited, problem) = try {
         let text = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
-        tyto.write_file(path, toml.edit(text, edits)?)?
+        let edited = toml.edit(text, edits)?
+        // Someone may have changed the file since it was loaded, so the two may not go together.
+        let (_, problem) = settings_in(config.parse_toml_config(edited, path)?)
+        (edited, problem)
     } catch {
         toml.EditError.Parse { .. } | toml.EditError.NotFound { .. } | toml.EditError.Conflict { .. } => fail .Unreadable
-        std.Malformed { .. } => fail .Unreadable
+        config.Error { .. } | std.Malformed { .. } | std.sys.IoError { .. } => fail .Unreadable
+    }
+    if problem is .Some(problem) { fail problem }
+    try {
+        tyto.write_file(path, edited)?
+    } catch {
         std.NotFound { .. } | std.sys.IoError { .. } => fail .ReadOnly
+    }
+}
+
+priv fn every_setting() -> Vec<tyto.Setting> {
+    let every: Vec<tyto.Setting> = [.Theme, .Zoom]
+    for line in tyto.SHORTCUTS { every.push(.Keys(line.shortcut)) }
+    every
+}
+
+/// A setting as the file has it, and whether that is a string.
+priv fn Settings.value(settings: tyto.Settings, setting: tyto.Setting) -> (str, bool) {
+    match setting {
+        .Theme => (theme_name(settings.theme), true)
+        .Zoom => ("${settings.zoom.percent}", false)
+        .Keys(shortcut) => (settings.shortcuts.keys(shortcut).text(), true)
+    }
+}
+
+/// Takes everything that is right, and names the first thing that isn't.
+priv fn settings_in(file: config.Snapshot) -> (tyto.Settings, Option<tyto.SettingsProblem>) {
+    let problem: Option<tyto.SettingsProblem> = .None
+    let settings = tyto.Settings {
+        theme: read<tyto.ThemeChoice>(file, .Theme, mut problem) ?? .System
+        zoom: read<tyto.Zoom>(file, .Zoom, mut problem) ?? tyto.Zoom {}
+    }
+    // The usual keys give way to the ones in the file, which can be from before they were usual.
+    let chosen: Vec<tyto.Shortcut> = []
+    for line in tyto.SHORTCUTS {
+        let .Some(keys) = read<tyto.Keys>(file, .Keys(line.shortcut), mut problem) else { continue }
+        let clash: Option<tyto.Shortcut> = .None
+        for other in chosen {
+            if keys != .Off && settings.shortcuts.keys(other) == keys { clash = .Some(other) }
+        }
+        if clash is .Some(first) {
+            if problem is .None { problem = .Some(.Clash { first, second: line.shortcut }) }
+            settings.shortcuts.choose(line.shortcut, .Off)
+        } else {
+            settings.shortcuts.choose(line.shortcut, keys)
+        }
+        chosen.push(line.shortcut)
+    }
+    for line in tyto.SHORTCUTS {
+        if !chosen.contains(line.shortcut) && settings.shortcuts.user(line.usual, line.shortcut) is .Some(_) {
+            settings.shortcuts.choose(line.shortcut, .Off)
+        }
+    }
+    (settings, problem)
+}
+
+priv fn read<T: config.Value>(file: config.Snapshot, setting: tyto.Setting, mut problem: Option<tyto.SettingsProblem>) -> Option<T> {
+    try {
+        file.get<T>(setting.key())?
+    } catch {
+        config.Error { .. } => {
+            if problem is .None { problem = .Some(.Invalid { setting }) }
+            .None
+        }
     }
 }
 
@@ -98,6 +163,13 @@ impl config.Value for tyto.Zoom {
         let percent = std.num.parse_u64(raw) ?? 0
         if percent < tyto.ZOOM_MIN || percent > tyto.ZOOM_MAX { fail invalid(key, "a number from 75 to 200", raw, origin) }
         tyto.Zoom { percent }
+    }
+}
+
+impl config.Value for tyto.Keys {
+    fn from_config(raw: str, key: str, origin: config.Origin) -> tyto.Keys fails { config.Error } {
+        if tyto.Keys.parse(raw) is .Some(keys) && keys.refusal() is .None { return keys }
+        fail invalid(key, "keys with cmd such as cmd+opt+b", raw, origin)
     }
 }
 

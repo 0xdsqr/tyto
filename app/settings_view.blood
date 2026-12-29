@@ -24,12 +24,13 @@ pub fn settings_page(mut v: ui.View<tyto.Msg>, section: tyto.SettingsSection, ap
                 v.describe_heading()
                 match section {
                     .Appearance => appearance(mut v, app.settings, look)
-                    .Keyboard => keyboard(mut v, look)
+                    .Keyboard => tyto.keyboard_page(mut v, app.settings.shortcuts, app.recorder, look)
                 }
                 if app.problem is .Some(problem) {
                     let words = match problem {
                         .Mistake { line } => "Line ${line} of settings.toml has a mistake, so changes last until you quit."
                         .Invalid { setting } => "${setting.key()} in settings.toml has a value that doesn't work, so changes last until you quit."
+                        .Clash { first, second } => "${first.line().name} and ${second.line().name} in settings.toml have the same keys, so changes last until you quit."
                         .Unreadable => "settings.toml can't be read, so changes last until you quit."
                         .ReadOnly => "settings.toml is read-only, so changes last until you quit."
                     }
@@ -58,30 +59,6 @@ priv fn appearance(mut v: ui.View<tyto.Msg>, settings: tyto.Settings, look: tyto
         let percent = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(look.text) })
         v.text_box("percent", "${settings.zoom.percent}%", .Fixed(48.0), .Hug, percent)
         tyto.icon_button(mut v, "larger", "Larger", "plus", look, .ZoomIn)
-    }
-}
-
-/// The shortcuts, each with the first of the keys that do it.
-priv fn keyboard(mut v: ui.View<tyto.Msg>, look: tyto.Palette) {
-    v.col("shortcuts", ui.Box { gap: 12.0 }) { mut v =>
-        for i in 0..tyto.SHORTCUTS.len() {
-            let shortcut = tyto.SHORTCUTS[i]
-            if i > 0 {
-                if tyto.SHORTCUTS[i - 1].msg == shortcut.msg { continue }
-                tyto.line_h(mut v, "line ${i}", look)
-            }
-            v.row(shortcut.name, ui.Box { align: .Center }) { mut v =>
-                tyto.words(mut v, "name", shortcut.name, 13.0, ui.FACE_REGULAR, look.text)
-                let keys = v.style(ui.Style {
-                    font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
-                    color: .Some(look.quiet)
-                    bg: .Some(look.hover)
-                    radius: 6.0
-                    pad: ui.Insets.xy(8.0, 3.0)
-                })
-                v.text("keys", shortcut.keys(), keys)
-            }
-        }
     }
 }
 

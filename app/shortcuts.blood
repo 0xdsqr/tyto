@@ -1,45 +1,91 @@
-/// Every keyboard shortcut. This table is the only place that names keys.
+/// Every keyboard shortcut. This table is the only place that names keys; people can choose others
+/// in the settings.
 namespace tyto
 
-pub struct Shortcut {
-    /// What it does, in the settings.
+@derive(Copy, Eq, Show, ui.Choice)
+pub enum Shortcut { LeftSidebar, RightSidebar, ZoomIn, ZoomOut }
+
+pub struct ShortcutLine {
+    pub shortcut: tyto.Shortcut
+    /// Its name in settings.toml.
     pub name: str
-    pub key: ui.KeyIn
-    pub mods: ui.Mods
+    /// What it does, in the settings.
+    pub does: str
+    /// The keys it has until someone chooses others.
+    pub usual: tyto.Keys
     pub msg: tyto.Msg
 }
 
 /// Command on a Mac, and Control on Linux, where the window host reports it as `cmd`.
 priv const CMD: ui.Mods = ui.Mods { cmd: true }
-priv const CMD_SHIFT: ui.Mods = ui.Mods { cmd: true, shift: true }
 priv const CMD_OPT: ui.Mods = ui.Mods { cmd: true, opt: true }
 
-/// Plus shares a key with equals on many keyboards, so it counts with and without Shift. Of keys
-/// that do the same, the settings show the first.
-pub const SHORTCUTS: [tyto.Shortcut; 7] = [
-    tyto.Shortcut { name: "Show or hide the left sidebar", key: .Char { ch: 'b' }, mods: CMD, msg: .ToggleSidebar(.Left) },
-    tyto.Shortcut { name: "Show or hide the right sidebar", key: .Char { ch: 'b' }, mods: CMD_OPT, msg: .ToggleSidebar(.Right) },
-    tyto.Shortcut { name: "Make everything larger", key: .Char { ch: '+' }, mods: CMD, msg: .ZoomIn },
-    tyto.Shortcut { name: "Make everything larger", key: .Char { ch: '+' }, mods: CMD_SHIFT, msg: .ZoomIn },
-    tyto.Shortcut { name: "Make everything larger", key: .Char { ch: '=' }, mods: CMD, msg: .ZoomIn },
-    tyto.Shortcut { name: "Make everything larger", key: .Char { ch: '=' }, mods: CMD_SHIFT, msg: .ZoomIn },
-    tyto.Shortcut { name: "Make everything smaller", key: .Char { ch: '-' }, mods: CMD, msg: .ZoomOut },
+/// In the order of `Shortcut`.
+pub const SHORTCUTS: [tyto.ShortcutLine; 4] = [
+    tyto.ShortcutLine {
+        shortcut: .LeftSidebar, name: "keyboard.left_sidebar", does: "Show or hide the left sidebar"
+        usual: .Press { key: .Char { ch: 'b' }, mods: CMD }, msg: .ToggleSidebar(.Left)
+    },
+    tyto.ShortcutLine {
+        shortcut: .RightSidebar, name: "keyboard.right_sidebar", does: "Show or hide the right sidebar"
+        usual: .Press { key: .Char { ch: 'b' }, mods: CMD_OPT }, msg: .ToggleSidebar(.Right)
+    },
+    tyto.ShortcutLine {
+        shortcut: .ZoomIn, name: "keyboard.zoom_in", does: "Make everything larger"
+        usual: .Press { key: .Char { ch: '+' }, mods: CMD }, msg: .ZoomIn
+    },
+    tyto.ShortcutLine {
+        shortcut: .ZoomOut, name: "keyboard.zoom_out", does: "Make everything smaller"
+        usual: .Press { key: .Char { ch: '-' }, mods: CMD }, msg: .ZoomOut
+    },
 ]
 
-/// Makes every shortcut work in the whole window.
-pub fn bind_shortcuts(mut v: ui.View<tyto.Msg>) {
-    for shortcut in SHORTCUTS { v.key(shortcut.key, shortcut.mods, shortcut.msg) }
+pub fn Shortcut.line(shortcut: tyto.Shortcut) -> tyto.ShortcutLine { SHORTCUTS[ui.Choice.index(shortcut)] }
+
+/// The keys that people chose. A shortcut that nobody changed has its usual ones.
+@derive(Eq, Show)
+pub struct Shortcuts {
+    priv chosen: [Option<tyto.Keys>; 4] = [.None, .None, .None, .None]
 }
 
-/// The keys as a Mac menu shows them, such as ⌥⌘B.
-pub fn Shortcut.keys(shortcut: tyto.Shortcut) -> str {
-    let keys = ""
-    if shortcut.mods.ctrl { keys.push("⌃") }
-    if shortcut.mods.opt { keys.push("⌥") }
-    if shortcut.mods.shift { keys.push("⇧") }
-    if shortcut.mods.cmd { keys.push("⌘") }
-    if shortcut.key is .Char { ch } && std.text.Char.check(ch) is .Some(letter) {
-        std.text.push_char(mut keys, std.text.upper_char(letter))
+pub fn Shortcuts.keys(shortcuts: tyto.Shortcuts, shortcut: tyto.Shortcut) -> tyto.Keys {
+    shortcuts.chosen[ui.Choice.index(shortcut)] ?? shortcut.line().usual
+}
+
+pub fn Shortcuts.choose(mut shortcuts: tyto.Shortcuts, shortcut: tyto.Shortcut, keys: tyto.Keys) {
+    shortcuts.chosen[ui.Choice.index(shortcut)] = if keys == shortcut.line().usual { .None } else { .Some(keys) }
+}
+
+/// The other shortcut that has these keys.
+pub fn Shortcuts.user(shortcuts: tyto.Shortcuts, keys: tyto.Keys, except: tyto.Shortcut) -> Option<tyto.Shortcut> {
+    if keys == .Off { return .None }
+    for line in SHORTCUTS {
+        if line.shortcut != except && shortcuts.keys(line.shortcut) == keys { return .Some(line.shortcut) }
     }
-    keys
+    .None
+}
+
+/// Why `shortcut` can't have these keys, if that is so.
+pub fn Shortcuts.refusal(shortcuts: tyto.Shortcuts, shortcut: tyto.Shortcut, keys: tyto.Keys) -> Option<tyto.Refusal> {
+    if keys.refusal() is .Some(refusal) { return .Some(refusal) }
+    match shortcuts.user(keys, shortcut) {
+        .Some(user) => .Some(.UsedBy { keys, shortcut: user })
+        .None => .None
+    }
+}
+
+/// Makes every shortcut work in the whole window.
+pub fn Shortcuts.bind(shortcuts: tyto.Shortcuts, mut v: ui.View<tyto.Msg>) {
+    for line in SHORTCUTS {
+        let .Press { key, mods } = shortcuts.keys(line.shortcut) else { continue }
+        if key is .Char { ch: '+' } {
+            // `Keys.pressed` tells why these are the same.
+            for shift in [false, true] {
+                v.key(.Char { ch: '+' }, ui.Mods { shift, ..mods }, line.msg)
+                v.key(.Char { ch: '=' }, ui.Mods { shift, ..mods }, line.msg)
+            }
+        } else {
+            v.key(key, mods, line.msg)
+        }
+    }
 }

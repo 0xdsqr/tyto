@@ -1,0 +1,158 @@
+/// The keys of a shortcut: how settings.toml spells them, how a Mac menu shows them, and which ones
+/// Tyto can't have.
+namespace tyto
+
+@derive(Copy, Eq, Show)
+pub enum Keys {
+    /// The shortcut is off.
+    Off
+    Press { key: ui.KeyIn, mods: ui.Mods }
+}
+
+/// Why a shortcut can't have some keys.
+@derive(Copy, Eq, Show)
+pub enum Refusal {
+    /// Keys without Command are for typing.
+    NoCommand
+    /// The terminal needs the Control key.
+    Control
+    /// macOS or a menu of the window gets them first.
+    Taken(tyto.Keys)
+    UsedBy { keys: tyto.Keys, shortcut: tyto.Shortcut }
+}
+
+priv struct KeyName {
+    /// In settings.toml.
+    name: str
+    /// In a menu.
+    sign: str
+    key: ui.KeyIn
+}
+
+/// The keys that don't go by their own character.
+priv const KEY_NAMES: [tyto.KeyName; 17] = [
+    tyto.KeyName { name: "plus", sign: "+", key: .Char { ch: '+' } },
+    tyto.KeyName { name: "minus", sign: "-", key: .Char { ch: '-' } },
+    tyto.KeyName { name: "space", sign: "Space", key: .Space },
+    tyto.KeyName { name: "tab", sign: "⇥", key: .Tab },
+    tyto.KeyName { name: "enter", sign: "↩", key: .Enter },
+    tyto.KeyName { name: "escape", sign: "⎋", key: .Escape },
+    tyto.KeyName { name: "backspace", sign: "⌫", key: .Backspace },
+    tyto.KeyName { name: "delete", sign: "⌦", key: .Delete },
+    tyto.KeyName { name: "insert", sign: "Insert", key: .Insert },
+    tyto.KeyName { name: "home", sign: "↖", key: .Home },
+    tyto.KeyName { name: "end", sign: "↘", key: .End },
+    tyto.KeyName { name: "pageup", sign: "⇞", key: .PageUp },
+    tyto.KeyName { name: "pagedown", sign: "⇟", key: .PageDown },
+    tyto.KeyName { name: "left", sign: "←", key: .Left },
+    tyto.KeyName { name: "right", sign: "→", key: .Right },
+    tyto.KeyName { name: "up", sign: "↑", key: .Up },
+    tyto.KeyName { name: "down", sign: "↓", key: .Down },
+]
+
+/// What never reaches Tyto, or means something in every Mac app: the menus that Blood gives the
+/// window (Hide, Quit, Edit, Minimize and Close), and the keys of macOS itself (switching apps and
+/// windows, Spotlight, screenshots, the Dock, Force Quit, VoiceOver and logging out).
+priv const TAKEN: [str; 27] = [
+    "cmd+h", "cmd+opt+h", "cmd+q", "cmd+m", "cmd+w",
+    "cmd+z", "cmd+shift+z", "cmd+x", "cmd+c", "cmd+v", "cmd+a",
+    "cmd+tab", "cmd+shift+tab", "cmd+`", "cmd+shift+`", "cmd+space", "cmd+opt+space",
+    "cmd+shift+3", "cmd+shift+4", "cmd+shift+5", "cmd+shift+6",
+    "cmd+opt+d", "cmd+opt+escape", "cmd+f5", "cmd+opt+f5", "cmd+shift+q", "cmd+opt+shift+q",
+]
+
+/// Keys as they were pressed. Plus shares a key with equals on many keyboards, so these count as
+/// one key, with and without Shift.
+pub fn Keys.pressed(key: ui.KeyIn, mods: ui.Mods) -> tyto.Keys {
+    if key is .Char { ch: '=' } | .Char { ch: '+' } {
+        return .Press { key: .Char { ch: '+' }, mods: ui.Mods { shift: false, ..mods } }
+    }
+    .Press { key, mods }
+}
+
+/// Reads keys such as `cmd+opt+b`. Nothing at all is `Off`.
+pub fn Keys.parse(text: str) -> Option<tyto.Keys> {
+    let plain = std.text.replace(std.text.lower(text), " ", "")
+    if plain.is_empty() { return .Some(.Off) }
+    // The last plus of `cmd++` is a key.
+    if std.text.ends_with(plain, "++") { plain = "${plain[0..plain.len() - 1]}plus" }
+    let parts = std.text.split(plain, "+")
+    let mods = ui.Mods {}
+    for i in 0..parts.len() - 1 {
+        match parts[i] {
+            "cmd" | "command" => mods.cmd = true
+            "opt" | "option" | "alt" => mods.opt = true
+            "shift" => mods.shift = true
+            "ctrl" | "control" => mods.ctrl = true
+            _ => return .None
+        }
+    }
+    match key_named(parts[parts.len() - 1]) {
+        .Some(key) => .Some(tyto.Keys.pressed(key, mods))
+        .None => .None
+    }
+}
+
+/// The keys as settings.toml has them.
+pub fn Keys.text(keys: tyto.Keys) -> str {
+    let .Press { key, mods } = keys else { return "" }
+    let text = ""
+    if mods.ctrl { text.push("ctrl+") }
+    if mods.cmd { text.push("cmd+") }
+    if mods.opt { text.push("opt+") }
+    if mods.shift { text.push("shift+") }
+    for named in KEY_NAMES {
+        if named.key == key { return "${text}${named.name}" }
+    }
+    "${text}${plain_name(key)}"
+}
+
+/// The keys as a Mac menu shows them, such as ⌥⌘B.
+pub fn Keys.signs(keys: tyto.Keys) -> str {
+    let .Press { key, mods } = keys else { return "Off" }
+    let signs = ""
+    if mods.ctrl { signs.push("⌃") }
+    if mods.opt { signs.push("⌥") }
+    if mods.shift { signs.push("⇧") }
+    if mods.cmd { signs.push("⌘") }
+    for named in KEY_NAMES {
+        if named.key == key { return "${signs}${named.sign}" }
+    }
+    "${signs}${std.text.upper(plain_name(key))}"
+}
+
+/// Why no shortcut can have these keys, if that is so.
+pub fn Keys.refusal(keys: tyto.Keys) -> Option<tyto.Refusal> {
+    let .Press { mods, .. } = keys else { return .None }
+    if mods.ctrl { return .Some(.Control) }
+    if !mods.cmd { return .Some(.NoCommand) }
+    let text = keys.text()
+    for taken in TAKEN {
+        if text == taken { return .Some(.Taken(keys)) }
+    }
+    .None
+}
+
+priv fn key_named(name: str) -> Option<ui.KeyIn> {
+    for named in KEY_NAMES {
+        if named.name == name { return .Some(named.key) }
+    }
+    for n in 1..13 {
+        if name == "f${n}" { return .Some(.F { n: n.to_u8() }) }
+    }
+    let chars = std.text.chars(name)
+    let .Some(ch) = chars.next() else { return .None }
+    if chars.next() is .Some(_) { return .None }
+    .Some(.Char { ch })
+}
+
+/// The name of a key that isn't in `KEY_NAMES`.
+priv fn plain_name(key: ui.KeyIn) -> str {
+    let name = ""
+    match key {
+        .F { n } => name.push("f${n}")
+        .Char { ch } => if std.text.Char.check(ch) is .Some(letter) { std.text.push_char(mut name, letter) }
+        _ => {}
+    }
+    name
+}

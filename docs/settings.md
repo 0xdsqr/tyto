@@ -6,9 +6,27 @@ Open the settings with the gear at the bottom of the left sidebar. Tyto keeps th
 [appearance]
 theme = "system" # "system", "light" or "dark"
 zoom = 100       # percent, from 75 to 200
+
+[keyboard]
+left_sidebar = "cmd+b"
+right_sidebar = "cmd+opt+b"
+zoom_in = "cmd+plus"
+zoom_out = "cmd+minus"
 ```
 
-You can also write the file yourself. Tyto reads it when it starts, and changes only the values you change in the app, so your comments stay. If something in it is wrong, the settings page says where, and Tyto leaves the file alone.
+You can also write the file yourself. Tyto reads it when it starts, and changes only the values you change in the app, so your comments stay. If something in it is wrong, the settings page says what, and Tyto uses the rest. It also leaves the file alone until you fix it, so changes in the app last until you quit.
+
+## Shortcuts
+
+Click the keys of a shortcut on the Keyboard page and press others. Esc cancels, and ⌫ turns the shortcut off. A changed shortcut has an arrow that brings its usual keys back.
+
+In the file, keys are `cmd`, then `opt` or `shift` if you want them, then one key, with a `+` between. `""` is off.
+
+- The key is a character, `f1` to `f12`, or one of `plus`, `minus`, `space`, `tab`, `enter`, `escape`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `left`, `right`, `up` and `down`.
+- Name the key as it is without Shift: `cmd+shift+4`, not `cmd+$`. Plus and equals count as one key, with and without Shift.
+- A shortcut needs `cmd`, and can't have `ctrl`, which is for the terminal.
+- Keys that every Mac app or macOS itself uses can't be chosen, such as `cmd+c`, `cmd+q`, `cmd+space` and `cmd+shift+4`.
+- Two shortcuts can't have the same keys. If you give one the usual keys of another, that other one is off until you choose keys for it.
 
 ## With Nix
 
@@ -31,6 +49,7 @@ Add Tyto to the inputs of your flake, and its module to Home Manager:
       theme = "dark";
       zoom = 110;
     };
+    settings.keyboard.right_sidebar = "cmd+shift+b";
   };
 }
 ```

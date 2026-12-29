@@ -1,0 +1,110 @@
+namespace tyto
+
+priv fn open_keyboard() -> Window {
+    let window = Window.open(1200.0)
+    window.click(in_panes("left").child("settings"))
+    window.click(in_panes("left").child("Keyboard"))
+    window
+}
+
+priv fn in_line(shortcut: tyto.Shortcut, part: str) -> ui.Id {
+    in_panes("main").child("settings").child("middle").child("page").child("shortcuts").child(shortcut.line().name).child(part)
+}
+
+priv fn Window.keys(w: Window, shortcut: tyto.Shortcut) -> str { w.app.settings.shortcuts.keys(shortcut).text() }
+
+test "clicking the keys of a shortcut and pressing others changes them" {
+    let window = open_keyboard()
+    window.click(in_line(.LeftSidebar, "keys"))
+    assert window.app.recorder.shortcut == .Some(.LeftSidebar)
+    window.press('j', CMD_OPT)
+    assert window.app.recorder == tyto.Recorder {}
+    assert window.keys(.LeftSidebar) == "cmd+opt+j"
+    window.click(in_panes("left").child("back"))
+    window.press('b', CMD)
+    assert window.width_of("left") == 248.0
+    window.press('j', CMD_OPT)
+    assert window.width_of("left") == 0.0
+}
+
+test "the keys can be changed without the pointer" {
+    let window = open_keyboard()
+    window.input(.Focus { id: in_line(.ZoomIn, "keys") })
+    window.input(.Key { key: .Enter })
+    assert window.app.recorder.shortcut == .Some(.ZoomIn)
+    window.input(.Key { key: .Up, mods: CMD })
+    assert window.keys(.ZoomIn) == "cmd+up"
+}
+
+test "no shortcut works while keys are being pressed for one" {
+    let window = open_keyboard()
+    window.click(in_line(.LeftSidebar, "keys"))
+    window.press('-', CMD)
+    assert window.app.settings.zoom.percent == 100
+    assert window.app.recorder.refused == .Some((.LeftSidebar, .UsedBy { keys: window.app.settings.shortcuts.keys(.ZoomOut), shortcut: .ZoomOut }))
+    assert window.keys(.LeftSidebar) == "cmd+b"
+}
+
+test "keys that can't be used are refused until others come" {
+    let window = open_keyboard()
+    window.click(in_line(.RightSidebar, "keys"))
+    window.press('c', CMD)
+    let .Some((_, .Taken(_))) = window.app.recorder.refused else { assert false; return }
+    window.press('x', ui.Mods {})
+    assert window.app.recorder.refused == .Some((.RightSidebar, .NoCommand))
+    window.press('x', ui.Mods { ctrl: true })
+    assert window.app.recorder.refused == .Some((.RightSidebar, .Control))
+    assert window.app.recorder.shortcut == .Some(.RightSidebar)
+    window.press('r', CMD)
+    assert window.app.recorder == tyto.Recorder {}
+    assert window.keys(.RightSidebar) == "cmd+r"
+}
+
+test "escape cancels and backspace turns the shortcut off" {
+    let window = open_keyboard()
+    window.click(in_line(.ZoomOut, "keys"))
+    window.input(.Key { key: .Escape })
+    assert window.app.recorder == tyto.Recorder {}
+    assert window.keys(.ZoomOut) == "cmd+minus"
+    window.click(in_line(.ZoomOut, "keys"))
+    window.input(.Key { key: .Backspace })
+    assert window.app.recorder == tyto.Recorder {}
+    assert window.keys(.ZoomOut) == ""
+    window.press('-', CMD)
+    assert window.app.settings.zoom.percent == 100
+}
+
+test "clicking elsewhere, leaving the page or leaving the window cancels" {
+    let window = open_keyboard()
+    window.click(in_line(.LeftSidebar, "keys"))
+    window.input(.Move { x: 700.0, y: 550.0 })
+    window.input(.Down { x: 700.0, y: 550.0 })
+    window.input(.Up { x: 700.0, y: 550.0 })
+    assert window.app.recorder == tyto.Recorder {}
+    window.click(in_line(.LeftSidebar, "keys"))
+    window.click(in_line(.ZoomIn, "keys"))
+    assert window.app.recorder.shortcut == .Some(.ZoomIn)
+    window.click(in_panes("left").child("Appearance"))
+    assert window.app.page == .Settings(.Appearance)
+    assert window.app.recorder == tyto.Recorder {}
+    let app = tyto.App { recorder: tyto.Recorder { shortcut: .Some(.ZoomIn) } }
+    let cmds = ui.Cmds.new<tyto.Msg>()
+    tyto.update(mut app, .WindowActive(false), mut cmds)
+    assert app.recorder == tyto.Recorder {}
+}
+
+test "changed keys can go back to the usual ones unless those are in use" {
+    let window = open_keyboard()
+    assert window.scene.rect_of(in_line(.LeftSidebar, "reset")) is .None
+    window.click(in_line(.LeftSidebar, "keys"))
+    window.press('j', CMD)
+    window.click(in_line(.RightSidebar, "keys"))
+    window.press('b', CMD)
+    window.click(in_line(.LeftSidebar, "reset"))
+    assert window.keys(.LeftSidebar) == "cmd+j"
+    assert window.app.recorder.refused is .Some((.LeftSidebar, .UsedBy { shortcut: .RightSidebar, .. }))
+    window.click(in_line(.RightSidebar, "reset"))
+    window.click(in_line(.LeftSidebar, "reset"))
+    assert window.app.settings.shortcuts == tyto.Shortcuts {}
+    assert window.app.recorder == tyto.Recorder {}
+}

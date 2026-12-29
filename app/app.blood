@@ -1,7 +1,7 @@
 /// What the app knows, what can happen to it, and the window it asks for.
 namespace tyto
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct App {
     pub sidebars: tyto.Sidebars = tyto.Sidebars {}
     /// The sidebar whose edge the pointer is on.
@@ -9,6 +9,7 @@ pub struct App {
     pub page: tyto.Page = .Blank
     pub settings: tyto.Settings = tyto.Settings {}
     pub problem: Option<tyto.SettingsProblem> = .None
+    pub recorder: tyto.Recorder = tyto.Recorder {}
     /// The theme of macOS.
     pub system: tyto.Theme = .Dark
 }
@@ -32,6 +33,12 @@ pub enum Msg {
     ZoomIn
     ZoomOut
     ChooseTheme(tyto.ThemeChoice)
+    /// Lets the next keys be the ones of this shortcut.
+    Record(tyto.Shortcut)
+    PressKeys(tyto.Keys)
+    StopRecording
+    ResetKeys(tyto.Shortcut)
+    WindowActive(bool)
     SettingsSaved(Option<tyto.SettingsProblem>)
     SystemTheme(tyto.Theme)
 }
@@ -54,12 +61,33 @@ pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut _cmds: ui.Cmds<tyto.Msg
         .ResizeSidebar { side: .Left, width } => app.sidebars.left.resize(width)
         .ResizeSidebar { side: .Right, width } => app.sidebars.right.resize(width)
         .PointAtEdge(edge) => app.edge = edge
-        .Show(page) => app.page = page
+        .Show(page) => {
+            app.page = page
+            // What the pointer was on is gone, and so are the keys that were being changed.
+            app.edge = .None
+            app.recorder = tyto.Recorder {}
+        }
         .ZoomIn => app.settings.zoom = app.settings.zoom.larger()
         .ZoomOut => app.settings.zoom = app.settings.zoom.smaller()
         .ChooseTheme(theme) => app.settings.theme = theme
+        .Record(shortcut) => app.recorder = tyto.Recorder { shortcut: .Some(shortcut) }
+        .PressKeys(keys) => if app.recorder.shortcut is .Some(shortcut) { app.choose_keys(shortcut, keys) }
+        .StopRecording | .WindowActive(false) => app.recorder = tyto.Recorder {}
+        .WindowActive(true) => {}
+        .ResetKeys(shortcut) => app.choose_keys(shortcut, shortcut.line().usual)
         .SettingsSaved(problem) => app.problem = problem
         .SystemTheme(theme) => app.system = theme
+    }
+}
+
+/// Gives a shortcut new keys, or says why not and waits for others.
+priv fn App.choose_keys(mut app: tyto.App, shortcut: tyto.Shortcut, keys: tyto.Keys) {
+    match app.settings.shortcuts.refusal(shortcut, keys) {
+        .Some(why) => app.recorder.refused = .Some((shortcut, why))
+        .None => {
+            app.settings.shortcuts.choose(shortcut, keys)
+            app.recorder = tyto.Recorder {}
+        }
     }
 }
 
@@ -72,6 +100,7 @@ pub fn windows(app: tyto.App, mut shell: ui.app.Shell<ui.app.Main, tyto.Msg>) {
         }
         theme: app.theme().for_window()
     })
+    shell.on_change { info => .WindowActive(info.focused) }
 }
 
 /// Gives the open window what its description in `windows` cannot say.

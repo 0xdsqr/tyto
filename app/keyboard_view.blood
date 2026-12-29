@@ -1,0 +1,68 @@
+/// The keyboard page of the settings: every shortcut, and its keys to click and change.
+namespace tyto
+
+/// The shortcut whose new keys are being pressed, and what was wrong with the last ones.
+@derive(Copy, Eq, Show)
+pub struct Recorder {
+    pub shortcut: Option<tyto.Shortcut> = .None
+    pub refused: Option<(tyto.Shortcut, tyto.Refusal)> = .None
+}
+
+pub fn keyboard_page(mut v: ui.View<tyto.Msg>, shortcuts: tyto.Shortcuts, recorder: tyto.Recorder, look: tyto.Palette) {
+    tyto.words(mut v, "how", "Click the keys to change them. Esc cancels, and ⌫ turns a shortcut off.", 13.0, ui.FACE_REGULAR, look.quiet)
+    v.col("shortcuts", ui.Box { gap: 9.0 }) { mut v =>
+        for line in tyto.SHORTCUTS {
+            let shortcut = line.shortcut
+            if ui.Choice.index(shortcut) > 0 { tyto.line_h(mut v, "above ${line.name}", look) }
+            v.row(line.name, ui.Box { h: .Fixed(28.0), align: .Center, gap: 4.0 }) { mut v =>
+                tyto.words(mut v, "does", line.does, 13.0, ui.FACE_REGULAR, look.text)
+                if shortcuts.keys(shortcut) != line.usual {
+                    tyto.icon_button(mut v, "reset", "Back to ${line.usual.signs()}", "arrow.uturn.backward", look, .ResetKeys(shortcut))
+                }
+                keys_button(mut v, line, shortcuts.keys(shortcut), recorder.shortcut == .Some(shortcut), look)
+            }
+            if recorder.refused is .Some((refused, why)) && refused == shortcut {
+                tyto.words(mut v, "why", why.words(), 13.0, ui.FACE_REGULAR, look.accent)
+            }
+        }
+    }
+}
+
+/// Shows the keys, and hears new ones after a click.
+priv fn keys_button(mut v: ui.View<tyto.Msg>, line: tyto.ShortcutLine, keys: tyto.Keys, recording: bool, look: tyto.Palette) {
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
+        color: .Some(if recording { look.text } else { look.quiet })
+        bg: .Some(if recording { look.main } else { look.hover })
+        hover_bg: .Some(if recording { look.main } else { look.on })
+        border_w: 1.0
+        border: .Some(if recording { look.accent } else { ui.Color.clear() })
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 0.0)
+    })
+    v.button_box("keys", if recording { "Press keys" } else { keys.signs() }, .Hug, .Fixed(24.0), style, .Record(line.shortcut))
+    v.describe_label("${line.does}: ${keys.signs()}")
+    v.on_input_masked(ui.InputMask.of(.Key).with(.Text).with(.Blur)) { move event =>
+        match event.kind {
+            // Keys that are still held mustn't do what they were just chosen for.
+            .Key { repeat: true, .. } => .Take
+            _ if !recording => .Pass
+            .Blur => .Send(.StopRecording)
+            .Key { key: .Escape, .. } if event.mods == ui.Mods {} => .Send(.StopRecording)
+            .Key { key: .Backspace | .Delete, .. } if event.mods == ui.Mods {} => .Send(.PressKeys(.Off))
+            .Key { key, .. } => .Send(.PressKeys(tyto.Keys.pressed(key, event.mods)))
+            // Typed without Command, so it doesn't matter what.
+            .Text { .. } => .Send(.PressKeys(tyto.Keys.pressed(.Space, ui.Mods {})))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn Refusal.words(refusal: tyto.Refusal) -> str {
+    match refusal {
+        .NoCommand => "A shortcut needs ⌘."
+        .Control => "⌃ is for the terminal, so a shortcut can't use it."
+        .Taken(keys) => "${keys.signs()} already does something on every Mac."
+        .UsedBy { keys, shortcut } => "${keys.signs()} is already used: ${std.text.lower(shortcut.line().does)}."
+    }
+}

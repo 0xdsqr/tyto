@@ -20,7 +20,7 @@ priv fn problem_saving() -> Option<tyto.SettingsProblem> needs { std.sys.Fs } {
 
 test "without a file the settings are the defaults" {
     provide { std.sys.MemFs } {
-        assert tyto.load_settings(PATH)? == DEFAULTS
+        assert tyto.load_settings(PATH) == (DEFAULTS, .None)
     }
 }
 
@@ -30,8 +30,11 @@ test "every setting is saved and loaded again" {
         let choices: [(tyto.ThemeChoice, u64); 3] = [(.Light, 75), (.Dark, 200), (.System, 110)]
         for (theme, percent) in choices {
             let settings = tyto.Settings { theme, zoom: tyto.Zoom { percent } }
+            settings.shortcuts.choose(.LeftSidebar, .Press { key: .F { n: 2 }, mods: CMD_OPT })
+            settings.shortcuts.choose(.RightSidebar, .Press { key: .Char { ch: '\\' }, mods: CMD })
+            settings.shortcuts.choose(.ZoomIn, .Off)
             tyto.save_settings(PATH, before, settings)?
-            assert tyto.load_settings(PATH)? == settings
+            assert tyto.load_settings(PATH) == (settings.clone(), .None)
             before = settings
         }
     }
@@ -47,12 +50,17 @@ test "saving changes only what changed in the app" {
 
 test "a mistake is reported with its place and the file is left alone" {
     provide { std.sys.MemFs } {
-        let mistakes: [(str, tyto.SettingsProblem); 5] = [
+        let mistakes: [(str, tyto.SettingsProblem); 10] = [
             ("[appearance\n", .Mistake { line: 1 }),
             ("[appearance]\ntheme = \"pink\"\n", .Invalid { setting: .Theme }),
             ("[appearance]\n\ntheme = 3\n", .Invalid { setting: .Theme }),
             ("[appearance]\nzoom = 500\n", .Invalid { setting: .Zoom }),
             ("[appearance]\nzoom = \"big\"\n", .Invalid { setting: .Zoom }),
+            ("[appearance]\nzoom = -5\n", .Invalid { setting: .Zoom }),
+            ("[keyboard]\nzoom_in = \"+\"\n", .Invalid { setting: .Keys(.ZoomIn) }),
+            ("[keyboard]\nzoom_in = false\n", .Invalid { setting: .Keys(.ZoomIn) }),
+            ("[keyboard]\nzoom_in = \"cmd+q\"\n", .Invalid { setting: .Keys(.ZoomIn) }),
+            ("[keyboard]\nzoom_in = \"cmd+j\"\nleft_sidebar = \"cmd+j\"\n", .Clash { first: .LeftSidebar, second: .ZoomIn }),
         ]
         for (text, problem) in mistakes {
             write(text)?
@@ -70,6 +78,50 @@ test "saving through a link keeps the link" {
         std.sys.Fs.symlink("/dotfiles.toml", PATH)?
         tyto.save_settings(PATH, DEFAULTS, tyto.Settings { theme: .Light })?
         assert std.sys.Fs.lstat(PATH)?.kind == .Symlink
-        assert tyto.load_settings("/dotfiles.toml")? == tyto.Settings { theme: .Light }
+        assert tyto.load_settings("/dotfiles.toml") == (tyto.Settings { theme: .Light }, .None)
+    }
+}
+
+test "one mistake doesn't lose the other settings" {
+    provide { std.sys.MemFs } {
+        write("[appearance]\ntheme = \"dark\"\nzoom = 99999999\n\n[keyboard]\nleft_sidebar = \"cmd+j\"\nright_sidebar = \"b\"\n")?
+        let (settings, problem) = tyto.load_settings(PATH)
+        assert problem == .Some(.Invalid { setting: .Zoom })
+        assert settings.theme == .Dark
+        assert settings.zoom.percent == 100
+        assert settings.shortcuts.keys(.LeftSidebar).text() == "cmd+j"
+        assert settings.shortcuts.keys(.RightSidebar).text() == "cmd+opt+b"
+    }
+}
+
+test "keys in the file win from the usual ones, and the second of two that clash is off" {
+    provide { std.sys.MemFs } {
+        write("[keyboard]\nright_sidebar = \"cmd+b\"\n")?
+        let (settings, problem) = tyto.load_settings(PATH)
+        assert problem == .None
+        assert settings.shortcuts.keys(.RightSidebar).text() == "cmd+b"
+        assert settings.shortcuts.keys(.LeftSidebar) == .Off
+        write("[keyboard]\nleft_sidebar = \"cmd+opt+b\"\nright_sidebar = \"cmd+b\"\nzoom_in = \"cmd+b\"\n")?
+        let (settings, problem) = tyto.load_settings(PATH)
+        assert problem == .Some(.Clash { first: .RightSidebar, second: .ZoomIn })
+        assert settings.shortcuts.keys(.LeftSidebar).text() == "cmd+opt+b"
+        assert settings.shortcuts.keys(.RightSidebar).text() == "cmd+b"
+        assert settings.shortcuts.keys(.ZoomIn) == .Off
+    }
+}
+
+test "saving doesn't make a clash with what was changed in the file meanwhile" {
+    provide { std.sys.MemFs } {
+        let text = "[keyboard]\nleft_sidebar = \"cmd+j\"\n"
+        write(text)?
+        let settings = DEFAULTS
+        settings.shortcuts.choose(.ZoomIn, .Press { key: .Char { ch: 'j' }, mods: CMD })
+        try {
+            tyto.save_settings(PATH, DEFAULTS, settings)?
+            assert false
+        } catch {
+            problem => assert problem == .Clash { first: .LeftSidebar, second: .ZoomIn }
+        }
+        assert std.sys.Fs.read_text(PATH)? == text
     }
 }

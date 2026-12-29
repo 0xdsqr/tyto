@@ -1,12 +1,12 @@
 namespace tyto
 
-priv struct Window {
+pub struct Window {
     app: tyto.App = tyto.App {}
     scene: ui.Scene<tyto.Msg>
     shell: ui.Window
 }
 
-priv fn Window.open(width: f32) -> Window {
+pub fn Window.open(width: f32) -> Window {
     let scene = ui.Scene.open<tyto.Msg>(64, width, 600.0)
     scene.prefer(.Instant)
     let window = Window { scene: move scene, shell: ui.Window.headless(.Dark) }
@@ -14,25 +14,25 @@ priv fn Window.open(width: f32) -> Window {
     window
 }
 
-priv fn Window.step(mut w: Window) {
+pub fn Window.step(mut w: Window) {
     let _ = w.scene.step_with(w.app, mut w.shell, ui.OutlineText {}, draw_main)
 }
 
-priv fn Window.input(mut w: Window, event: ui.Input) {
+pub fn Window.input(mut w: Window, event: ui.Input) {
     w.scene.input_with(mut w.app, event, draw_main, update_main)
     w.step()
 }
 
-priv fn Window.press(mut w: Window, ch: u32, mods: ui.Mods) { w.input(.Key { key: .Char { ch }, mods }) }
+pub fn Window.press(mut w: Window, ch: u32, mods: ui.Mods) { w.input(.Key { key: .Char { ch }, mods }) }
 
-priv fn Window.drag(mut w: Window, from: f32, to: f32) {
+pub fn Window.drag(mut w: Window, from: f32, to: f32) {
     w.input(.Move { x: from, y: 300.0 })
     w.input(.Down { x: from, y: 300.0 })
     w.input(.Move { x: to, y: 300.0 })
     w.input(.Up { x: to, y: 300.0 })
 }
 
-priv fn Window.click(mut w: Window, id: ui.Id) {
+pub fn Window.click(mut w: Window, id: ui.Id) {
     let .Some(rect) = w.scene.rect_of(id) else { return }
     let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
     w.input(.Move { x, y })
@@ -45,7 +45,7 @@ priv fn in_titlebar(button: str) -> ui.Id { ui.key("window").child("titlebar").c
 priv fn in_panes(pane: str) -> ui.Id { ui.key("window").child("panes").child(pane) }
 
 /// The width of a pane, or 0 for one that is closed.
-priv fn Window.width_of(w: Window, pane: str) -> f32 {
+pub fn Window.width_of(w: Window, pane: str) -> f32 {
     match w.scene.rect_of(in_panes(pane)) {
         .Some(rect) => rect.w
         .None => 0.0

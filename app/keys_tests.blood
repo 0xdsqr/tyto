@@ -1,0 +1,59 @@
+namespace tyto
+
+priv fn parsed(text: str) -> str {
+    match tyto.Keys.parse(text) {
+        .Some(keys) => "${keys.text()} ${keys.signs()}"
+        .None => "no"
+    }
+}
+
+test "keys are read however people spell them and written one way" {
+    let spellings: [(str, str); 15] = [
+        ("cmd+b", "cmd+b ⌘B"),
+        ("Command + B", "cmd+b ⌘B"),
+        ("shift+ALT+cmd+b", "cmd+opt+shift+b ⌥⇧⌘B"),
+        ("option+cmd+b", "cmd+opt+b ⌥⌘B"),
+        ("cmd+plus", "cmd+plus ⌘+"),
+        ("cmd++", "cmd+plus ⌘+"),
+        ("cmd+opt++", "cmd+opt+plus ⌥⌘+"),
+        ("cmd+=", "cmd+plus ⌘+"),
+        ("cmd+shift+=", "cmd+plus ⌘+"),
+        ("cmd+-", "cmd+minus ⌘-"),
+        ("cmd+f12", "cmd+f12 ⌘F12"),
+        ("cmd+pageup", "cmd+pageup ⌘⇞"),
+        ("cmd+ö", "cmd+ö ⌘Ö"),
+        ("cmd+\\", "cmd+\\ ⌘\\"),
+        ("", " Off"),
+    ]
+    for (text, read) in spellings { assert parsed(text) == read }
+}
+
+test "keys that make no sense are not read" {
+    for text in ["cmd+", "+", "cmd+bb", "cmd+f13", "cmd+f0", "b+cmd", "hyper+b", "cmd+b+j", "cmd++b", "+b", "false"] {
+        assert parsed(text) == "no"
+    }
+}
+
+test "every name of a key is read and written the same" {
+    for named in KEY_NAMES { assert parsed("cmd+${named.name}") == "cmd+${named.name} ⌘${named.sign}" }
+}
+
+test "a shortcut needs command, leaves control alone and doesn't take keys from macOS" {
+    let refusals: [(str, Option<tyto.Refusal>); 6] = [
+        ("b", .Some(.NoCommand))
+        ("opt+f5", .Some(.NoCommand))
+        ("cmd+ctrl+b", .Some(.Control))
+        ("ctrl+b", .Some(.Control))
+        ("cmd+j", .None)
+        ("", .None)
+    ]
+    for (text, refusal) in refusals {
+        let .Some(keys) = tyto.Keys.parse(text) else { assert false; return }
+        assert keys.refusal() == refusal
+    }
+    for text in TAKEN {
+        let .Some(keys) = tyto.Keys.parse(text) else { assert false; return }
+        assert keys.text() == text
+        assert keys.refusal() == .Some(.Taken(keys))
+    }
+}
