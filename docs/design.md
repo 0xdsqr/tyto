@@ -33,7 +33,6 @@ All of them are in `app/theme.blood`, and nowhere else.
 | `quiet` | `#a89f98` | `#6a625d` | Everything else |
 | `accent` | `#b8a2e3` | `#7153b8` | What is chosen, and what is going on |
 | `selected` | `accent` at 20% | `accent` at 22% | Over selected text |
-| `danger` | `#e5877f` | `#b8403a` | What can't be undone |
 
 - **The greys are warm**, never blue. The sidebars are a step darker than the main area, so the chat comes forward.
 - **Purple means something.** It is for what you chose or can send, selected text, and a chat that works or has news. It is never decoration, and the caret isn't purple.
@@ -75,7 +74,7 @@ flowchart TB
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Quiet: new chat
+  [*] --> Working: the first message
   Quiet --> Working: you send a message
   Working --> Quiet: done, while it is open
   Working --> News: done, while another is open
@@ -84,17 +83,16 @@ stateDiagram-v2
   News --> Settled: the check
   Working --> Settled: the check
   Settled --> Quiet: you open it
-  Settled --> [*]: the trash, twice
 ```
 
-*Working* is a turning ring and *News* a dot, both at the end of the row. Under the pointer the check takes that place. Settling a chat doesn't stop its agent, and settling one in which nothing was said deletes it.
+*Working* is a turning ring and *News* a dot, both at the end of the row. Under the pointer the check takes that place. Settling a chat doesn't stop its agent. A new chat has no row until its first message, so with no chats the list is empty.
 
 ## Rules
 
 1. **Nothing fake.** A button is there when it does something.
 2. **Icons for what is used often**, with a tip that says what it does. Words for the rest.
 3. **Pointing changes something.** A button stands out more, and its tip comes after a moment, not at once.
-4. **Ask in place.** Deleting asks in the button itself. There are no dialogs.
+4. **Ask in place.** There are no dialogs.
 5. **Say what happened**, plainly: "Codex isn't installed, or your shell can't find it."
 6. **Motion shows what changed**, such as a sidebar that closes. Nothing moves for show.
 7. **Works with keys and is labelled.** Every button has a name for VoiceOver.

@@ -122,7 +122,7 @@ test "clicking elsewhere keeps the new name, and clicking in it goes on" {
 
 priv fn in_left(name: str) -> ui.Id { ui.key("window").child("panes").child("left").child(name) }
 
-test "the check settles a chat, and only the shelf deletes" {
+test "the check settles a chat, which goes to the shelf" {
     let window = window(.Quiet)
     let check = row(1).child("inside").child("settle")
     assert window.scene.rect_of(check) is .None
@@ -135,27 +135,7 @@ test "the check settles a chat, and only the shelf deletes" {
     assert window.scene.rect_of(row(1)) is .None
     window.click(in_left("settled"))
     assert window.app.chats.shelf_open
-    let settled = in_left("shelf").index(1)
-    let trash = settled.child("inside").child("trash")
-    window.point_at(settled)
-    let at = window.scene.rect_of(trash) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
-    for _ in 0..2 {
-        window.click_at(at.x + at.w - 4.0, at.y + 8.0)
-        assert window.app.chats.deleting == .Some(.One(1))
-    }
-    window.click(trash)
-    assert window.app.chats.orders == [.Delete(1)]
-}
-
-test "leaving the trash keeps the chats" {
-    let window = window(.Quiet)
-    window.app.chats.all[0].settled = 5
-    window.redraw()
-    window.point_at(in_left("settled"))
-    window.click(in_left("settled").child("inside").child("trash"))
-    assert window.app.chats.deleting == .Some(.Settled)
-    window.input(.Move { x: 700.0, y: 200.0 })
-    assert window.app.chats.deleting == .None
+    assert window.scene.rect_of(in_left("shelf").index(1)) is .Some(_)
 }
 
 test "a settled chat comes back when it is opened" {

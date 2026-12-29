@@ -81,15 +81,19 @@ test "settling the open chat opens another" {
     assert chats.orders == [.Settle(1), .Settle(2), .OpenLast]
 }
 
-test "the shelf has the last one first, and is emptied when asked twice" {
+test "the shelf has the one that was settled last first" {
     let chats = two_chats(.Quiet)
-    hear(mut chats, .Chats([engine.Chat { id: 1, settled: 20 }, engine.Chat { id: 2 }, engine.Chat { id: 3, settled: 10 }]))
+    hear(mut chats, .Chats([engine.Chat { id: 1, name: "Owls", settled: 20 }, engine.Chat { id: 2, name: "Bears" }, engine.Chat { id: 3, name: "Foxes", settled: 10 }]))
     assert [chat.id for chat in chats.settled()] == [1, 3]
     assert [chat.id for chat in chats.active()] == [2]
-    tell(mut chats, .Delete(.Settled))
-    assert chats.orders.is_empty()
-    tell(mut chats, .Delete(.Settled))
-    assert chats.orders == [.Delete(1), .Delete(3)]
+}
+
+test "a new chat isn't listed until something was said in it" {
+    let chats = two_chats(.Quiet)
+    hear(mut chats, .Chats([engine.Chat { id: 1, name: "Owls" }, engine.Chat { id: 2 }]))
+    assert [chat.id for chat in chats.active()] == [1]
+    hear(mut chats, .Chats([engine.Chat { id: 1, name: "Owls" }, engine.Chat { id: 2, name: "Hi" }]))
+    assert [chat.id for chat in chats.active()] == [2, 1]
 }
 
 test "a chat that was answered meanwhile is marked until it is opened" {

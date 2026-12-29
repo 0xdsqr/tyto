@@ -200,6 +200,11 @@ test "a settled chat is put away until it is opened, and an empty one is deleted
         assert [chat.id for chat in e.chats] == [1]
         e.send(.Open(1))
         assert e.chats[0].settled == 0
+        // A new chat waits, but one with something in it comes first.
+        e.send(.New)
+        let _ = e.take_news()
+        e.send(.OpenLast)
+        assert e.take_news()[0] is .Opened { chat: 1, .. }
         e.close()
     }
 }

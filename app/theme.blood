@@ -22,8 +22,6 @@ pub struct Palette {
     pub accent: ui.Color
     /// Over text that is selected.
     pub selected: ui.Color
-    /// For what can't be undone.
-    pub danger: ui.Color
     /// Codex's mark in the colour of text.
     pub codex: ui.ImageId = ui.ImageId.none()
 }
@@ -41,7 +39,6 @@ pub fn Theme.palette(theme: tyto.Theme) -> tyto.Palette {
             quiet: rgb(0xa89f98)
             accent: rgb(0xb8a2e3)
             selected: ui.Color.from_rgb(0xb8a2e3, 0.2)
-            danger: rgb(0xe5877f)
         }
         .Light => tyto.Palette {
             side: rgb(0xf0eeec)
@@ -54,7 +51,6 @@ pub fn Theme.palette(theme: tyto.Theme) -> tyto.Palette {
             quiet: rgb(0x6a625d)
             accent: rgb(0x7153b8)
             selected: ui.Color.from_rgb(0x7153b8, 0.22)
-            danger: rgb(0xb8403a)
         }
     }
 }

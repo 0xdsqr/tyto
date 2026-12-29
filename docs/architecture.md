@@ -6,14 +6,14 @@ Tyto is one window for terminals and coding agents. It runs the agents you alrea
 
 ## What works today
 
-You can chat with Codex, choose its model and how long it thinks, keep several chats and rename them, settle the ones that are done, and come back to them after you quit. Opening a settled chat takes it back, and only settled chats can be deleted.
+You can chat with Codex, choose its model and how long it thinks, keep several chats and rename them, settle the ones that are done, and come back to them after you quit. Opening a settled chat takes it back.
 
 ```mermaid
 flowchart LR
   subgraph app[Tyto]
     window["<b>Window</b><br><code>app/</code>"]
     engine["<b>Engine</b><br><code>libs/engine</code>"]
-    window -- "Open, New, Rename, Settle,<br>Delete, Choose, Say, Stop" --> engine
+    window -- "Open, New, Rename, Settle,<br>Choose, Say, Stop" --> engine
     engine -- "Models, Chats, Opened,<br>Added, More, Finished" --> window
   end
   engine --- db[("tyto.db")]
@@ -54,7 +54,8 @@ The title can come before, during or after the answer.
 - **A chat names itself.** It starts with the first words you said. As soon as Codex is at work on the answer, Tyto asks it for a title too, in a thread of its own that Codex keeps no record of, with the least thinking the model has. A name you typed always stays.
 - **Copying.** Point at a message of yours or an answer to see its time and a button that copies all of it, an answer as the Markdown that the agent wrote. You can also select text across messages and copy that.
 - **Each chat is quiet, thinking, running a command or writing.** The engine says so with the list of chats. In the sidebar a ring turns while a chat works, and a dot stays until you have looked at what it did.
-- **Deleting a chat** removes it from Tyto for good. Codex keeps its own record of the thread.
+- **A new chat isn't in the sidebar** until its first message, which names it. Tyto keeps one such chat at most.
+- **Chats can't be deleted in the window yet.** The engine can, and Codex would keep its own record of the thread.
 - **Codex can only read.** It works in an empty folder of its own, and can't change a file or ask you a question yet.
 - **Two tables**, which are below. The larger ones in [What is kept](#what-is-kept) come with the things they hold.
 - **One Tyto at a time saves.** A second one says so, and its new chats are gone when it quits.

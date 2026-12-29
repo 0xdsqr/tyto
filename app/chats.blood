@@ -10,8 +10,6 @@ pub struct Chats {
     /// The chat whose name is being changed, and the new name.
     pub renaming: Option<u64> = .None
     pub name: ui.TextField = ui.TextField {}
-    /// What the trash was clicked for once. The second click deletes it.
-    pub deleting: Option<tyto.Deletion> = .None
     /// Chats that were answered while another was open.
     pub unseen: Vec<u64> = []
     /// Whether the settled chats show.
@@ -30,13 +28,6 @@ pub struct Chats {
     pub orders: Vec<engine.Order> = []
     /// What to do with the clipboard, which only `main` can reach.
     pub clipboard: Option<tyto.ClipboardWish> = .None
-}
-
-@derive(Copy, Eq, Show)
-pub enum Deletion {
-    One(u64)
-    /// Everything that is settled.
-    Settled
 }
 
 @derive(Eq, Show)
@@ -94,8 +85,6 @@ pub enum ChatMsg {
     CancelName
     Settle(u64)
     ToggleShelf
-    Delete(tyto.Deletion)
-    KeepChats
     EditDraft(tyto.EditorChange)
     Paste(str)
     Pick(bool)
@@ -126,9 +115,6 @@ pub enum ChatMsg {
     Clock(i64)
 }
 
-/// What a chat is called. Its first message names it.
-pub fn chat_name(chat: engine.Chat) -> str { if chat.name == "" { "Untitled" } else { chat.name.clone() } }
-
 pub fn Chats.find(chats: tyto.Chats, id: u64) -> Option<engine.Chat> { chats.all.find({ chat => chat.id == id }) }
 
 pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.Cmds<tyto.Msg>) {
@@ -144,7 +130,7 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
         .Rename(id) => {
             let .Some(chat) = chats.find(id) else { return }
             chats.renaming = .Some(id)
-            chats.name.set(tyto.chat_name(chat))
+            chats.name.set(chat.name)
             chats.name.select_all()
             cmds.focus(tyto.name_field(id))
         }
@@ -164,8 +150,6 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
             if chats.open.id == id { chats.orders.push(.OpenLast) }
         }
         .ToggleShelf => chats.shelf_open = !chats.shelf_open
-        .Delete(what) => chats.delete(what)
-        .KeepChats => chats.deleting = .None
         .EditDraft(change) => {
             chats.draft.apply(change)
             match change {
@@ -258,22 +242,10 @@ priv fn Chats.choose(mut chats: tyto.Chats, model: str, level: str) {
     chats.orders.push(.Choose { chat: chats.open.id, choice: engine.Choice { model: model.clone(), level: level.clone() } })
 }
 
-/// Asks first. Only settled chats can be deleted, so an open one never is.
-priv fn Chats.delete(mut chats: tyto.Chats, what: tyto.Deletion) {
-    if chats.deleting != .Some(what) {
-        chats.deleting = .Some(what)
-        return
-    }
-    chats.deleting = .None
-    match what {
-        .One(id) => chats.orders.push(.Delete(id))
-        .Settled => for chat in chats.settled() { chats.orders.push(.Delete(chat.id)) }
-    }
-}
-
-/// The chats that aren't settled, the newest first.
+/// The chats that aren't settled, the newest first. A new one isn't among them until its first message,
+/// which names it.
 pub fn Chats.active(chats: tyto.Chats) -> Vec<engine.Chat> {
-    let active = [chat.clone() for chat in chats.all if chat.settled == 0]
+    let active = [chat.clone() for chat in chats.all if chat.settled == 0 && chat.name != ""]
     active.reverse()
     active
 }

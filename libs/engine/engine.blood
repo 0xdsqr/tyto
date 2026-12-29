@@ -90,7 +90,7 @@ pub enum Order {
     New
     /// Takes the chat back too, if it was settled.
     Open(u64)
-    /// Opens the newest chat that isn't settled, or a new one if there is none.
+    /// Opens the newest chat with something in it that isn't settled, or a new one if there is none.
     OpenLast
     Rename { chat: u64, name: str }
     /// Counts from the next message on.
@@ -247,7 +247,7 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
             e.open_chat(chat)
         }
         .OpenLast => {
-            let active = [chat.id for chat in e.chats if chat.settled == 0]
+            let active = [chat.id for chat in e.chats if chat.settled == 0 && chat.name != ""]
             if active.is_empty() { e.send(.New) } else { e.open_chat(active[active.len() - 1]) }
         }
         .Rename { chat, name } => {

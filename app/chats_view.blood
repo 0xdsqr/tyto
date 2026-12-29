@@ -18,11 +18,9 @@ priv const WORDS_SIDE: f32 = 10.0
 priv const SETTLED_H: f32 = 32.0
 /// How much of the window's height the shelf may take.
 priv const SHELF_PART: f32 = 0.4
-/// A small button at the end of a line, and one that asks whether to delete.
+/// What stands at the end of a row.
 priv const SMALL_W: f32 = 22.0
 priv const SMALL_H: f32 = 22.0
-priv const ASK_W: f32 = 58.0
-priv const ASK_ALL_W: f32 = 74.0
 
 /// The box in which a chat is renamed.
 pub fn name_field(chat: u64) -> ui.Id { ROWS.index(chat).child("inside").child("name") }
@@ -39,7 +37,7 @@ pub fn chat_list(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: 
     if open > 0.0 {
         let height = std.num.min(settled.len().to_f32() * SETTLED_H, v.height() * SHELF_PART)
         v.scroll("shelf", ui.Box { h: .Fixed(height * open) }) { mut v =>
-            for chat in settled { settled_row(mut v, chats, chat, width - WORDS_SIDE - END, look) }
+            for chat in settled { settled_row(mut v, chat, width - WORDS_SIDE - END, look) }
         }
     }
 }
@@ -64,7 +62,7 @@ priv fn chat_row(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, chat: engine.Chat,
             }
             let state = chat_state(chats, chat)
             let end_w = if pointed || state != .Quiet { SMALL_W + NAME_GAP } else { 0.0 }
-            tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_MEDIUM, look.text, width - tyto.ICON - NAME_GAP - end_w)
+            tyto.one_line(mut v, "words", chat.name, 13.0, ui.FACE_MEDIUM, look.text, width - tyto.ICON - NAME_GAP - end_w)
             if pointed { settle_button(mut v, chat.id, look) } else { state_mark(mut v, state, look) }
         }
     }
@@ -111,7 +109,7 @@ priv fn open_button(mut v: ui.View<tyto.Msg>, chat: engine.Chat, open: bool, poi
         focus_for: v.scope_id().child("button")
     })
     v.button_box("button", "", .Fill, .Fill, button, .Chat(.Open(chat.id)))
-    v.describe_label(tyto.chat_name(chat))
+    v.describe_label(chat.name)
     if open { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
     if chat.settled != 0 { return }
     v.on_input_masked(ui.InputMask.of(.Down)) { move event =>
@@ -121,7 +119,6 @@ priv fn open_button(mut v: ui.View<tyto.Msg>, chat: engine.Chat, open: bool, poi
 
 /// The top of the shelf, which opens and closes it.
 priv fn shelf_head(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, count: u64, look: tyto.Palette) {
-    let deleting = chats.deleting == .Some(.Settled)
     let pointed = v.hover_within(LEFT.child("settled"))
     let ink = if pointed { look.text } else { look.quiet }
     v.stack("settled", ui.Box { h: .Fixed(SETTLED_H) }) { mut v =>
@@ -131,51 +128,17 @@ priv fn shelf_head(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, count: u64, look
         v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: WORDS_SIDE, top: 0.0, right: SIDE, bottom: 0.0 } }) { mut v =>
             v.text_box("words", "Settled", .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(ink) }))
             tyto.words(mut v, "count", "${count}", 12.0, ui.FACE_REGULAR, look.quiet)
-            if pointed { trash(mut v, .Settled, deleting, look) }
             tyto.small_icon(mut v, "icon", if chats.shelf_open { "chevron.down" } else { "chevron.right" }, ink)
         }
     }
 }
 
-priv fn settled_row(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, chat: engine.Chat, width: f32, look: tyto.Palette) {
-    let deleting = chats.deleting == .Some(.One(chat.id))
+priv fn settled_row(mut v: ui.View<tyto.Msg>, chat: engine.Chat, width: f32, look: tyto.Palette) {
     let pointed = v.hover_within(SHELF.index(chat.id))
     v.stack_ix(chat.id, ui.Box { h: .Fixed(SETTLED_H) }) { mut v =>
         open_button(mut v, chat, false, pointed, look)
         v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: WORDS_SIDE, top: 0.0, right: END, bottom: 0.0 } }) { mut v =>
-            let end_w = if !pointed { 0.0 } else if deleting { ASK_W + NAME_GAP } else { SMALL_W + NAME_GAP }
-            tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_REGULAR, if pointed { look.text } else { look.quiet }, width - end_w)
-            if pointed { trash(mut v, .One(chat.id), deleting, look) }
+            tyto.one_line(mut v, "words", chat.name, 13.0, ui.FACE_REGULAR, if pointed { look.text } else { look.quiet }, width)
         }
-    }
-}
-
-/// The first click asks and the second deletes. A double click only asks. What listens is there before
-/// the first click, as a button only hears the pointer leave if it heard it come.
-priv fn trash(mut v: ui.View<tyto.Msg>, what: tyto.Deletion, deleting: bool, look: tyto.Palette) {
-    let (label, words, ask_w) = if what == .Settled { ("Delete all of these", "Delete all?", ASK_ALL_W) } else { ("Delete", "Delete?", ASK_W) }
-    v.stack("trash", ui.Box { w: .Fixed(if deleting { ask_w } else { SMALL_W }), h: .Fixed(SMALL_H) }) { mut v =>
-        let pointed = v.hover_within(v.scope_id())
-        let button = v.style(ui.Style {
-            radius: 6.0
-            bg: .Some(if deleting { ui.Color { a: 0.16, ..look.danger } } else { ui.Color.clear() })
-            hover_bg: .Some(if deleting { ui.Color { a: 0.26, ..look.danger } } else { look.line })
-            focus_for: v.scope_id().child("button")
-        })
-        v.button_box("button", "", .Fill, .Fill, button, .Chat(.Delete(what)))
-        v.describe_label(if deleting { words } else { label })
-        v.on_input_masked(ui.InputMask.of(.Down).with(.Leave)) { move event =>
-            match event.kind {
-                .Down { clicks: 2, .. } if deleting => .Take
-                .Leave if deleting => .Send(.Chat(.KeepChats))
-                _ => .Pass
-            }
-        }
-        v.row("inside", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.decorative()
-            if deleting { v.text_box("ask", words, .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(look.danger) })) }
-            else { tyto.icon(mut v, "icon", "trash", if pointed { look.text } else { look.quiet }) }
-        }
-        if !deleting { tyto.tip(mut v, label, .UnderRight, look) }
     }
 }
