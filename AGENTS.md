@@ -18,7 +18,7 @@ nix fmt                           # Nix files
 
 ## Design
 
-Read `docs/architecture.md` before you add a part, and `docs/agents.md` before you touch how Tyto talks with an agent. Keep them true: change them in the same commit as the code.
+Read `docs/architecture.md` before you add a part, `docs/design.md` before you change how something looks, and `docs/agents.md` before you touch how Tyto talks with an agent. `docs/README.md` lists all pages. Keep them true: change them in the same commit as the code.
 
 ## Layout
 

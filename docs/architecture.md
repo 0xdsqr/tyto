@@ -20,6 +20,33 @@ flowchart LR
   engine -- "JSON lines" --- codex["codex app-server"]
 ```
 
+A message today, in a new chat:
+
+```mermaid
+sequenceDiagram
+  participant W as Window
+  participant E as Engine
+  participant D as tyto.db
+  participant C as Codex
+  W->>E: Say "how do owls hunt in the dark?"
+  E->>D: save it, and name the chat after its first words
+  E-->>W: Chats, Added
+  E->>C: thread/start, turn/start
+  C-->>E: the turn began
+  E->>C: a second thread that isn't kept: find a title
+  loop until the turn ends
+    C-->>E: thinking, commands, text
+    E-->>W: Added, More, Finished
+    E->>D: save each message when it is finished
+  end
+  C-->>E: title: "Owls hunting in the dark"
+  E-->>W: Chats, with the new name
+  C-->>E: turn/completed
+  E-->>W: Chats: this one is quiet
+```
+
+The title can come before, during or after the answer.
+
 - **The engine runs inside the app**, on the same loop as the window. Each time round it takes what Codex has written so far, and never waits for more. While Codex answers, the loop looks every 30 ms.
 - **One Codex for all chats.** It starts with Tyto, through your login shell, so it is the Codex you have in a terminal.
 - **Codex says which models there are**, and how long each can think. Tyto has no list of its own, and only keeps which ones you gave a star, in the settings. A chat starts with what your Codex settings say, or with what you chose in the chat before it. Tyto keeps your choice for each chat, and sends it with every message.
@@ -29,10 +56,45 @@ flowchart LR
 - **Each chat is quiet, thinking, running a command or writing.** The engine says so with the list of chats. In the sidebar a ring turns while a chat works, and a dot stays until you have looked at what it did.
 - **Deleting a chat** removes it from Tyto for good. Codex keeps its own record of the thread.
 - **Codex can only read.** It works in an empty folder of its own, and can't change a file or ask you a question yet.
-- **Two tables**, `chat` and `message`. The larger ones in [What is kept](#what-is-kept) come with the things they hold.
+- **Two tables**, which are below. The larger ones in [What is kept](#what-is-kept) come with the things they hold.
 - **One Tyto at a time saves.** A second one says so, and its new chats are gone when it quits.
 - **Tyto breaks a chat into lines itself.** `app/chat_layout.blood` gives everything its place before it is drawn. That is how it knows which letter is under the pointer, which Blood's own text doesn't say.
 - **The view only draws.** `app/reader.blood` keeps a chat at its end while an answer grows, moves it with the scroll bar, and knows which message you are reading, for the ticks beside it. Those ticks are an idea from [T3 Code](https://github.com/pingdotgg/t3code).
+
+```mermaid
+erDiagram
+  CHAT ||--o{ MESSAGE : has
+  CHAT {
+    int id
+    text name
+    text thread "Codex's own id for it"
+    text model
+    text level "how long it thinks"
+    int used "when something last happened"
+    int settled "when it was put away, or 0"
+  }
+  MESSAGE {
+    int id
+    int chat
+    text author "you, agent, thinking, command or tyto"
+    text text
+    int at "when it was finished"
+  }
+```
+
+From the chats to the screen, in `app/`:
+
+```mermaid
+flowchart LR
+  news(["News"]) --> chats["<b>chats</b><br>what the window knows"]
+  chats --> markdown["<b>markdown</b><br>passages"]
+  markdown --> layout["<b>chat_layout</b> and <b>text_lines</b><br>rows, lines, letters"]
+  layout --> view["<b>chat_view</b><br>draws"]
+  view -- "clicks, keys, selecting" --> chats
+  view --> reader["<b>reader</b><br>scrolls after each frame"]
+  reader -- "where it is" --> chats
+  chats --> orders(["Orders"])
+```
 
 ## Three parts
 
@@ -223,7 +285,7 @@ flowchart LR
 
 ## The steps
 
-1. **Codex.** Chats that are kept, answers and stop work. Projects, edits and questions come after Claude, one by one, for both.
+1. **Codex.** Chats that are kept, answers and stop work. Projects, edits, questions and [skills](skills.md) come after Claude, one by one, for both.
 2. **Claude**, through your own `claude`. It comes early, so that what the agents share is built for two and not only for Codex.
 3. **A terminal**, in the same window.
 4. **The engine by itself**, in the background, on a private socket. Now everything goes on when you quit the window.

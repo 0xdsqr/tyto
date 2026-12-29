@@ -85,6 +85,10 @@ The [Agent Client Protocol](https://agentclientprotocol.com) is one language bet
 
 What we do take from it is its shape: items that are updated by their id, and what an agent *can do* told apart from who it is. That way an ACP agent fits in later as one more file.
 
+### Skills
+
+Skills belong to the agent. Tyto will list the ones your agent has and pass on the one you choose, as T3 Code does, and has none of its own for now. [Skills](skills.md) has the plan.
+
 ### Claude and your plan
 
 - Anthropic doesn't let other apps offer a Claude login, or send requests with your plan's credentials. It does let you sign in to the unmodified `claude` with your plan.
