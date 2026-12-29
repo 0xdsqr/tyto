@@ -1,7 +1,9 @@
 /// How large everything in the window is. The window scales itself, so nothing else has to know.
 namespace tyto
 
-/// In percent. A Mac window takes 75 to 200.
+/// In percent, as far as a Mac window goes.
+pub const ZOOM_MIN: u64 = 75
+pub const ZOOM_MAX: u64 = 200
 priv const ZOOM_LEVELS: [u64; 9] = [75, 80, 90, 100, 110, 125, 150, 175, 200]
 
 @derive(Copy, Eq, Show)

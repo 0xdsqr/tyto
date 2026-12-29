@@ -13,6 +13,12 @@ pub struct Sidebar {
     pub width: f32 = 248.0
 }
 
+@derive(Copy, Eq, Show)
+pub struct Sidebars {
+    pub left: tyto.Sidebar = tyto.Sidebar { state: .Open }
+    pub right: tyto.Sidebar = tyto.Sidebar { state: .Closed }
+}
+
 priv const SIDEBAR_MIN_W: f32 = 180.0
 priv const SIDEBAR_MAX_W: f32 = 480.0
 priv const MAIN_MIN_W: f32 = 320.0
@@ -26,6 +32,13 @@ pub fn Sidebar.toggle(mut s: tyto.Sidebar) {
 
 pub fn Sidebar.resize(mut s: tyto.Sidebar, width: f32) {
     s.width = std.num.clamp(width, SIDEBAR_MIN_W, SIDEBAR_MAX_W)
+}
+
+/// A sidebar as it was saved, inside today's limits.
+pub fn Sidebar.restore(open: bool, width: f32) -> tyto.Sidebar {
+    let sidebar = tyto.Sidebar { state: if open { .Open } else { .Closed } }
+    sidebar.resize(width)
+    sidebar
 }
 
 /// The widths to draw when the sidebars want `left` and `right`. The main area keeps its room first,

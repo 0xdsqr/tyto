@@ -40,7 +40,7 @@ let
     dontInstall = true;
     dontFixup = true;
     outputHashMode = "recursive";
-    outputHash = "sha256-OCkM8fG3Z+EUR7lKVefmiAG/iVPIaSMpNyz9oBOWY34=";
+    outputHash = "sha256-Jk8guf9391keL8o55TXPaBlbK0K7t0Woyq783o291Ms=";
   };
 
   infoPlist = builtins.toFile "Info.plist" (

@@ -52,6 +52,8 @@
         }
       );
 
+      homeModules.default = import ./nix/home-manager.nix { inherit self; };
+
       # Building a package also lints and tests it, so this is everything there is to check.
       checks = forAllSystems (
         { packages, treefmt, ... }: packages // { formatting = treefmt.check self; }

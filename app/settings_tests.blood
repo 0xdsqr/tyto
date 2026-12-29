@@ -1,39 +1,62 @@
 namespace tyto
 
 priv const PATH: str = "/home/.config/tyto/settings.toml"
+priv const DEFAULTS: tyto.Settings = tyto.Settings {}
 
-test "without a file the theme follows the system" {
-    provide { std.sys.MemFs } {
-        assert tyto.load_settings(PATH) == (tyto.Settings { theme: .System }, .None)
+/// Writes the file as a person would.
+priv fn write(text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/home/.config/tyto")?
+    std.sys.write_text(PATH, text)?
+}
+
+priv fn problem_saving() -> Option<tyto.SettingsProblem> needs { std.sys.Fs } {
+    try {
+        tyto.save_settings(PATH, DEFAULTS, tyto.Settings { theme: .Dark })?
+        .None
+    } catch {
+        problem => .Some(problem)
     }
 }
 
-test "every theme is saved and loaded again" {
+test "without a file the settings are the defaults" {
     provide { std.sys.MemFs } {
-        for i in 0..ui.Choice.count<tyto.ThemeChoice>() {
-            let settings = tyto.Settings { theme: ui.Choice.from_index<tyto.ThemeChoice>(i) ?? .System }
-            assert tyto.save_settings(PATH, settings) == .None
-            assert tyto.load_settings(PATH) == (settings, .None)
+        assert tyto.load_settings(PATH)? == DEFAULTS
+    }
+}
+
+test "every setting is saved and loaded again" {
+    provide { std.sys.MemFs } {
+        let before = DEFAULTS
+        let choices: [(tyto.ThemeChoice, u64); 3] = [(.Light, 75), (.Dark, 200), (.System, 110)]
+        for (theme, percent) in choices {
+            let settings = tyto.Settings { theme, zoom: tyto.Zoom { percent } }
+            tyto.save_settings(PATH, before, settings)?
+            assert tyto.load_settings(PATH)? == settings
+            before = settings
         }
     }
 }
 
-test "saving keeps comments and settings that Tyto doesn't know" {
+test "saving changes only what changed in the app" {
     provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("/home/.config/tyto")?
-        std.sys.write_text(PATH, "# mine\nfont = \"Mono\"\n\n[appearance]\ntheme = \"light\" # bright\n")?
-        assert tyto.save_settings(PATH, tyto.Settings { theme: .Dark }) == .None
-        assert std.sys.Fs.read_text(PATH)? == "# mine\nfont = \"Mono\"\n\n[appearance]\ntheme = \"dark\" # bright\n"
+        write("# mine\nfont = \"Mono\"\n\n[appearance]\ntheme = \"light\" # bright\nzoom = 150\n")?
+        tyto.save_settings(PATH, tyto.Settings { theme: .Light }, tyto.Settings { theme: .Dark })?
+        assert std.sys.Fs.read_text(PATH)? == "# mine\nfont = \"Mono\"\n\n[appearance]\ntheme = \"dark\" # bright\nzoom = 150\n"
     }
 }
 
-test "a file with a mistake is reported and left alone" {
+test "a mistake is reported with its place and the file is left alone" {
     provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("/home/.config/tyto")?
-        for text in ["[appearance\n", "[appearance]\ntheme = \"pink\"\n", "[appearance]\ntheme = 3\n"] {
-            std.sys.write_text(PATH, text)?
-            assert tyto.load_settings(PATH) == (tyto.Settings {}, .Some(.Unreadable))
-            assert tyto.save_settings(PATH, tyto.Settings { theme: .Dark }) == .Some(.Unreadable)
+        let mistakes: [(str, tyto.SettingsProblem); 5] = [
+            ("[appearance\n", .Mistake { line: 1 }),
+            ("[appearance]\ntheme = \"pink\"\n", .Invalid { setting: .Theme }),
+            ("[appearance]\n\ntheme = 3\n", .Invalid { setting: .Theme }),
+            ("[appearance]\nzoom = 500\n", .Invalid { setting: .Zoom }),
+            ("[appearance]\nzoom = \"big\"\n", .Invalid { setting: .Zoom }),
+        ]
+        for (text, problem) in mistakes {
+            write(text)?
+            assert problem_saving() == .Some(problem)
             assert std.sys.Fs.read_text(PATH)? == text
         }
     }
@@ -41,11 +64,12 @@ test "a file with a mistake is reported and left alone" {
 
 test "saving through a link keeps the link" {
     provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("/home/.config/tyto")?
+        write("")?
+        std.sys.Fs.remove(PATH)?
         std.sys.write_text("/dotfiles.toml", "")?
         std.sys.Fs.symlink("/dotfiles.toml", PATH)?
-        assert tyto.save_settings(PATH, tyto.Settings { theme: .Light }) == .None
+        tyto.save_settings(PATH, DEFAULTS, tyto.Settings { theme: .Light })?
         assert std.sys.Fs.lstat(PATH)?.kind == .Symlink
-        assert tyto.load_settings("/dotfiles.toml") == (tyto.Settings { theme: .Light }, .None)
+        assert tyto.load_settings("/dotfiles.toml")? == tyto.Settings { theme: .Light }
     }
 }

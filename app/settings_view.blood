@@ -1,38 +1,95 @@
-/// The settings page, which takes the place of the main area.
+/// The settings: their sections in the left sidebar, and the page of the open one beside it.
 namespace tyto
 
-pub fn settings_page(mut v: ui.View<tyto.Msg>, app: tyto.App, look: tyto.Palette) {
-    v.scroll("settings", ui.Box { h: .Fill, pad: ui.Insets.xy(32.0, 24.0) }) { mut v =>
+pub fn settings_sections(mut v: ui.View<tyto.Msg>, open: tyto.SettingsSection, look: tyto.Palette) {
+    tyto.sidebar_row(mut v, "back", "Back", "chevron.left", false, look, .Show(.Blank))
+    v.spacer("gap", .Fill, .Fixed(12.0))
+    for i in 0..ui.Choice.count<tyto.SettingsSection>() {
+        if ui.Choice.from_index<tyto.SettingsSection>(i) is .Some(section) {
+            let symbol = match section {
+                .Appearance => "circle.lefthalf.filled"
+                .Keyboard => "keyboard"
+            }
+            let name = ui.Choice.label<tyto.SettingsSection>(i)
+            tyto.sidebar_row(mut v, name, name, symbol, section == open, look, .Show(.Settings(section)))
+        }
+    }
+}
+
+pub fn settings_page(mut v: ui.View<tyto.Msg>, section: tyto.SettingsSection, app: tyto.App, look: tyto.Palette) {
+    v.scroll("settings", ui.Box { h: .Fill, pad: ui.Insets.xy(32.0, 12.0) }) { mut v =>
         v.row("middle", ui.Box { justify: .Center }) { mut v =>
             v.col("page", ui.Box { max_w: 600.0, gap: 28.0 }) { mut v =>
-                v.row("top", ui.Box { align: .Center }) { mut v =>
-                    tyto.words(mut v, "title", "Settings", 22.0, ui.FACE_SEMIBOLD, look.text)
-                    v.describe_heading()
-                    tyto.icon_button(mut v, "close", "Close settings", "xmark", false, look, .ToggleSettings)
-                }
-                v.col("appearance", ui.Box { gap: 14.0 }) { mut v =>
-                    v.col("heading", ui.Box { gap: 3.0 }) { mut v =>
-                        tyto.words(mut v, "name", "Appearance", 14.0, ui.FACE_SEMIBOLD, look.text)
-                        v.describe_heading()
-                        tyto.words(mut v, "about", "System follows your Mac between light and dark.", 13.0, ui.FACE_REGULAR, look.quiet)
-                    }
-                    v.row("themes", ui.Box { gap: 14.0 }) { mut v =>
-                        for i in 0..ui.Choice.count<tyto.ThemeChoice>() {
-                            if ui.Choice.from_index<tyto.ThemeChoice>(i) is .Some(choice) {
-                                theme_card(mut v, choice, choice == app.settings.theme, look)
-                            }
-                        }
-                    }
+                tyto.words(mut v, "title", ui.Choice.label<tyto.SettingsSection>(ui.Choice.index(section)), 22.0, ui.FACE_SEMIBOLD, look.text)
+                v.describe_heading()
+                match section {
+                    .Appearance => appearance(mut v, app.settings, look)
+                    .Keyboard => keyboard(mut v, look)
                 }
                 if app.problem is .Some(problem) {
                     let words = match problem {
-                        .Unreadable => "settings.toml has a mistake or can't be read, so changes last until you quit."
+                        .Mistake { line } => "Line ${line} of settings.toml has a mistake, so changes last until you quit."
+                        .Invalid { setting } => "${setting.key()} in settings.toml has a value that doesn't work, so changes last until you quit."
+                        .Unreadable => "settings.toml can't be read, so changes last until you quit."
                         .ReadOnly => "settings.toml is read-only, so changes last until you quit."
                     }
                     tyto.words(mut v, "problem", words, 13.0, ui.FACE_REGULAR, look.quiet)
                 }
             }
         }
+    }
+}
+
+priv fn appearance(mut v: ui.View<tyto.Msg>, settings: tyto.Settings, look: tyto.Palette) {
+    v.col("theme", ui.Box { gap: 14.0 }) { mut v =>
+        about(mut v, "Theme", "System follows your Mac between light and dark.", look)
+        v.row("themes", ui.Box { gap: 14.0 }) { mut v =>
+            for i in 0..ui.Choice.count<tyto.ThemeChoice>() {
+                if ui.Choice.from_index<tyto.ThemeChoice>(i) is .Some(choice) {
+                    theme_card(mut v, choice, choice == settings.theme, look)
+                }
+            }
+        }
+    }
+    tyto.line_h(mut v, "line", look)
+    v.row("zoom", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+        about(mut v, "Zoom", "The size of everything in the window.", look)
+        tyto.icon_button(mut v, "smaller", "Smaller", "minus", look, .ZoomOut)
+        let percent = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(look.text) })
+        v.text_box("percent", "${settings.zoom.percent}%", .Fixed(48.0), .Hug, percent)
+        tyto.icon_button(mut v, "larger", "Larger", "plus", look, .ZoomIn)
+    }
+}
+
+/// The shortcuts, each with the first of the keys that do it.
+priv fn keyboard(mut v: ui.View<tyto.Msg>, look: tyto.Palette) {
+    v.col("shortcuts", ui.Box { gap: 12.0 }) { mut v =>
+        for i in 0..tyto.SHORTCUTS.len() {
+            let shortcut = tyto.SHORTCUTS[i]
+            if i > 0 {
+                if tyto.SHORTCUTS[i - 1].msg == shortcut.msg { continue }
+                tyto.line_h(mut v, "line ${i}", look)
+            }
+            v.row(shortcut.name, ui.Box { align: .Center }) { mut v =>
+                tyto.words(mut v, "name", shortcut.name, 13.0, ui.FACE_REGULAR, look.text)
+                let keys = v.style(ui.Style {
+                    font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
+                    color: .Some(look.quiet)
+                    bg: .Some(look.hover)
+                    radius: 6.0
+                    pad: ui.Insets.xy(8.0, 3.0)
+                })
+                v.text("keys", shortcut.keys(), keys)
+            }
+        }
+    }
+}
+
+/// The name of a setting, and what it does.
+priv fn about(mut v: ui.View<tyto.Msg>, name: str, does: str, look: tyto.Palette) {
+    v.col("about", ui.Box { gap: 3.0 }) { mut v =>
+        tyto.words(mut v, "name", name, 14.0, ui.FACE_SEMIBOLD, look.text)
+        tyto.words(mut v, "does", does, 13.0, ui.FACE_REGULAR, look.quiet)
     }
 }
 

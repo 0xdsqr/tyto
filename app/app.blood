@@ -3,11 +3,9 @@ namespace tyto
 
 @derive(Copy, Eq, Show)
 pub struct App {
-    pub left: tyto.Sidebar = tyto.Sidebar { state: .Open }
-    pub right: tyto.Sidebar = tyto.Sidebar { state: .Closed }
+    pub sidebars: tyto.Sidebars = tyto.Sidebars {}
     /// The sidebar whose edge the pointer is on.
     pub edge: Option<tyto.Side> = .None
-    pub zoom: tyto.Zoom = tyto.Zoom {}
     pub page: tyto.Page = .Blank
     pub settings: tyto.Settings = tyto.Settings {}
     pub problem: Option<tyto.SettingsProblem> = .None
@@ -15,18 +13,24 @@ pub struct App {
     pub system: tyto.Theme = .Dark
 }
 
-/// What the main area shows.
+/// What the window shows. The settings take all of it, with their sections in the left sidebar.
 @derive(Copy, Eq, Show)
-pub enum Page { Blank, Settings }
+pub enum Page {
+    Blank
+    Settings(tyto.SettingsSection)
+}
+
+@derive(Copy, Eq, Show, ui.Choice)
+pub enum SettingsSection { Appearance, Keyboard }
 
 @derive(Copy, Eq, Show)
 pub enum Msg {
     ToggleSidebar(tyto.Side)
     ResizeSidebar { side: tyto.Side, width: f32 }
     PointAtEdge(Option<tyto.Side>)
+    Show(tyto.Page)
     ZoomIn
     ZoomOut
-    ToggleSettings
     ChooseTheme(tyto.ThemeChoice)
     SettingsSaved(Option<tyto.SettingsProblem>)
     SystemTheme(tyto.Theme)
@@ -37,23 +41,22 @@ pub fn App.theme(app: tyto.App) -> tyto.Theme { app.settings.theme.theme(app.sys
 
 pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut _cmds: ui.Cmds<tyto.Msg>) {
     match msg {
+        // The settings have no right sidebar, and keep the left one for their sections.
+        .ToggleSidebar(_) if app.page is .Settings(_) => {}
         .ToggleSidebar(side) => {
             match side {
-                .Left => app.left.toggle()
-                .Right => app.right.toggle()
+                .Left => app.sidebars.left.toggle()
+                .Right => app.sidebars.right.toggle()
             }
             // A closed sidebar has no edge, and the pointer never leaves one that is gone.
             app.edge = .None
         }
-        .ResizeSidebar { side: .Left, width } => app.left.resize(width)
-        .ResizeSidebar { side: .Right, width } => app.right.resize(width)
+        .ResizeSidebar { side: .Left, width } => app.sidebars.left.resize(width)
+        .ResizeSidebar { side: .Right, width } => app.sidebars.right.resize(width)
         .PointAtEdge(edge) => app.edge = edge
-        .ZoomIn => app.zoom = app.zoom.larger()
-        .ZoomOut => app.zoom = app.zoom.smaller()
-        .ToggleSettings => app.page = match app.page {
-            .Settings => .Blank
-            .Blank => .Settings
-        }
+        .Show(page) => app.page = page
+        .ZoomIn => app.settings.zoom = app.settings.zoom.larger()
+        .ZoomOut => app.settings.zoom = app.settings.zoom.smaller()
         .ChooseTheme(theme) => app.settings.theme = theme
         .SettingsSaved(problem) => app.problem = problem
         .SystemTheme(theme) => app.system = theme
@@ -73,6 +76,6 @@ pub fn windows(app: tyto.App, mut shell: ui.app.Shell<ui.app.Main, tyto.Msg>) {
 
 /// Gives the open window what its description in `windows` cannot say.
 pub fn sync_window(app: tyto.App, mut window: ui.Window) needs { ui.WindowHost } {
-    app.zoom.apply(mut window)
+    app.settings.zoom.apply(mut window)
     let _ = window.set_cursor(if app.edge is .Some(_) { .ResizeEW } else { .Default })
 }

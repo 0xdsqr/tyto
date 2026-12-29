@@ -3,8 +3,13 @@ namespace tyto
 test "no two shortcuts share the same keys" {
     for i in 0..tyto.SHORTCUTS.len() {
         for j in 0..i {
-            let (a, b) = (tyto.SHORTCUTS[i], tyto.SHORTCUTS[j])
-            assert !(a.key == b.key && a.mods == b.mods)
+            assert !(tyto.SHORTCUTS[i].key == tyto.SHORTCUTS[j].key && tyto.SHORTCUTS[i].mods == tyto.SHORTCUTS[j].mods)
         }
     }
+}
+
+test "keys are shown as in a Mac menu" {
+    assert tyto.SHORTCUTS[0].keys() == "⌘B"
+    assert tyto.SHORTCUTS[1].keys() == "⌥⌘B"
+    assert tyto.SHORTCUTS[2].keys() == "⌘+"
 }

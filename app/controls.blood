@@ -1,13 +1,13 @@
 /// The controls that Tyto draws itself, in its own colours.
 namespace tyto
 
-/// A square button with one of Apple's symbols. `on` marks the button of something that is open.
-pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, on: bool, look: tyto.Palette, msg: tyto.Msg) {
+/// A square button with one of Apple's symbols.
+pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, look: tyto.Palette, msg: tyto.Msg) {
     v.stack(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0) }) { mut v =>
         let button = v.style(ui.Style {
             radius: 7.0
-            bg: .Some(if on { look.on } else { ui.Color.clear() })
-            hover_bg: .Some(if on { look.on } else { look.hover })
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(look.hover)
             pressed_bg: .Some(look.on)
             focus_for: v.scope_id().child("button")
         })
@@ -16,7 +16,28 @@ pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, 
         let middle = v.style(ui.Style { pad: ui.Insets.all(6.0) })
         v.col("symbol", ui.Box { style: middle, h: .Fill }) { mut v =>
             v.decorative()
-            v.system_symbol("icon", symbol, 16.0, 14.0, ui.FACE_MEDIUM, .Color { color: if on { look.text } else { look.quiet } })
+            v.system_symbol("icon", symbol, 16.0, 14.0, ui.FACE_MEDIUM, .Color { color: look.quiet })
+        }
+    }
+}
+
+/// A row of a sidebar, with a symbol and a name. `on` marks the one that is open.
+pub fn sidebar_row(mut v: ui.View<tyto.Msg>, key: str, name: str, symbol: str, on: bool, look: tyto.Palette, msg: tyto.Msg) {
+    v.stack(key, ui.Box { h: .Fixed(32.0) }) { mut v =>
+        let button = v.style(ui.Style {
+            radius: 7.0
+            bg: .Some(if on { look.on } else { ui.Color.clear() })
+            hover_bg: .Some(if on { look.on } else { look.hover })
+            pressed_bg: .Some(look.on)
+            focus_for: v.scope_id().child("button")
+        })
+        v.button_box("button", "", .Fill, .Fill, button, msg)
+        v.describe_label(name)
+        if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 9.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", symbol, 16.0, 13.0, ui.FACE_MEDIUM, .Color { color: if on { look.text } else { look.quiet } })
+            tyto.words(mut v, "name", name, 13.0, ui.FACE_MEDIUM, if on { look.text } else { look.quiet })
         }
     }
 }
@@ -24,6 +45,12 @@ pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, 
 /// A line that fills its parent's height.
 pub fn line_v(mut v: ui.View<tyto.Msg>, key: str, look: tyto.Palette) {
     v.rect(key, ui.Box { style: v.style(ui.Style { bg: .Some(look.line) }), w: .Fixed(1.0), h: .Fill })
+    v.decorative()
+}
+
+/// A line as wide as its parent.
+pub fn line_h(mut v: ui.View<tyto.Msg>, key: str, look: tyto.Palette) {
+    v.rect(key, ui.Box { style: v.style(ui.Style { bg: .Some(look.line) }), h: .Fixed(1.0) })
     v.decorative()
 }
 

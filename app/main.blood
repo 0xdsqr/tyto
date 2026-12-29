@@ -4,25 +4,21 @@ namespace tyto
 priv const IDLE_WAIT_MS: u64 = 1000
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, tyto.SystemSettings, std.sys.SystemEnv, std.sys.SystemFs } {
+    provide { ui.WindowHost, tyto.SystemSettings, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio } {
         let runner = ui.app.Runner.open<ui.app.Main, tyto.Msg>()
         defer runner.close()
         runner.set_idle_wait_ms(IDLE_WAIT_MS)
-        let path = tyto.settings_path()
-        let (settings, problem) = tyto.load_settings(path)
-        let app = tyto.App { settings, problem, system: tyto.system_theme() }
+        let disk = tyto.Disk.open()
+        let app = disk.app(tyto.system_theme())
         while runner.next(mut app, tyto.windows, tyto.draw, tyto.update) {
             // The runner would wait forever for a window that macOS did not open.
             if runner.has_open_error(ui.app.MAIN) { return 1 }
             let _ = runner.with_window(ui.app.MAIN) { mut window => tyto.sync_window(app, mut window) }
             let system = tyto.system_theme()
             if system != app.system { let _ = runner.send(mut app, ui.app.MAIN, .SystemTheme(system), tyto.update) }
-            if settings != app.settings {
-                settings = app.settings
-                let saved = tyto.save_settings(path, settings)
-                let _ = runner.send(mut app, ui.app.MAIN, .SettingsSaved(saved), tyto.update)
-            }
+            if disk.save(app) is .Some(msg) { let _ = runner.send(mut app, ui.app.MAIN, msg, tyto.update) }
         }
+        disk.close(app)
         0
     }
 }

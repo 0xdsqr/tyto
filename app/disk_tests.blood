@@ -1,0 +1,38 @@
+namespace tyto
+
+test "everything comes back after quitting" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Null } {
+        let disk = tyto.Disk.open()
+        let app = disk.app(.Dark)
+        app.settings = tyto.Settings { theme: .Light, zoom: tyto.Zoom { percent: 125 } }
+        app.sidebars.left.toggle()
+        app.sidebars.right.toggle()
+        app.sidebars.right.resize(320.0)
+        assert disk.save(app) == .Some(.SettingsSaved(.None))
+        let again = tyto.Disk.open().app(.Dark)
+        assert again.settings == app.settings
+        assert again.sidebars == app.sidebars
+    }
+}
+
+test "a drag is saved when the pointer leaves the edge, or on quitting" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Null } {
+        let disk = tyto.Disk.open()
+        let app = disk.app(.Dark)
+        app.edge = .Some(.Left)
+        app.sidebars.left.resize(300.0)
+        let _ = disk.save(app)
+        assert tyto.Disk.open().app(.Dark).sidebars.left.width == 248.0
+        disk.close(app)
+        assert tyto.Disk.open().app(.Dark).sidebars.left.width == 300.0
+    }
+}
+
+test "saved widths outside the limits, or that can't be read, don't get in" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        std.sys.write_text("/window.toml", "[left]\nwidth = 9000\n")?
+        assert tyto.load_sidebars("/window.toml").left.width == 480.0
+        std.sys.write_text("/window.toml", "[left\n")?
+        assert tyto.load_sidebars("/window.toml") == tyto.Sidebars {}
+    }
+}

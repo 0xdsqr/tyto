@@ -1,0 +1,32 @@
+/// What Tyto remembers about its window from one run to the next.
+namespace tyto
+
+@derive(Copy, config.Config)
+priv struct SavedWindow {
+    @config.Config(key: "left.open")
+    left_open: bool = true
+    @config.Config(key: "left.width")
+    left_width: u64 = 248
+    @config.Config(key: "right.open")
+    right_open: bool = false
+    @config.Config(key: "right.width")
+    right_width: u64 = 248
+}
+
+/// The sidebars as they were, or as they first are when nothing readable was kept.
+pub fn load_sidebars(path: str) -> tyto.Sidebars needs { std.sys.Fs } {
+    let saved = try {
+        config.Loader.new().with_toml_file(path, true).decode<tyto.SavedWindow>()?
+    } catch {
+        config.Error { .. } => return tyto.Sidebars {}
+    }
+    tyto.Sidebars {
+        left: tyto.Sidebar.restore(saved.left_open, saved.left_width.to_f32())
+        right: tyto.Sidebar.restore(saved.right_open, saved.right_width.to_f32())
+    }
+}
+
+pub fn save_sidebars(path: str, sidebars: tyto.Sidebars) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let (left, right) = (sidebars.left, sidebars.right)
+    tyto.write_file(path, "[left]\nopen = ${left.state == .Open}\nwidth = ${left.width.to_u64()}\n\n[right]\nopen = ${right.state == .Open}\nwidth = ${right.width.to_u64()}\n")?
+}

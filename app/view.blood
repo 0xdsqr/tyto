@@ -11,39 +11,45 @@ priv const EDGE_W: f32 = 9.0
 
 pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
     tyto.bind_shortcuts(mut v)
-    let titlebar_h = TITLEBAR_H / app.zoom.factor()
-    let (left_w, right_w) = tyto.fit_sidebars(
-        shown_width("left", app.left, mut v), shown_width("right", app.right, mut v), v.width(),
-    )
+    let titlebar_h = TITLEBAR_H / app.settings.zoom.factor()
+    let (left, right) = (app.sidebars.left, app.sidebars.right)
+    let (left_w, right_w): (f32, f32) = match app.page {
+        .Blank => tyto.fit_sidebars(shown_width("left", left, mut v), shown_width("right", right, mut v), v.width())
+        .Settings(_) => (std.num.min(left.width, v.width() / 2.0), 0.0)
+    }
     let look = app.theme().palette()
     let ground = v.style(ui.Style { bg: .Some(look.main) })
     v.stack("window", ui.Box { style: ground, h: .Fill }) { mut v =>
         v.row("panes", ui.Box.fill()) { mut v =>
             if left_w > 0.0 {
-                sidebar("left", left_w, look, mut v) { mut v =>
-                    v.space()
-                    let open = app.page == .Settings
-                    tyto.icon_button(mut v, "settings", "Settings", "gearshape", open, look, .ToggleSettings)
+                sidebar("left", left_w, titlebar_h, look, mut v) { mut v =>
+                    match app.page {
+                        .Blank => {
+                            v.space()
+                            tyto.icon_button(mut v, "settings", "Settings", "gearshape", look, .Show(.Settings(.Appearance)))
+                        }
+                        .Settings(section) => tyto.settings_sections(mut v, section, look)
+                    }
                 }
                 tyto.line_v(mut v, "left line", look)
             }
             v.col("main", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: titlebar_h, right: 0.0, bottom: 0.0 } }) { mut v =>
                 match app.page {
                     .Blank => {}
-                    .Settings => tyto.settings_page(mut v, app, look)
+                    .Settings(section) => tyto.settings_page(mut v, section, app, look)
                 }
             }
             if right_w > 0.0 {
                 tyto.line_v(mut v, "right line", look)
-                sidebar("right", right_w, look, mut v) { _v => }
+                sidebar("right", right_w, titlebar_h, look, mut v) { _v => }
             }
         }
         v.row("edges", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: titlebar_h, right: 0.0, bottom: 0.0 } }) { mut v =>
-            if app.left.state == .Open { edge(.Left, left_w, app.edge, mut v) }
+            if left_w > 0.0 { edge(.Left, left_w, app.edge, mut v) }
             v.space()
-            if app.right.state == .Open { edge(.Right, right_w, app.edge, mut v) }
+            if right_w > 0.0 { edge(.Right, right_w, app.edge, mut v) }
         }
-        titlebar(titlebar_h, WINDOW_BUTTONS_W / app.zoom.factor(), look, mut v)
+        titlebar(titlebar_h, WINDOW_BUTTONS_W / app.settings.zoom.factor(), app.page, look, mut v)
     }
 }
 
@@ -63,9 +69,9 @@ priv fn side_name(side: tyto.Side) -> str {
     }
 }
 
-priv fn sidebar(key: str, width: f32, look: tyto.Palette, mut v: ui.View<tyto.Msg>, body: |mut ui.View<tyto.Msg>| -> ()) {
+priv fn sidebar(key: str, width: f32, titlebar_h: f32, look: tyto.Palette, mut v: ui.View<tyto.Msg>, body: |mut ui.View<tyto.Msg>| -> ()) {
     let ground = v.style(ui.Style { bg: .Some(look.side), clip_children: true })
-    v.col(key, ui.Box { style: ground, w: .Fixed(width), h: .Fill, pad: ui.Insets.all(12.0) }) { mut v => body(mut v) }
+    v.col(key, ui.Box { style: ground, w: .Fixed(width), h: .Fill, pad: ui.Insets { left: 12.0, top: titlebar_h, right: 12.0, bottom: 12.0 } }) { mut v => body(mut v) }
 }
 
 /// The part of a sidebar's edge that can be dragged, laid over the line.
@@ -98,15 +104,16 @@ priv fn edge(side: tyto.Side, width: f32, pointed: Option<tyto.Side>, mut v: ui.
     if side == .Right { v.spacer("right gap", gap, .Fill) }
 }
 
-priv fn titlebar(height: f32, window_buttons_w: f32, look: tyto.Palette, mut v: ui.View<tyto.Msg>) {
+priv fn titlebar(height: f32, window_buttons_w: f32, page: tyto.Page, look: tyto.Palette, mut v: ui.View<tyto.Msg>) {
     let bar = ui.Box {
         h: .Fixed(height)
         align: .Center
         pad: ui.Insets { left: window_buttons_w, top: 0.0, right: 12.0, bottom: 0.0 }
     }
     v.row("titlebar", bar) { mut v =>
-        tyto.icon_button(mut v, "left", "Toggle left sidebar", "sidebar.left", false, look, .ToggleSidebar(.Left))
+        if page is .Settings(_) { return }
+        tyto.icon_button(mut v, "left", "Toggle left sidebar", "sidebar.left", look, .ToggleSidebar(.Left))
         v.space()
-        tyto.icon_button(mut v, "right", "Toggle right sidebar", "sidebar.right", false, look, .ToggleSidebar(.Right))
+        tyto.icon_button(mut v, "right", "Toggle right sidebar", "sidebar.right", look, .ToggleSidebar(.Right))
     }
 }

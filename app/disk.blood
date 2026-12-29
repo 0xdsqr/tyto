@@ -1,0 +1,59 @@
+/// Keeps the files on disk the same as the app.
+namespace tyto
+
+pub struct Disk {
+    priv settings_path: str
+    priv state_path: str
+    /// What was last loaded, or tried to save.
+    priv settings: tyto.Settings
+    priv problem: Option<tyto.SettingsProblem>
+    priv sidebars: tyto.Sidebars
+}
+
+pub fn Disk.open() -> tyto.Disk needs { std.sys.Env, std.sys.Fs } {
+    let (settings_path, state_path) = (tyto.settings_path(), tyto.state_path())
+    let (settings, problem): (tyto.Settings, Option<tyto.SettingsProblem>) = try {
+        (tyto.load_settings(settings_path)?, .None)
+    } catch {
+        problem => (tyto.Settings {}, .Some(problem))
+    }
+    let sidebars = tyto.load_sidebars(state_path)
+    tyto.Disk { settings_path, state_path, settings, problem, sidebars }
+}
+
+/// The app as it was when it quit.
+pub fn Disk.app(disk: tyto.Disk, system: tyto.Theme) -> tyto.App {
+    tyto.App { settings: disk.settings, problem: disk.problem, sidebars: disk.sidebars, system }
+}
+
+/// Saves what changed, and says how that went for the settings. A sidebar is saved when the pointer
+/// leaves its edge, not at every step of a drag.
+pub fn Disk.save(mut disk: tyto.Disk, app: tyto.App) -> Option<tyto.Msg> needs { std.sys.Fs, std.sys.Stdio } {
+    if app.edge is .None { disk.save_sidebars(app.sidebars) }
+    if app.settings == disk.settings { return .None }
+    let before = disk.settings
+    disk.settings = app.settings
+    try {
+        tyto.save_settings(disk.settings_path, before, app.settings)?
+        .Some(.SettingsSaved(.None))
+    } catch {
+        problem => .Some(.SettingsSaved(.Some(problem)))
+    }
+}
+
+/// Saves what is left when the app quits.
+pub fn Disk.close(mut disk: tyto.Disk, app: tyto.App) needs { std.sys.Fs, std.sys.Stdio } {
+    let _ = disk.save(app)
+    disk.save_sidebars(app.sidebars)
+}
+
+priv fn Disk.save_sidebars(mut disk: tyto.Disk, sidebars: tyto.Sidebars) needs { std.sys.Fs, std.sys.Stdio } {
+    if sidebars == disk.sidebars { return }
+    disk.sidebars = sidebars
+    try {
+        tyto.save_sidebars(disk.state_path, sidebars)?
+    } catch {
+        // Not worth a message in the window: next time the sidebars are only as they were before.
+        std.NotFound { .. } | std.sys.IoError { .. } => std.sys.Stdio.eprintln("Can't write ${disk.state_path}")
+    }
+}

@@ -4,9 +4,19 @@ test "each sidebar opens and closes on its own" {
     let app = tyto.App {}
     let cmds = ui.Cmds.new<tyto.Msg>()
     tyto.update(mut app, .ToggleSidebar(.Right), mut cmds)
-    assert app.left.state == .Open
-    assert app.right.state == .Open
+    assert app.sidebars.left.state == .Open
+    assert app.sidebars.right.state == .Open
     tyto.update(mut app, .ToggleSidebar(.Left), mut cmds)
-    assert app.left.state == .Closed
-    assert app.right.state == .Open
+    assert app.sidebars.left.state == .Closed
+    assert app.sidebars.right.state == .Open
+}
+
+test "the sidebars stay as they are while the settings are open" {
+    let app = tyto.App {}
+    let cmds = ui.Cmds.new<tyto.Msg>()
+    let before = app.sidebars
+    tyto.update(mut app, .Show(.Settings(.Appearance)), mut cmds)
+    tyto.update(mut app, .ToggleSidebar(.Left), mut cmds)
+    tyto.update(mut app, .ToggleSidebar(.Right), mut cmds)
+    assert app.sidebars == before
 }

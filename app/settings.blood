@@ -4,15 +4,32 @@ namespace tyto
 @derive(Copy, Eq, Show, ui.Choice)
 pub enum ThemeChoice { System, Light, Dark }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, config.Config)
 pub struct Settings {
+    @config.Config(key: "appearance.theme")
     pub theme: tyto.ThemeChoice = .System
+    @config.Config(key: "appearance.zoom")
+    pub zoom: tyto.Zoom = tyto.Zoom {}
+}
+
+@derive(Copy, Eq, Show)
+pub enum Setting { Theme, Zoom }
+
+/// Its name in the file.
+pub fn Setting.key(setting: tyto.Setting) -> str {
+    match setting {
+        .Theme => "appearance.theme"
+        .Zoom => "appearance.zoom"
+    }
 }
 
 /// Why a change to the settings lasts only until Tyto quits.
 @derive(Copy, Eq, Show)
 pub enum SettingsProblem {
-    /// The file has a mistake in it, or can't be read. Tyto leaves it alone, so nothing in it is lost.
+    /// This line isn't TOML. Tyto leaves the file alone, so nothing in it is lost.
+    Mistake { line: u64 }
+    /// This setting has a value it can't have. Tyto leaves the file alone here too.
+    Invalid { setting: tyto.Setting }
     Unreadable
     /// The file can't be written, as when Nix made it.
     ReadOnly
@@ -27,53 +44,65 @@ pub fn ThemeChoice.theme(choice: tyto.ThemeChoice, system: tyto.Theme) -> tyto.T
     }
 }
 
-/// `settings.toml` in `$XDG_CONFIG_HOME/tyto`, or in `~/.config/tyto`.
-pub fn settings_path() -> str needs { std.sys.Env } {
-    let config = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.config"
-    "${config}/tyto/settings.toml"
-}
-
 /// The settings in the file. Without a file they are the defaults, and so is what it leaves out.
-pub fn load_settings(path: str) -> (tyto.Settings, Option<tyto.SettingsProblem>) needs { std.sys.Fs } {
+pub fn load_settings(path: str) -> tyto.Settings needs { std.sys.Fs } fails { tyto.SettingsProblem } {
     try {
-        (parse_settings(read_settings(path)?)?, .None)
+        config.Loader.new().with_toml_file(path, true).decode<tyto.Settings>()?
     } catch {
-        toml.Error { .. } | std.Malformed { .. } | std.sys.IoError { .. } => (tyto.Settings {}, .Some(.Unreadable))
+        config.Error { issues } => {
+            for issue in issues {
+                if issue.origin is .Some(.File { location: .Some(place), .. }) { fail .Mistake { line: place.line() } }
+                for setting in [tyto.Setting.Theme, .Zoom] {
+                    if issue.key == setting.key() { fail .Invalid { setting } }
+                }
+            }
+            fail .Unreadable
+        }
     }
 }
 
-/// Puts the settings in the file, and leaves its comments and everything else in it as they were.
-pub fn save_settings(path: str, settings: tyto.Settings) -> Option<tyto.SettingsProblem> needs { std.sys.Fs } {
-    let edited = try {
-        let text = read_settings(path)?
-        let _ = parse_settings(text)?
-        toml.set_string_with(text, "appearance.theme", theme_name(settings.theme), .V1_1)?
-    } catch {
-        toml.Error { .. } | toml.EditError.Parse { .. } | toml.EditError.NotFound { .. } | toml.EditError.Conflict { .. } | std.Malformed { .. } | std.sys.IoError { .. } => return .Some(.Unreadable)
+/// Puts what changed in the file, and leaves its comments and everything else in it as they were.
+pub fn save_settings(path: str, before: tyto.Settings, settings: tyto.Settings) needs { std.sys.Fs } fails { tyto.SettingsProblem } {
+    let _ = tyto.load_settings(path)?
+    let edits: Vec<toml.EditOp> = []
+    if settings.theme != before.theme {
+        edits.push(.Set { path: tyto.Setting.Theme.key(), raw_value: theme_name(settings.theme), as_string: true })
     }
+    if settings.zoom != before.zoom {
+        edits.push(.Set { path: tyto.Setting.Zoom.key(), raw_value: "${settings.zoom.percent}", as_string: false })
+    }
+    if edits.is_empty() { return }
     try {
-        std.sys.Fs.make_dir_all(std.path.parent(path)?)?
-        // Writing replaces the file, so follow a link to the file it stands for.
-        let target = if std.sys.Fs.exists(path)? { std.sys.Fs.resolve(path)? } else { path.clone() }
-        std.sys.write_text(target, edited)?
-        .None
+        let text = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+        tyto.write_file(path, toml.edit(text, edits)?)?
     } catch {
-        std.NotFound { .. } | std.sys.IoError { .. } => .Some(.ReadOnly)
+        toml.EditError.Parse { .. } | toml.EditError.NotFound { .. } | toml.EditError.Conflict { .. } => fail .Unreadable
+        std.Malformed { .. } => fail .Unreadable
+        std.NotFound { .. } | std.sys.IoError { .. } => fail .ReadOnly
     }
 }
 
-priv fn read_settings(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+impl config.Value for tyto.ThemeChoice {
+    fn from_config(raw: str, key: str, origin: config.Origin) -> tyto.ThemeChoice fails { config.Error } {
+        match raw {
+            "system" => .System
+            "light" => .Light
+            "dark" => .Dark
+            _ => fail invalid(key, "system, light or dark", raw, origin)
+        }
+    }
 }
 
-priv fn parse_settings(text: str) -> tyto.Settings fails { toml.Error, std.Malformed } {
-    match toml.Value.query(toml.parse(text)?, "appearance.theme")? {
-        .None => tyto.Settings {}
-        .Some(.Str("system")) => tyto.Settings { theme: .System }
-        .Some(.Str("light")) => tyto.Settings { theme: .Light }
-        .Some(.Str("dark")) => tyto.Settings { theme: .Dark }
-        .Some(_) => fail std.Malformed { at: 0 }
+impl config.Value for tyto.Zoom {
+    fn from_config(raw: str, key: str, origin: config.Origin) -> tyto.Zoom fails { config.Error } {
+        let percent = std.num.parse_u64(raw) ?? 0
+        if percent < tyto.ZOOM_MIN || percent > tyto.ZOOM_MAX { fail invalid(key, "a number from 75 to 200", raw, origin) }
+        tyto.Zoom { percent }
     }
+}
+
+priv fn invalid(key: str, expected: str, raw: str, origin: config.Origin) -> config.Error {
+    config.Error { issues: [config.Issue.invalid_value(key, expected, raw, .Some(origin.clone()), false)] }
 }
 
 priv fn theme_name(choice: tyto.ThemeChoice) -> str {
