@@ -13,7 +13,7 @@ cat > /dev/null
 "
 
 /// The engine in `folder`, with a shell that runs `script`.
-priv fn open_with(folder: str, script: str) -> Engine needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, bsqlite.Error } {
+priv fn open_with(folder: str, script: str) -> Engine needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let shell = "${folder}/shell"
     std.sys.write_text(shell, script)?
     let chmod = std.sys.command("/bin/chmod")
@@ -97,8 +97,8 @@ test "new chats don't pile up, and names are kept" {
         e.send(.Rename { chat: 1, name: "  Plans " })
         e.send(.Rename { chat: 1, name: " " })
         e.send(.New)
-        let kept = try e.store.chats()
-        assert kept is .Ok(chats) && chats == [Chat { id: 1, name: "Plans" }, Chat { id: 2 }]
+        let kept = try e.store.kept()
+        assert kept is .Ok(all) && all.chats == [Chat { id: 1, name: "Plans" }, Chat { id: 2 }]
         e.close()
     }
 }
@@ -111,7 +111,7 @@ test "a second Tyto can't change the chats of the first" {
         let first = open_with(folder, STAND_IN)?
         errdefer first.close()
         let second = open_with(folder, STAND_IN)?
-        assert second.take_news()[0] == .Unsaved("Another Tyto has your chats open.")
+        assert second.take_news()[1] == .Unsaved("Another Tyto has your chats open, so new ones aren't saved here.")
         second.close()
         first.close()
     }

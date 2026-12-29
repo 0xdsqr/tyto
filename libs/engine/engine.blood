@@ -44,6 +44,8 @@ pub enum Author {
 pub enum Order {
     New
     Open(u64)
+    /// Opens the newest chat, or a new one if there is none.
+    OpenLast
     Rename { chat: u64, name: str }
     /// Does nothing while the chat is answering.
     Say { chat: u64, text: str }
@@ -91,28 +93,47 @@ priv struct Writing {
     chat: u64
     item: str
     message: engine.Message
+    /// How much of the text the window has.
+    told: u64
 }
 
 /// How many letters of the first message name a chat.
 priv const NAME_LETTERS: u64 = 48
 
-pub fn Engine.open(move place: engine.Place) -> engine.Engine needs { std.sys.Fs } fails { std.sys.IoError, bsqlite.Error } {
+/// Opens the chats in `place`. If that can't be done the engine works without keeping any, and says so.
+pub fn Engine.open(move place: engine.Place) -> engine.Engine needs { std.sys.Fs } fails { std.sys.IoError } {
     // Codex works in an empty folder, until chats can have a project.
     let work = "${place.folder}/work"
     std.sys.Fs.make_dir_all(work)?
-    let news: Vec<engine.News> = []
-    let store = match move try engine.Store.open("${place.folder}/tyto.db") {
-        .Ok(store) => move store
-        .Err(error) => {
-            news.push(.Unsaved(if error is .Busy { "Another Tyto has your chats open." } else { "Your chats can't be opened: ${error}" }))
-            engine.Store.in_memory()?
-        }
+    let (store, kept, unsaved) = open_store("${place.folder}/tyto.db")?
+    let news: Vec<engine.News> = [.Chats(kept.chats.clone())]
+    if unsaved is .Some(why) { news.push(.Unsaved(why)) }
+    engine.Engine {
+        codex: engine.Codex.new(work)
+        place
+        store: move store
+        running: Vec.new_linear()
+        chats: kept.chats
+        last_message: kept.last_message
+        news
     }
-    errdefer store.close()
-    let chats = store.chats()?
-    let last_message = store.last_message()?
-    news.push(.Chats(chats.clone()))
-    engine.Engine { codex: engine.Codex.new(work), place, store: move store, running: Vec.new_linear(), chats, last_message, news }
+}
+
+/// The store at `path` with what is in it, or else one that keeps nothing, and why.
+priv fn open_store(path: str) -> (engine.Store, engine.Kept, Option<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let why = match move try engine.Store.open(path) {
+        .Ok(store) => match move try store.kept() {
+            .Ok(kept) => return (move store, kept, .None)
+            .Err(error) => {
+                store.close()
+                "Your chats can't be read, so new ones aren't saved: ${error}"
+            }
+        }
+        .Err(.Busy) => "Another Tyto has your chats open, so new ones aren't saved here."
+        .Err(error) => "Your chats can't be opened, so new ones aren't saved: ${error}"
+    }
+    let store = try { engine.Store.in_memory()? } catch { _error => fail std.sys.io(.Invalid, path) }
+    (move store, engine.Kept {}, .Some(why))
 }
 
 pub fn Engine.close(move e: engine.Engine) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
@@ -140,6 +161,7 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
             e.open_chat(id)
         }
         .Open(chat) => e.open_chat(chat)
+        .OpenLast => if e.chats.is_empty() { e.send(.New) } else { e.open_chat(e.chats[e.chats.len() - 1].id) }
         .Rename { chat, name } => {
             let at = e.find(chat) ?? return
             if name.trim() == "" { return }
@@ -179,6 +201,13 @@ pub fn Engine.run(mut e: engine.Engine) needs { std.sys.Clock, std.sys.Fs, std.s
         }
     }
     for event in std.mem.take(mut e.codex.events) { e.hear(event) }
+    // Codex writes a few letters at a time, so all of them are told at once.
+    for at in 0..e.writing.len() {
+        let (chat, message, told) = (e.writing[at].chat, e.writing[at].message.clone(), e.writing[at].told)
+        if message.text.len() == told { continue }
+        e.writing[at].told = message.text.len()
+        e.news.push(.More { chat, message: message.id, text: message.text[told..].clone() })
+    }
 }
 
 priv fn Engine.hear(mut e: engine.Engine, event: engine.CodexEvent) needs { std.sys.Clock, std.sys.Fs } {
@@ -189,13 +218,10 @@ priv fn Engine.hear(mut e: engine.Engine, event: engine.CodexEvent) needs { std.
             e.save_chat(at)
         }
         .More { chat, item, text } => {
-            if e.find_writing(chat, item) is .Some(at) {
-                e.writing[at].message.text.push(text)
-                e.news.push(.More { chat, message: e.writing[at].message.id, text: text.clone() })
-            } else {
+            if e.find_writing(chat, item) is .Some(at) { e.writing[at].message.text.push(text) } else {
                 let message = e.next_message(.Agent, text)
                 e.news.push(.Added { chat, message: message.clone() })
-                e.writing.push(Writing { chat, item: item.clone(), message })
+                e.writing.push(Writing { chat, item: item.clone(), told: text.len(), message })
             }
         }
         .Said { chat, item, text } => {

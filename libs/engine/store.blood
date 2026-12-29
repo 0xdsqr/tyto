@@ -36,9 +36,18 @@ pub fn Store.close(move s: engine.Store) needs { std.sys.Fs } {
     bsqlite.Database.close(move db)
 }
 
-/// All chats, the newest last.
-pub fn Store.chats(mut s: engine.Store) -> Vec<engine.Chat> needs { std.sys.Fs } fails { bsqlite.Error } {
-    [engine.Chat { id: number(row, 0), name: text(row, 1), thread: text(row, 2) } for row in s.db.query("SELECT id, name, thread FROM chat ORDER BY id")?.rows]
+/// What there is without opening a chat.
+pub struct Kept {
+    /// The newest last.
+    pub chats: Vec<engine.Chat> = []
+    /// The highest id of any message, or 0.
+    pub last_message: u64 = 0
+}
+
+pub fn Store.kept(mut s: engine.Store) -> engine.Kept needs { std.sys.Fs } fails { bsqlite.Error } {
+    let chats = [engine.Chat { id: number(row, 0), name: text(row, 1), thread: text(row, 2) } for row in s.db.query("SELECT id, name, thread FROM chat ORDER BY id")?.rows]
+    let last = s.db.query("SELECT max(id) FROM message")?
+    engine.Kept { chats, last_message: if last.rows.is_empty() { 0 } else { number(last.rows[0], 0) } }
 }
 
 pub fn Store.save_chat(mut s: engine.Store, chat: engine.Chat) needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -55,12 +64,6 @@ pub fn Store.messages(mut s: engine.Store, chat: u64) -> Vec<engine.Message> nee
 pub fn Store.add_message(mut s: engine.Store, chat: u64, message: engine.Message, at: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
     let row: [bsqlite.OwnedVal] = [.Int(message.id.to_i64()), .Int(chat.to_i64()), .text(author_name(message.author)), .text(message.text), .Int(at)]
     let _ = s.db.exec_params("INSERT INTO message VALUES (?, ?, ?, ?, ?)", row)?
-}
-
-/// The highest id of any message, or 0.
-pub fn Store.last_message(mut s: engine.Store) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    let found = s.db.query("SELECT max(id) FROM message")?
-    if found.rows.is_empty() { 0 } else { number(found.rows[0], 0) }
 }
 
 priv fn author_name(author: engine.Author) -> str {
