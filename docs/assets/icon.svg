@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#2b2245"/>
+      <stop offset="1" stop-color="#57447f"/>
+    </linearGradient>
+    <linearGradient id="body" x2="0" y2="1">
+      <stop stop-color="#b79fec"/>
+      <stop offset="1" stop-color="#8a6ecb"/>
+    </linearGradient>
+    <linearGradient id="wing" x2="0" y2="1">
+      <stop stop-color="#9d83dc"/>
+      <stop offset="1" stop-color="#6c53ae"/>
+    </linearGradient>
+    <linearGradient id="face" x2="0" y2="1">
+      <stop stop-color="#fffaf5"/>
+      <stop offset="1" stop-color="#eee0fb"/>
+    </linearGradient>
+    <path id="side" fill="url(#wing)" d="M512 846C326 846 188 736 188 540C188 520 190 500 193 482C330 520 474 640 512 846Z"/>
+    <path id="eye" fill="none" stroke="#372a5a" stroke-width="26" stroke-linecap="round" d="M350 452Q396 502 444 460"/>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#night)"/>
+  <path fill="url(#body)" d="M512 236C724 236 836 370 836 540C836 736 698 846 512 846S188 736 188 540C188 370 300 236 512 236Z"/>
+  <use href="#side"/>
+  <use href="#side" transform="matrix(-1 0 0 1 1024 0)"/>
+  <path fill="url(#face)" d="M512 398C540 340 592 312 648 312C726 312 766 372 760 446C750 556 640 632 512 684C384 632 274 556 264 446C258 372 298 312 376 312C432 312 484 340 512 398Z"/>
+  <use href="#eye"/>
+  <use href="#eye" transform="matrix(-1 0 0 1 1024 0)"/>
+  <path fill="#e8ad84" d="M512 490C532 514 534 544 512 578C490 544 492 514 512 490Z"/>
+</svg>

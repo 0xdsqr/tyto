@@ -7,6 +7,8 @@
   apple-sdk_15,
   cacert,
   gitMinimal,
+  libicns,
+  librsvg,
   makeWrapper,
   rcodesign,
 }:
@@ -45,6 +47,7 @@ let
     lib.generators.toPlist { escape = true; } {
       CFBundleName = "Tyto";
       CFBundleExecutable = "tyto";
+      CFBundleIconFile = "Tyto";
       CFBundleIdentifier = "dev.dsqr.tyto";
       CFBundlePackageType = "APPL";
       CFBundleShortVersionString = version;
@@ -63,6 +66,7 @@ stdenv.mkDerivation {
     fileset = lib.fileset.unions [
       ../../app
       ../../blood-lint.json
+      ../../docs/assets/icon.svg
       ../../package.lock
       ../../workspace.blood
     ];
@@ -70,6 +74,8 @@ stdenv.mkDerivation {
 
   nativeBuildInputs = [
     blood
+    libicns
+    librsvg
     makeWrapper
     rcodesign
   ];
@@ -86,6 +92,10 @@ stdenv.mkDerivation {
   buildPhase = ''
     runHook preBuild
     blood --frozen build tyto.main -o tyto
+    for size in 16 32 128 256 512 1024; do
+      rsvg-convert --width "$size" docs/assets/icon.svg --output "icon-$size.png"
+    done
+    png2icns Tyto.icns icon-*.png
     runHook postBuild
   '';
 
@@ -102,6 +112,7 @@ stdenv.mkDerivation {
     contents="$out/Applications/Tyto.app/Contents"
     install -Dm755 tyto "$contents/MacOS/tyto"
     install -Dm644 ${infoPlist} "$contents/Info.plist"
+    install -Dm644 Tyto.icns "$contents/Resources/Tyto.icns"
     install -Dm644 -t "$contents/Resources/Licenses/blood" ${blood}/share/licenses/blood/*
     # Not a link: macOS only sees the app around the program when it is run from inside it.
     makeWrapper "$contents/MacOS/tyto" "$out/bin/tyto"
