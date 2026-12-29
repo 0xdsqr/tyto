@@ -100,12 +100,15 @@ priv struct Writing {
 /// How many letters of the first message name a chat.
 priv const NAME_LETTERS: u64 = 48
 
+/// The permissions of a folder that only its owner can read, change or open: `rwx------`.
+priv const ONLY_YOU: u32 = 0o700
+
 /// Opens the chats in `place`. If that can't be done the engine works without keeping any, and says so.
 pub fn Engine.open(move place: engine.Place) -> engine.Engine needs { std.sys.Fs } fails { std.sys.IoError } {
     // Codex works in an empty folder, until chats can have a project.
     let work = "${place.folder}/work"
     std.sys.Fs.make_dir_all(work)?
-    let (store, kept, unsaved) = open_store("${place.folder}/tyto.db")?
+    let (store, kept, unsaved) = open_store("${private_folder("${place.folder}/chats")?}/tyto.db")?
     let news: Vec<engine.News> = [.Chats(kept.chats.clone())]
     if unsaved is .Some(why) { news.push(.Unsaved(why)) }
     engine.Engine {
@@ -117,6 +120,16 @@ pub fn Engine.open(move place: engine.Place) -> engine.Engine needs { std.sys.Fs
         last_message: kept.last_message
         news
     }
+}
+
+/// Makes a folder that other people on this machine can't look into. SQLite keeps more files beside its
+/// own, so a private file wouldn't be enough.
+priv fn private_folder(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    match try std.sys.Fs.create_dir_mode(path, ONLY_YOU) {
+        .Ok(_) => {}
+        .Err(error) => if !(error.kind is .Exists) { fail error }
+    }
+    path.clone()
 }
 
 /// The store at `path` with what is in it, or else one that keeps nothing, and why.

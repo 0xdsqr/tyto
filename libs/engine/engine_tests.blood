@@ -121,3 +121,14 @@ test "a long first message is cut to name its chat" {
     assert first_line("  Hello\nyou ") == "Hello"
     assert first_line("é".repeat(60)) == "${"é".repeat(48)}…"
 }
+
+test "nobody else on the machine can read the chats" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let folder = std.r#test.TempDir.path(temp).clone()
+        open_with(folder, STAND_IN)?.close()
+        assert std.sys.Fs.stat("${folder}/chats")?.mode.to_u32() % 0o1000 == 0o700
+        assert std.sys.Fs.exists("${folder}/chats/tyto.db")?
+    }
+}

@@ -160,7 +160,7 @@ erDiagram
 |---|---|---|
 | `~/.config/tyto/settings.toml` | What you choose | You, the app or Nix |
 | `~/.local/state/tyto/window.toml` | How the window was | The window |
-| `~/.local/state/tyto/tyto.db` | Projects and chats | The engine |
+| `~/.local/state/tyto/chats/tyto.db` | Projects and chats, in a folder only you can open | The engine |
 
 Tyto never reads or keeps a login. You sign in with the agent's own program.
 
