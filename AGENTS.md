@@ -16,6 +16,10 @@ nix flake check                   # everything, before you push
 nix fmt                           # Nix files
 ```
 
+## Design
+
+Read `docs/architecture.md` before you add a part, and `docs/agents.md` before you touch how Tyto talks with an agent. Keep them true: change them in the same commit as the code.
+
 ## Layout
 
 - `app/` is the app. `main.blood` runs it, `app.blood` holds its state and what each message does to it, and `view.blood` draws it. Tests sit beside the code in `*_tests.blood`.

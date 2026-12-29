@@ -1,0 +1,208 @@
+# How Tyto is built
+
+Tyto is one window for terminals and coding agents. It runs the agents you already have, such as Codex, and doesn't replace them. [Agents](agents.md) explains what that means and how other projects do it.
+
+**This is the plan.** Today only the window exists, with its sidebars and [settings](settings.md). Each step at the end adds a part, and this page changes with it.
+
+## Three parts
+
+```mermaid
+flowchart LR
+  you([You]) <--> window
+  subgraph mac[Your Mac]
+    window["<b>Window</b><br>shows things<br>and takes input"]
+    engine["<b>Engine</b><br>owns everything<br>that runs or is kept"]
+    db[("tyto.db<br>projects and chats")]
+    shells["Your shells"]
+    codex["Codex<br>codex app-server"]
+    claude["Claude<br>claude"]
+    window -- orders --> engine
+    engine -- news --> window
+    engine --- db
+    engine --- shells
+    engine --- codex
+    engine -.- claude
+  end
+  codex --- openai[OpenAI]
+  claude -.- anthropic[Anthropic]
+```
+
+| Part | What it does | What it never does |
+|---|---|---|
+| **Window** | Draws, and turns keys and clicks into orders | Start a program, open the database, or wait |
+| **Engine** | Starts agents and shells, saves chats, and tells the window what happened | Draw, or ask a model anything itself |
+| **Agent** | Talks with its model, runs tools and edits files | Know that Tyto exists |
+
+One rule holds it together: **the window never waits.** It sends an *order* and goes on drawing. The engine answers with *news*. A slow command or a long answer can't make typing stutter.
+
+That rule also makes the later steps small. If the window only knows orders and news, it doesn't matter whether the engine is in the same program, in the background, or on another Mac.
+
+## Orders and news
+
+These are plain data, the same for every agent.
+
+| Orders, from the window | News, from the engine |
+|---|---|
+| Start a chat, in a project or in none | A chat, turn or item is new or changed |
+| Say something, now or after this turn | More text for an item |
+| Stop | A question for you, or one that is settled |
+| Answer a question | How full the agent's context is |
+| Make room (compact) | An agent started, stopped or failed |
+| Open, type in, resize or close a terminal | Bytes from a terminal, or that it ended |
+
+An **item** is one thing in a chat: a message, thinking, a command, an edit, a tool, a plan, or a line that says the agent made room. A **turn** is everything an agent does with one message from you.
+
+## Sending a message
+
+```mermaid
+sequenceDiagram
+  participant W as Window
+  participant E as Engine
+  participant D as tyto.db
+  participant C as Codex
+  W->>E: Say "fix the test"
+  E->>D: save your message
+  E-->>W: news: your message
+  E->>C: turn/start
+  loop until the turn ends
+    C-->>E: text, commands, edits
+    E->>D: save each finished item
+    E-->>W: news: what changed
+  end
+  C->>E: May I run this command?
+  E->>D: save the question
+  E-->>W: news: a question
+  W->>E: Yes
+  E->>C: Yes
+  C-->>E: turn/completed
+  E-->>W: news: the turn ended
+```
+
+- **Saved first, then done.** Your message is in the database before Codex sees it, so a crash can't lose it.
+- **While it works** you can send another message. It goes into the turn that is running, or waits until that ends, as you choose.
+- **Stop** asks nicely, then ends the agent's process if it doesn't listen.
+
+## Terminals
+
+```mermaid
+flowchart LR
+  key[Your keys] --> pane["Terminal in the window<br><code>ui.terminal</code>"]
+  pane -- "bytes you type" --> engine[Engine]
+  engine -- "bytes it prints" --> pane
+  engine --- pty["Your shell<br><code>pty</code>"]
+```
+
+The engine owns the shell and keeps the last part of what it printed. The window has the emulator and draws. When a window comes back it gets that last part, and then goes on live. Blood's `ui.terminal` does no reading or writing itself, so it fits this without changes.
+
+## What is kept
+
+```mermaid
+erDiagram
+  PROJECT |o--o{ CHAT : has
+  CHAT ||--o{ TURN : has
+  TURN ||--o{ ITEM : has
+  TURN ||--o{ QUESTION : asks
+  PROJECT {
+    text name
+    text folder
+  }
+  CHAT {
+    text title
+    text agent
+    text agent_thread "the agent's own id for it"
+    text access "read, edit or anything"
+    int changed
+  }
+  TURN {
+    text state "running, done, stopped, failed or cut off"
+    int changed
+  }
+  ITEM {
+    text kind
+    text body
+    int changed
+  }
+  QUESTION {
+    text state "open, yes, no or gone"
+    int changed
+  }
+```
+
+- **One writer.** Only the engine opens the database. It is SQLite, through Blood's `bsqlite`.
+- **Every change gets the next number**, in `changed`. A window that was away says the last number it saw, and gets every row with a higher one. That is all it takes to catch up, so there is no log of events to keep, replay and prune.
+- **Text that is still coming** stays in memory. The whole item is saved when it is finished.
+- **The agent keeps its own record too**, and needs it to go on with a chat. Tyto keeps its id. Tyto's copy is for showing and searching, and it stays whole when the agent forgets.
+
+| File | What is in it | Who writes it |
+|---|---|---|
+| `~/.config/tyto/settings.toml` | What you choose | You, the app or Nix |
+| `~/.local/state/tyto/window.toml` | How the window was | The window |
+| `~/.local/state/tyto/tyto.db` | Projects and chats | The engine |
+
+Tyto never reads or keeps a login. You sign in with the agent's own program.
+
+## When something stops
+
+| What | What happens |
+|---|---|
+| The window closes | The engine, agents and shells go on |
+| Codex dies | Its turns say *cut off*. The next message starts it again in the same chat |
+| The engine dies | Shells end with it. When it starts again, turns that were running say *cut off*, and open questions are gone. Nothing is sent again by itself |
+| The Mac restarts | The same |
+
+An agent may have done half of something when it is cut off, so Tyto tells you and lets you decide.
+
+## What an agent may do
+
+| Access | Without asking you |
+|---|---|
+| **Read** | Reads files |
+| **Edit**, the usual one | Also changes files in the project |
+| **Anything** | Everything you can do |
+
+Anything beyond that becomes a question in the chat. Codex holds to it with macOS's own sandbox.
+
+## Where the code goes
+
+| Folder | What it is | May it touch the system? |
+|---|---|---|
+| `app/` | The window | Only its own two files |
+| `libs/protocol` | Orders and news | No |
+| `libs/engine` | The engine | Yes |
+| `libs/agent` | Turns each agent's own words into news | No |
+
+Blood checks the last column: a package that didn't declare a permission doesn't compile when it uses it. A new agent is one more file in `libs/agent`. The window and the database don't change.
+
+## Later: more machines, and Discord
+
+```mermaid
+flowchart LR
+  subgraph here[This Mac]
+    window[Window] --- e1[Engine]
+  end
+  subgraph there[Another Mac]
+    e2[Engine] --- a2[Its agents, shells and chats]
+  end
+  window -. "the same orders and news,<br>over Tailscale" .- e2
+  discord[Discord] -.- gateway[Gateway] -.- e1
+```
+
+- **Each machine keeps its own chats**, runs its own agents and has its own logins. The window shows them side by side. Nothing is synced, so nothing can conflict.
+- **Only a machine that runs Tyto** can be added, and you pair the two once.
+- **The gateway is one more thing that sends orders and hears news**, as the window does. One Discord thread is one chat.
+
+## The steps
+
+1. **A terminal.** The first real thing in the window, with orders and news in place. The engine is a thread in the app for now.
+2. **Codex.** Chats, commands, edits, questions, stop, and the database.
+3. **The engine by itself**, in the background, on a private socket. Now everything goes on when you quit the window.
+4. **Claude**, through your own `claude`.
+5. **Other machines**, over Tailscale.
+6. **The gateway**, and Discord.
+
+Each step works by itself, gets tested, and ends with this page brought up to date.
+
+## Not decided
+
+- **Who starts the engine** in step 3: the window when it needs one, or macOS when you sign in. It has to be one of them, so that there are never two.
+- **Whether shells outlive an engine update.** That takes one more small process that only holds shells. It is worth it only if updates turn out to hurt.
