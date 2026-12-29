@@ -21,6 +21,7 @@ pub struct Chats {
     pub usual: engine.Choice = engine.Choice {}
     /// Whether the panel to choose from is open.
     pub picking: bool = false
+    pub picker: tyto.Picker = tyto.Picker {}
     /// Why chats aren't being saved.
     pub unsaved: Option<str> = .None
     /// What the engine is to do, which `main` hands over.
@@ -77,6 +78,7 @@ pub enum ChatMsg {
     EditDraft(tyto.EditorChange)
     Paste(str)
     Pick(bool)
+    Picker(tyto.PickerMsg)
     ChooseModel(str)
     ChooseLevel(str)
     Send
@@ -144,8 +146,10 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
         .Paste(text) => chats.draft.insert(text)
         .Pick(picking) => {
             chats.picking = picking
-            if !picking { cmds.focus(tyto.message_field()) }
+            chats.picker = tyto.Picker {}
+            cmds.focus(if picking { tyto.model_search() } else { tyto.message_field() })
         }
+        .Picker(change) => chats.picker.update(move change)
         .ChooseModel(id) => {
             let .Some(model) = chats.models.find({ model => model.id == id }) else { return }
             // The level stays, if this model has it.

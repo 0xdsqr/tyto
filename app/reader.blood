@@ -20,9 +20,21 @@ pub struct Reader {
 pub fn follow(mut reader: tyto.Reader, chats: tyto.Chats, mut runner: ui.app.Runner<ui.app.Main, tyto.Msg>) -> Option<tyto.Msg> {
     let at = runner.find_slot(ui.app.MAIN)?
     let .Some(slot) = move runner.take_slot(at) else { return .None }
-    let msg = reader.follow(chats, mut slot.session.scene)
+    let msg: Option<tyto.Msg> = if show_pointed(chats, mut slot.session.scene) { .Some(.Chat(.Picker(.Jumped))) } else { reader.follow(chats, mut slot.session.scene) }
     runner.restore_slot(at, move slot)
     move msg
+}
+
+/// Brings the model that the arrow keys went to into view.
+pub fn show_pointed(chats: tyto.Chats, mut scene: ui.Scene<tyto.Msg>) -> bool {
+    if !chats.picking || !chats.picker.jump { return false }
+    let list = tyto.model_list()
+    let .Some(id) = chats.picker.at else { return true }
+    if scene.rect_of(list) is .Some(view) && scene.rect_of(list.child(id)) is .Some(row) && scene.scroll_range_of(list) is .Some(range) {
+        let past = std.num.max(row.y + row.h - view.y - view.h, 0.0) + std.num.min(row.y - view.y, 0.0)
+        let _ = scene.eph.scroll_by(list, past, range.most, scene.now_ns)
+    }
+    true
 }
 
 /// Scrolls the chat if needed, and says what is being read when that changed.

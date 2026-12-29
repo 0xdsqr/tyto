@@ -9,11 +9,12 @@ priv const SHELF: ui.Id = LEFT.child("shelf")
 priv const CHAT_H: f32 = 36.0
 priv const CHAT_GAP: f32 = 2.0
 /// Before and after what is in a row. A small button is as far from the end as from the top.
-priv const SIDE: f32 = 11.0
+priv const SIDE: f32 = 8.0
 priv const END: f32 = 7.0
-priv const MARK_W: f32 = 15.0
 /// Between a name and what stands after it.
-priv const NAME_GAP: f32 = 8.0
+priv const NAME_GAP: f32 = 6.0
+/// Where words start that have no mark before them: under the side of the marks.
+priv const WORDS_SIDE: f32 = 10.0
 priv const SETTLED_H: f32 = 32.0
 /// How much of the window's height the shelf may take.
 priv const SHELF_PART: f32 = 0.4
@@ -38,7 +39,7 @@ pub fn chat_list(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: 
     if open > 0.0 {
         let height = std.num.min(settled.len().to_f32() * SETTLED_H, v.height() * SHELF_PART)
         v.scroll("shelf", ui.Box { h: .Fixed(height * open) }) { mut v =>
-            for chat in settled { settled_row(mut v, chats, chat, width - SIDE - END, look) }
+            for chat in settled { settled_row(mut v, chats, chat, width - WORDS_SIDE - END, look) }
         }
     }
 }
@@ -52,7 +53,7 @@ priv fn chat_row(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, chat: engine.Chat,
         if renaming { v.rect("frame", ui.Box { style: v.style(ui.Style { radius: 9.0, bg: .Some(look.main), border_w: 1.0, border: .Some(look.accent) }), h: .Fill }) }
         else { open_button(mut v, chat, chat.id == chats.open.id, pointed, look) }
         v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: SIDE, top: 0.0, right: END, bottom: 0.0 } }) { mut v =>
-            tyto.codex_mark(mut v, MARK_W, look)
+            tyto.codex_mark(mut v, look)
             if renaming {
                 let words = tyto.field_words(mut v, 13.0, ui.FACE_MEDIUM, look.text)
                 v.text_field("name", "Name", chats.name, ui.FieldSpec { h: .Fill, style: words }, |move change| .Chat(.EditName(move change)))
@@ -63,7 +64,7 @@ priv fn chat_row(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, chat: engine.Chat,
             }
             let state = chat_state(chats, chat)
             let end_w = if pointed || state != .Quiet { SMALL_W + NAME_GAP } else { 0.0 }
-            tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_MEDIUM, look.text, width - MARK_W - NAME_GAP - end_w)
+            tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_MEDIUM, look.text, width - tyto.ICON - NAME_GAP - end_w)
             if pointed { settle_button(mut v, chat.id, look) } else { state_mark(mut v, state, look) }
         }
     }
@@ -81,7 +82,7 @@ priv fn chat_state(chats: tyto.Chats, chat: engine.Chat) -> RowState {
 priv fn state_mark(mut v: ui.View<tyto.Msg>, state: RowState, look: tyto.Palette) {
     if state == .Quiet { return }
     v.row("state", ui.Box { w: .Fixed(SMALL_W), h: .Fixed(SMALL_H), align: .Center, justify: .Center }) { mut v =>
-        if state == .Working { ui.kit.spinner(mut v, "working", 13.0, look.accent) }
+        if state == .Working { tyto.working(mut v, "working", look.accent) }
         else { v.rect("done", ui.Box { style: v.style(ui.Style { radius: 3.5, bg: .Some(look.accent) }), w: .Fixed(7.0), h: .Fixed(7.0) }) }
         v.describe(0, if state == .Working { "Working" } else { "Done" })
     }
@@ -95,7 +96,7 @@ priv fn settle_button(mut v: ui.View<tyto.Msg>, chat: u64, look: tyto.Palette) {
         v.describe_label("Settle")
         v.row("inside", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
-            v.system_symbol("icon", if pointed { "checkmark.circle.fill" } else { "checkmark.circle" }, 18.0, 15.0, ui.FACE_REGULAR, .Color { color: if pointed { look.accent } else { look.quiet } })
+            tyto.icon(mut v, "icon", if pointed { "checkmark.circle.fill" } else { "checkmark.circle" }, if pointed { look.accent } else { look.quiet })
         }
         tyto.tip(mut v, "Settle", .UnderRight, look)
     }
@@ -127,11 +128,11 @@ priv fn shelf_head(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, count: u64, look
         let button = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), focus_for: v.scope_id().child("button") })
         v.button_box("button", "", .Fill, .Fill, button, .Chat(.ToggleShelf))
         v.describe_label(if chats.shelf_open { "Hide ${count} settled chats" } else { "Show ${count} settled chats" })
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: WORDS_SIDE, top: 0.0, right: SIDE, bottom: 0.0 } }) { mut v =>
             v.text_box("words", "Settled", .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(ink) }))
             tyto.words(mut v, "count", "${count}", 12.0, ui.FACE_REGULAR, look.quiet)
             if pointed { trash(mut v, .Settled, deleting, look) }
-            v.system_symbol("icon", if chats.shelf_open { "chevron.down" } else { "chevron.right" }, 12.0, 10.0, ui.FACE_SEMIBOLD, .Color { color: ink })
+            tyto.small_icon(mut v, "icon", if chats.shelf_open { "chevron.down" } else { "chevron.right" }, ink)
         }
     }
 }
@@ -141,7 +142,7 @@ priv fn settled_row(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, chat: engine.Ch
     let pointed = v.hover_within(SHELF.index(chat.id))
     v.stack_ix(chat.id, ui.Box { h: .Fixed(SETTLED_H) }) { mut v =>
         open_button(mut v, chat, false, pointed, look)
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: SIDE, top: 0.0, right: END, bottom: 0.0 } }) { mut v =>
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: WORDS_SIDE, top: 0.0, right: END, bottom: 0.0 } }) { mut v =>
             let end_w = if !pointed { 0.0 } else if deleting { ASK_W + NAME_GAP } else { SMALL_W + NAME_GAP }
             tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_REGULAR, if pointed { look.text } else { look.quiet }, width - end_w)
             if pointed { trash(mut v, .One(chat.id), deleting, look) }
@@ -173,7 +174,7 @@ priv fn trash(mut v: ui.View<tyto.Msg>, what: tyto.Deletion, deleting: bool, loo
         v.row("inside", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
             if deleting { v.text_box("ask", words, .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(look.danger) })) }
-            else { v.system_symbol("icon", "trash", 14.0, 12.0, ui.FACE_MEDIUM, .Color { color: if pointed { look.text } else { look.quiet } }) }
+            else { tyto.icon(mut v, "icon", "trash", if pointed { look.text } else { look.quiet }) }
         }
         if !deleting { tyto.tip(mut v, label, .UnderRight, look) }
     }

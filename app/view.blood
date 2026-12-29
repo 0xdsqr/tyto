@@ -7,6 +7,8 @@ priv const TITLEBAR_H: f32 = 52.0
 priv const WINDOW_BUTTONS_W: f32 = 84.0
 
 priv const SIDEBAR_PAD: f32 = 12.0
+/// How far the buttons are from the sides of a sidebar, so that their icons line up with those of the chats.
+priv const BUTTON_IN: f32 = 4.0
 
 /// How much of the space around a sidebar's edge can be dragged.
 priv const EDGE_W: f32 = 9.0
@@ -31,7 +33,7 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
                     match app.page {
                         .Chats => {
                             tyto.chat_list(mut v, app.chats, left_w - 2.0 * SIDEBAR_PAD, look)
-                            tyto.icon_button(mut v, "settings", "Settings", "gearshape", .OverLeft, look, .Show(.Settings(.Appearance)))
+                            v.row("bottom", ui.Box { pad: ui.Insets.xy(BUTTON_IN, 0.0) }) { mut v => tyto.icon_button(mut v, "settings", "Settings", "gearshape", .OverLeft, look, .Show(.Settings(.Appearance))) }
                         }
                         .Settings(section) => tyto.settings_sections(mut v, section, look)
                     }
@@ -40,7 +42,7 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
             }
             v.col("main", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: titlebar_h, right: 0.0, bottom: 0.0 } }) { mut v =>
                 match app.page {
-                    .Chats => tyto.chat_page(mut v, app.chats, main_w, look)
+                    .Chats => tyto.chat_page(mut v, app.chats, app.settings.favorites, main_w, look)
                     .Settings(section) => tyto.settings_page(mut v, section, app, look)
                 }
             }
@@ -113,12 +115,12 @@ priv fn titlebar(height: f32, window_buttons_w: f32, left_w: f32, page: tyto.Pag
     let bar = ui.Box {
         h: .Fixed(height)
         align: .Center
-        pad: ui.Insets { left: window_buttons_w, top: 0.0, right: 12.0, bottom: 0.0 }
+        pad: ui.Insets { left: window_buttons_w, top: 0.0, right: SIDEBAR_PAD + BUTTON_IN, bottom: 0.0 }
     }
     v.row("titlebar", bar) { mut v =>
         if page is .Settings(_) { return }
         // The plus stands at the end of the sidebar, and beside the other when that is closed.
-        v.row("chats", ui.Box { w: .Fixed(std.num.max(left_w - window_buttons_w - SIDEBAR_PAD, 60.0)) }) { mut v =>
+        v.row("chats", ui.Box { w: .Fixed(std.num.max(left_w - window_buttons_w - SIDEBAR_PAD - BUTTON_IN, 60.0)) }) { mut v =>
             tyto.icon_button(mut v, "left", "Toggle left sidebar", "sidebar.left", .UnderLeft, look, .ToggleSidebar(.Left))
             v.space()
             tyto.icon_button(mut v, "new", "New chat", "plus", .UnderRight, look, .Chat(.New))

@@ -165,7 +165,7 @@ test "the pointer stays on the edge for the whole drag" {
 test "the settings take the whole window until Back" {
     let window = Window.open(1200.0)
     window.click(in_titlebar("right"))
-    window.click(in_panes("left").child("settings"))
+    window.click(in_panes("left").child("bottom").child("settings"))
     assert window.app.page == .Settings(.Appearance)
     assert window.width_of("right") == 0.0
     window.click(in_panes("left").child("Keyboard"))
@@ -185,7 +185,7 @@ test "the way back is there however small the window" {
 
 test "clicking in the settings changes them" {
     let window = Window.open(1200.0)
-    window.click(in_panes("left").child("settings"))
+    window.click(in_panes("left").child("bottom").child("settings"))
     let page = in_panes("main").child("settings").child("middle").child("page")
     for (name, choice) in [("Light", tyto.ThemeChoice.Light), ("Dark", tyto.ThemeChoice.Dark), ("System", tyto.ThemeChoice.System)] {
         window.click(page.child("theme").child("themes").child(name))

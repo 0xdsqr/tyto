@@ -1,0 +1,75 @@
+/// What the panel to choose a model lists. `model_picker.blood` draws it.
+namespace tyto
+
+/// How many models show before "Show more".
+priv const MODELS_FIRST: u64 = 6
+
+pub struct Picker {
+    pub section: tyto.PickerSection = .Codex
+    pub search: ui.TextField = ui.TextField {}
+    /// Whether the older models show too.
+    pub all: bool = false
+    /// The model that the arrow keys went to.
+    pub at: Option<str> = .None
+    /// Whether to scroll to that one.
+    pub jump: bool = false
+}
+
+/// What the rail beside the list chooses from. An agent gets its own when Tyto can run it.
+@derive(Copy, Eq, Show)
+pub enum PickerSection { Favorites, Codex }
+
+pub enum PickerMsg {
+    Show(tyto.PickerSection)
+    Search(ui.FieldChange)
+    ShowAll
+    PointAt(str)
+    /// The list was scrolled to where the arrow keys went.
+    Jumped
+}
+
+/// The models to show, and how many more there are.
+pub struct Listed {
+    pub models: Vec<engine.Model> = []
+    pub more: u64 = 0
+}
+
+pub fn Picker.update(mut picker: tyto.Picker, move msg: tyto.PickerMsg) {
+    match move msg {
+        .Show(section) => picker = tyto.Picker { section, search: picker.search.clone() }
+        .Search(change) => {
+            let before = picker.search.value.clone()
+            let _ = picker.search.apply_change(change)
+            if picker.search.value != before { picker.at = .None }
+        }
+        .ShowAll => picker.all = true
+        .PointAt(id) => {
+            picker.at = .Some(id)
+            picker.jump = true
+        }
+        .Jumped => picker.jump = false
+    }
+}
+
+/// A search looks through every model of the section. The one that is `chosen` always shows without one.
+pub fn Picker.listed(picker: tyto.Picker, models: Vec<engine.Model>, favorites: Vec<str>, chosen: str) -> tyto.Listed {
+    let search = std.text.lower(picker.search.value.trim())
+    let out = tyto.Listed {}
+    for model in models {
+        if picker.section == .Favorites && !favorites.contains(model.id) { continue }
+        if search != "" {
+            if std.text.lower(tyto.model_name(model.name)).contains(search) { out.models.push(model.clone()) }
+        } else if picker.all || picker.section == .Favorites || out.models.len() < MODELS_FIRST || model.id == chosen {
+            out.models.push(model.clone())
+        } else {
+            out.more = out.more + 1
+        }
+    }
+    out
+}
+
+/// Which of the listed models Return chooses: where the arrow keys went, the chosen one, or the first.
+pub fn Picker.place(picker: tyto.Picker, listed: Vec<engine.Model>, chosen: str) -> u64 {
+    if picker.at is .Some(id) && listed.find_index({ model => model.id == id }) is .Some(at) { return at }
+    listed.find_index({ model => model.id == chosen }) ?? 0
+}

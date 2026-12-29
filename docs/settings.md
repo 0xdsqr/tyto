@@ -7,6 +7,9 @@ Open the settings with the gear at the bottom of the left sidebar. Tyto keeps th
 theme = "system" # "system", "light" or "dark"
 zoom = 100       # percent, from 75 to 200
 
+[models]
+favorites = [] # such as ["gpt-6.3-astra"]
+
 [keyboard]
 left_sidebar = "cmd+b"
 right_sidebar = "cmd+opt+b"
@@ -15,6 +18,12 @@ zoom_out = "cmd+minus"
 ```
 
 You can also write the file yourself. Tyto reads it when it starts, and changes only the values you change in the app, so your comments stay. If something in it is wrong, the settings page says what, and Tyto uses the rest. It also leaves the file alone until you fix it, so changes in the app last until you quit.
+
+## Favorite models
+
+Click the star of a model in the panel that chooses one. The star at the top left of the panel shows only those. In the file they are the ids that Codex gives its models, and one that Codex no longer has does nothing.
+
+In the panel you can type to search, go up and down with the arrow keys, and choose with Return. `⌘1` to `⌘9` choose the first nine. These keys work only while the panel is open, and can't be changed.
 
 ## Shortcuts
 
@@ -50,6 +59,7 @@ Add Tyto to the inputs of your flake, and its module to Home Manager:
       zoom = 110;
     };
     settings.keyboard.right_sidebar = "cmd+shift+b";
+    settings.models.favorites = [ "gpt-6.3-astra" ];
   };
 }
 ```

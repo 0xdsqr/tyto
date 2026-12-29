@@ -1,0 +1,39 @@
+namespace tyto
+
+priv fn birds(count: u64) -> Vec<engine.Model> { [engine.Model { id: "m${i}", name: "GPT-${i}-Owl" } for i in 0..count] }
+
+priv fn ids(listed: Listed) -> Vec<str> { [model.id.clone() for model in listed.models] }
+
+priv fn searching(section: PickerSection, text: str) -> Picker {
+    let picker = Picker { section }
+    picker.search.set(text)
+    picker
+}
+
+test "the newest models show first, and always the chosen one" {
+    let picker = Picker {}
+    let listed = picker.listed(birds(9), [], "m7")
+    assert ids(listed) == ["m0", "m1", "m2", "m3", "m4", "m5", "m7"]
+    assert listed.more == 2
+    picker.update(.ShowAll)
+    assert picker.listed(birds(9), [], "m7").models.len() == 9
+    assert picker.listed(birds(9), [], "m7").more == 0
+}
+
+test "a search looks through all models, by the name that shows" {
+    assert ids(searching(.Codex, " gpt-8 owl ").listed(birds(9), [], "m0")) == ["m8"]
+    assert ids(searching(.Codex, "wren").listed(birds(9), [], "m0")).is_empty()
+}
+
+test "favorites are only the models with a star that there still are" {
+    assert ids(Picker { section: .Favorites }.listed(birds(9), ["m8", "gone", "m2"], "m0")) == ["m2", "m8"]
+    assert ids(searching(.Favorites, "gpt-8").listed(birds(9), ["m8", "m2"], "m0")) == ["m8"]
+}
+
+test "return chooses where the arrow keys went, or else the chosen model, or the first" {
+    let picker = Picker {}
+    assert picker.place(birds(3), "m1") == 1
+    picker.update(.PointAt("m2"))
+    assert picker.place(birds(3), "m1") == 2
+    assert picker.place(birds(2), "gone") == 0
+}

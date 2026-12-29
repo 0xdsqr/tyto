@@ -174,9 +174,9 @@ test "a model and how long it thinks are chosen in one panel" {
     // The panel lies over the button and doesn't move it.
     assert window.scene.rect_of(picker.child("choice")) is .Some(open) && open.x == closed.x && open.y == closed.y
     assert window.scene.rect_of(panel) is .Some(over) && over.x + over.w == closed.x + closed.w && over.y + over.h <= closed.y
-    window.click(panel.child("models").child("all").child("wren"))
+    window.click(model_list().child("wren"))
     assert window.app.chats.picking
-    window.click(panel.child("levels").child("all").child("high"))
+    window.click(panel.child("columns").child("levels").child("all").child("high"))
     assert !window.app.chats.picking
     assert window.app.chats.orders == [
         .Choose { chat: 2, choice: engine.Choice { model: "wren", level: "low" } }
@@ -264,4 +264,70 @@ test "a button says what it does when it is pointed at" {
     assert window.scene.rect_of(tip) is .None
     window.point_at(ui.key("window").child("titlebar").child("chats").child("new"))
     assert window.scene.rect_of(tip.child("beside").child("box")) is .Some(box) && box.w > box.h
+}
+
+test "the panel finds a model by its name, and the keys choose it" {
+    let window = window(.Quiet)
+    window.app.chats.models = [engine.Model { id: id.clone(), name: id.clone() } for id in ["owl", "wren", "snowy owl"]]
+    window.app.chats.usual = engine.Choice { model: "wren" }
+    window.redraw()
+    window.click(card().child("tools").child("picker").child("choice"))
+    type_in(mut window, "Owl")
+    assert window.scene.rect_of(model_list().child("wren")) is .None
+    window.input(.Key { key: .Down, mods: ui.Mods {} })
+    window.input(.Key { key: .Enter, mods: ui.Mods {} })
+    window.press('1', CMD)
+    assert window.app.chats.orders == [
+        .Choose { chat: 2, choice: engine.Choice { model: "snowy owl" } }
+        .Choose { chat: 2, choice: engine.Choice { model: "owl" } }
+    ]
+    assert window.app.chats.draft.text() == ""
+    window.input(.Key { key: .Escape, mods: ui.Mods {} })
+    assert !window.app.chats.picking
+}
+
+test "the star of a model makes it a favorite" {
+    let window = window(.Quiet)
+    window.app.chats.models = [engine.Model { id: "owl", name: "Owl" }, engine.Model { id: "wren", name: "Wren" }]
+    window.redraw()
+    window.click(card().child("tools").child("picker").child("choice"))
+    let wren = model_list().child("wren")
+    window.point_at(wren)
+    window.click(wren.child("inside").child("star"))
+    assert window.app.settings.favorites == ["wren"]
+    assert window.app.chats.orders.is_empty()
+    window.click(card().child("tools").child("picker").child("above").child("panel").child("columns").child("sections").child("favorites").child("inside").child("choose"))
+    assert window.scene.rect_of(wren) is .Some(_)
+    assert window.scene.rect_of(model_list().child("owl")) is .None
+    window.click(wren.child("inside").child("star"))
+    assert window.app.settings.favorites.is_empty()
+}
+
+test "the arrow keys bring a model into view" {
+    let window = window(.Quiet)
+    window.app.chats.models = [engine.Model { id: "m${i}", name: "Owl ${i}" } for i in 0..12]
+    window.redraw()
+    window.click(card().child("tools").child("picker").child("choice"))
+    type_in(mut window, "Owl")
+    for _ in 0..11 {
+        window.input(.Key { key: .Down, mods: ui.Mods {} })
+        assert show_pointed(window.app.chats, mut window.scene)
+        window.redraw()
+    }
+    let assert .Some(list) = window.scene.rect_of(model_list())
+    let assert .Some(last) = window.scene.rect_of(model_list().child("m11"))
+    assert last.y >= list.y && last.y + last.h <= list.y + list.h
+}
+
+priv fn Window.middle_of(w: Window, id: ui.Id) -> Option<f32> {
+    let rect = w.scene.rect_of(id)?
+    .Some(rect.x + rect.w / 2.0)
+}
+
+test "the icons of the sidebar stand in two columns" {
+    let window = window(.Running)
+    let left = ui.key("window").child("panes").child("left")
+    let bar = ui.key("window").child("titlebar").child("chats")
+    assert window.middle_of(row(2).child("inside").child("codex")) == window.middle_of(left.child("bottom").child("settings"))
+    assert window.middle_of(row(2).child("inside").child("state")) == window.middle_of(bar.child("new"))
 }

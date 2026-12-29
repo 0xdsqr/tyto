@@ -8,17 +8,20 @@ pub enum ThemeChoice { System, Light, Dark }
 pub struct Settings {
     pub theme: tyto.ThemeChoice = .System
     pub zoom: tyto.Zoom = tyto.Zoom {}
+    /// The ids of the models with a star.
+    pub favorites: Vec<str> = []
     pub shortcuts: tyto.Shortcuts = tyto.Shortcuts {}
 }
 
 @derive(Copy, Eq, Show)
-pub enum Setting { Theme, Zoom, Keys(tyto.Shortcut) }
+pub enum Setting { Theme, Zoom, Favorites, Keys(tyto.Shortcut) }
 
 /// Its name in the file.
 pub fn Setting.key(setting: tyto.Setting) -> str {
     match setting {
         .Theme => "appearance.theme"
         .Zoom => "appearance.zoom"
+        .Favorites => "models.favorites"
         .Keys(shortcut) => shortcut.line().name
     }
 }
@@ -91,7 +94,7 @@ pub fn save_settings(path: str, before: tyto.Settings, settings: tyto.Settings) 
 }
 
 priv fn every_setting() -> Vec<tyto.Setting> {
-    let every: Vec<tyto.Setting> = [.Theme, .Zoom]
+    let every: Vec<tyto.Setting> = [.Theme, .Zoom, .Favorites]
     for line in tyto.SHORTCUTS { every.push(.Keys(line.shortcut)) }
     every
 }
@@ -101,6 +104,7 @@ priv fn Settings.value(settings: tyto.Settings, setting: tyto.Setting) -> (str, 
     match setting {
         .Theme => (theme_name(settings.theme), true)
         .Zoom => ("${settings.zoom.percent}", false)
+        .Favorites => ("[${std.text.join([toml.format_toml_string(id) for id in settings.favorites], ", ")}]", false)
         .Keys(shortcut) => (settings.shortcuts.keys(shortcut).text(), true)
     }
 }
@@ -111,6 +115,7 @@ priv fn settings_in(file: config.Snapshot) -> (tyto.Settings, Option<tyto.Settin
     let settings = tyto.Settings {
         theme: read<tyto.ThemeChoice>(file, .Theme, mut problem) ?? .System
         zoom: read<tyto.Zoom>(file, .Zoom, mut problem) ?? tyto.Zoom {}
+        favorites: favorites_in(file, mut problem)
     }
     // The usual keys give way to the ones in the file, which can be from before they were usual.
     let chosen: Vec<tyto.Shortcut> = []
@@ -134,6 +139,15 @@ priv fn settings_in(file: config.Snapshot) -> (tyto.Settings, Option<tyto.Settin
         }
     }
     (settings, problem)
+}
+
+/// A list in the file is a key for each thing in it.
+priv fn favorites_in(file: config.Snapshot, mut problem: Option<tyto.SettingsProblem>) -> Vec<str> {
+    let key = tyto.Setting.Favorites.key()
+    if file.get_str(key) is .Some(_) && problem is .None { problem = .Some(.Invalid { setting: .Favorites }) }
+    let all: Vec<str> = []
+    while file.get_str("${key}.${all.len()}") is .Some(id) { all.push(id.to_owned()) }
+    all
 }
 
 priv fn read<T: config.Value>(file: config.Snapshot, setting: tyto.Setting, mut problem: Option<tyto.SettingsProblem>) -> Option<T> {

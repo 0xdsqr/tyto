@@ -2,7 +2,7 @@ namespace tyto
 
 priv fn open_keyboard() -> Window {
     let window = Window.open(1200.0)
-    window.click(in_panes("left").child("settings"))
+    window.click(in_panes("left").child("bottom").child("settings"))
     window.click(in_panes("left").child("Keyboard"))
     window
 }

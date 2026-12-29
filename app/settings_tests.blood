@@ -29,7 +29,7 @@ test "every setting is saved and loaded again" {
         let before = DEFAULTS
         let choices: [(tyto.ThemeChoice, u64); 3] = [(.Light, 75), (.Dark, 200), (.System, 110)]
         for (theme, percent) in choices {
-            let settings = tyto.Settings { theme, zoom: tyto.Zoom { percent } }
+            let settings = tyto.Settings { theme, zoom: tyto.Zoom { percent }, favorites: if percent == 200 { ["owl", "a \"wren\""] } else { [] } }
             settings.shortcuts.choose(.LeftSidebar, .Press { key: .F { n: 2 }, mods: CMD_OPT })
             settings.shortcuts.choose(.RightSidebar, .Press { key: .Char { ch: '\\' }, mods: CMD })
             settings.shortcuts.choose(.ZoomIn, .Off)

@@ -22,7 +22,7 @@ flowchart LR
 
 - **The engine runs inside the app**, on the same loop as the window. Each time round it takes what Codex has written so far, and never waits for more. While Codex answers, the loop looks every 30 ms.
 - **One Codex for all chats.** It starts with Tyto, through your login shell, so it is the Codex you have in a terminal.
-- **Codex says which models there are**, and how long each can think. Tyto has no list of its own. A chat starts with what your Codex settings say, or with what you chose in the chat before it. Tyto keeps your choice for each chat, and sends it with every message.
+- **Codex says which models there are**, and how long each can think. Tyto has no list of its own, and only keeps which ones you gave a star, in the settings. A chat starts with what your Codex settings say, or with what you chose in the chat before it. Tyto keeps your choice for each chat, and sends it with every message.
 - **What the agent does on the way** shows in the chat, one line each: what it thought, and the commands it ran. A line with more to it unfolds. Codex often says only that it thought and not what, and then the line says for how long.
 - **Each chat is quiet, thinking, running a command or writing.** The engine says so with the list of chats. In the sidebar a ring turns while a chat works, and a dot stays until you have looked at what it did.
 - **Deleting a chat** removes it from Tyto for good. Codex keeps its own record of the thread.

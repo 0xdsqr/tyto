@@ -34,6 +34,8 @@ pub enum Msg {
     ZoomIn
     ZoomOut
     ChooseTheme(tyto.ThemeChoice)
+    /// Makes a model a favorite, or no longer.
+    Star(str)
     /// Lets the next keys be the ones of this shortcut.
     Record(tyto.Shortcut)
     PressKeys(tyto.Keys)
@@ -87,6 +89,10 @@ pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut cmds: ui.Cmds<tyto.Msg>
         .ZoomIn => app.settings.zoom = app.settings.zoom.larger()
         .ZoomOut => app.settings.zoom = app.settings.zoom.smaller()
         .ChooseTheme(theme) => app.settings.theme = theme
+        .Star(model) => {
+            let favorites = app.settings.favorites
+            if favorites.contains(model) { app.settings.favorites.retain({ other => other != model }) } else { app.settings.favorites.push(model.clone()) }
+        }
         .Record(shortcut) => app.recorder = tyto.Recorder { shortcut: .Some(shortcut) }
         .PressKeys(keys) => if app.recorder.shortcut is .Some(shortcut) { app.choose_keys(shortcut, keys) }
         .StopRecording | .WindowActive(false) => app.recorder = tyto.Recorder {}

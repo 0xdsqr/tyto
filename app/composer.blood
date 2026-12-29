@@ -11,7 +11,7 @@ priv const BUTTON: f32 = 28.0
 /// How far the send button is from the edges. The corner of the box is round about the same point.
 priv const BUTTON_PAD: f32 = 8.0
 
-pub fn composer(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: tyto.Palette) {
+pub fn composer(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, favorites: Vec<str>, width: f32, look: tyto.Palette) {
     let draft = chats.draft
     let answering = chats.is_answering(chats.open.id)
     v.col("composer", ui.Box { w: .Fixed(width) }) { mut v =>
@@ -32,7 +32,7 @@ pub fn composer(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: t
             }
             v.row("tools", ui.Box { align: .Center, gap: 5.0, pad: ui.Insets.xy(BUTTON_PAD, 0.0) }) { mut v =>
                 v.space()
-                tyto.model_picker(mut v, chats, look)
+                tyto.model_picker(mut v, chats, favorites, look)
                 if answering { round_button(mut v, "stop", "Stop", "stop.fill", look.text, look.main, .Chat(.Stop)) }
                 else {
                     // It turns purple as soon as there is something to send.
@@ -49,9 +49,9 @@ priv fn round_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str
         let button = v.style(ui.Style { radius: BUTTON / 2.0, bg: .Some(ground), focus_for: v.scope_id().child("button") })
         v.button_box("button", "", .Fill, .Fill, button, move msg)
         v.describe_label(label)
-        v.col("symbol", ui.Box { h: .Fill, pad: ui.Insets.all((BUTTON - 16.0) / 2.0) }) { mut v =>
+        v.col("symbol", ui.Box { h: .Fill, pad: ui.Insets.all((BUTTON - tyto.ICON) / 2.0) }) { mut v =>
             v.decorative()
-            v.system_symbol("icon", symbol, 16.0, 13.0, ui.FACE_SEMIBOLD, .Color { color: ink })
+            tyto.icon(mut v, "icon", symbol, ink)
         }
     }
 }
