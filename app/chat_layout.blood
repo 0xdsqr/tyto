@@ -276,10 +276,18 @@ pub fn ChatLayout.place_at(l: tyto.ChatLayout, x: f32, y: f32, letters: tyto.Let
     .Some(tyto.Place { message: block.message, part: block.part, at })
 }
 
-/// Whether a point is on text, rather than beside or between.
-pub fn ChatLayout.is_on_text(l: tyto.ChatLayout, x: f32, y: f32) -> bool {
-    let .Some(at) = l.block_at(y) else { return false }
-    y >= l.blocks[at].y && y <= l.blocks[at].y + l.blocks[at].height() && x >= l.blocks[at].x
+/// What is at a point.
+pub fn ChatLayout.pointer_at(l: tyto.ChatLayout, x: f32, y: f32) -> tyto.ChatPointer {
+    let pointer = tyto.ChatPointer {}
+    if l.block_at(y) is .Some(at) { pointer.on_text = y >= l.blocks[at].y && y <= l.blocks[at].y + l.blocks[at].height() && x >= l.blocks[at].x }
+    // A message or an answer goes from the foot above it to its own.
+    for line in l.rows {
+        if line.kind is .Foot { message, .. } && y <= line.y + line.h {
+            pointer.message = .Some(message)
+            break
+        }
+    }
+    pointer
 }
 
 /// What a press selects: nothing yet, then the word, then all of the text around it.

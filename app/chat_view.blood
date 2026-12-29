@@ -81,10 +81,10 @@ priv fn selected_by(event: ui.InputEvent, layout: tyto.ChatLayout, open: tyto.Op
         }
         .Move if held => if layout.place_at(event.x, event.y, letters) is .Some(place) { .Send(.Chat(.Select(.Drag(place)))) } else { .Pass }
         .Move => {
-            let pointed = layout.is_on_text(event.x, event.y)
-            if pointed == open.pointed { .Pass } else { .Send(.Chat(.PointAtText(pointed))) }
+            let pointer = layout.pointer_at(event.x, event.y)
+            if pointer == open.pointer { .Pass } else { .Send(.Chat(.PointAt(pointer))) }
         }
-        .Leave if open.pointed => .Send(.Chat(.PointAtText(false)))
+        .Leave if open.pointer != tyto.ChatPointer {} => .Send(.Chat(.PointAt(tyto.ChatPointer {})))
         .Up { .. } | .Cancel if held => .Send(.Chat(.Select(.Release)))
         .Key { key: .Escape, .. } | .Blur if open.selection is .Some(_) => .Send(.Chat(.Select(.Clear)))
         .Key { key, .. } => match ui.edit_key(key, event.mods) {
@@ -143,7 +143,7 @@ priv fn layout_row(mut v: ui.View<tyto.Msg>, at: u64, line: tyto.ChatRow, layout
             v.stack("details ${text.message}", box) { mut v => paint_text(mut v, text, line.y, open.selection, look.quiet, letters, look) }
             v.describe_label(text.text)
         }
-        .Foot { message, yours, time } => foot(mut v, message, line.h, yours, time, open.copied == .Some(message), look)
+        .Foot { message, yours, time } => foot(mut v, message, line.h, yours, time, open.pointer.message == .Some(message), open.copied == .Some(message), look)
         .Thinking => v.row("thinking", ui.Box { h: .Fixed(line.h), align: .Center, gap: tyto.STEP_GAP }) { mut v =>
             tyto.working(mut v, "ring", look.quiet)
             tyto.words(mut v, "text", "Thinking…", 13.0, ui.FACE_REGULAR, look.quiet)
@@ -206,18 +206,20 @@ priv fn step(mut v: ui.View<tyto.Msg>, message: u64, h: f32, author: engine.Auth
     }
 }
 
-/// When a message was said, and the button that copies it. Yours is at the right, as the message is.
-priv fn foot(mut v: ui.View<tyto.Msg>, message: u64, h: f32, yours: bool, time: str, copied: bool, look: tyto.Palette) {
+/// When a message was said, and the button that copies it. Yours is at the right, as the message is. It
+/// shows while the pointer is on what it belongs to, and always has its room, so that nothing jumps.
+priv fn foot(mut v: ui.View<tyto.Msg>, message: u64, h: f32, yours: bool, time: str, pointed: bool, copied: bool, look: tyto.Palette) {
     v.row("foot ${message}", ui.Box { h: .Fixed(h), align: .Center, gap: 4.0, justify: if yours { .End } else { .Start } }) { mut v =>
-        let style = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(look.quiet) })
+        let shown = v.spring("shown", if pointed { 1.0 } else { 0.0 }, motion.SWIFT)
+        let style = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Color { a: shown, ..look.quiet }) })
         if yours { v.text_box("time", time, .Hug, .Hug, style) }
-        copy_button(mut v, message, h, if yours { "Copy message" } else { "Copy answer" }, copied, look)
+        copy_button(mut v, message, h, if yours { "Copy message" } else { "Copy answer" }, shown, copied, look)
         if !yours { v.text_box("time", time, .Hug, .Hug, style) }
     }
 }
 
 /// It says that it copied until the pointer leaves.
-priv fn copy_button(mut v: ui.View<tyto.Msg>, message: u64, size: f32, label: str, copied: bool, look: tyto.Palette) {
+priv fn copy_button(mut v: ui.View<tyto.Msg>, message: u64, size: f32, label: str, shown: f32, copied: bool, look: tyto.Palette) {
     v.stack("copy", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
         let pointed = v.hover_within(v.scope_id())
         let button = v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(look.hover), pressed_bg: .Some(look.on), focus_for: v.scope_id().child("button") })
@@ -226,7 +228,8 @@ priv fn copy_button(mut v: ui.View<tyto.Msg>, message: u64, size: f32, label: st
         v.on_input_masked(ui.InputMask.of(.Leave)) { move event => if event.kind is .Leave && copied { .Send(.Chat(.ForgetCopied)) } else { .Pass } }
         v.col("symbol", ui.Box { h: .Fill, pad: ui.Insets.all((size - tyto.ICON) / 2.0) }) { mut v =>
             v.decorative()
-            if copied { tyto.small_icon(mut v, "icon", "checkmark", look.accent) } else { tyto.icon(mut v, "icon", "square.on.square", if pointed { look.text } else { look.quiet }) }
+            if copied { tyto.small_icon(mut v, "icon", "checkmark", ui.Color { a: shown, ..look.accent }) }
+            else { tyto.icon(mut v, "icon", "square.on.square", ui.Color { a: shown, ..if pointed { look.text } else { look.quiet } }) }
         }
         tyto.tip(mut v, if copied { "Copied" } else { label }, .OverLeft, look)
     }

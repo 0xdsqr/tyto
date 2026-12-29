@@ -58,8 +58,7 @@ pub struct OpenChat {
     /// The message to scroll to.
     pub jump: Option<u64> = .None
     pub selection: Option<tyto.Selection> = .None
-    /// Whether the pointer is on text that can be selected.
-    pub pointed: bool = false
+    pub pointer: tyto.ChatPointer = tyto.ChatPointer {}
     /// The message that was just copied.
     pub copied: Option<u64> = .None
     pub scroll: tyto.ScrollPlace = tyto.ScrollPlace {}
@@ -67,6 +66,15 @@ pub struct OpenChat {
     pub thumb: Option<f32> = .None
     /// Where the scroll bar was moved to.
     pub scroll_to: Option<f32> = .None
+}
+
+/// What the pointer is on in a chat.
+@derive(Copy, Eq, Show)
+pub struct ChatPointer {
+    /// Whether that is text, which can be selected.
+    pub on_text: bool = false
+    /// The message whose foot shows: one of yours, or the last one of an answer.
+    pub message: Option<u64> = .None
 }
 
 /// A message with its Markdown read, so that drawing doesn't have to.
@@ -101,7 +109,7 @@ pub enum ChatMsg {
     /// Shows more of a step or a turn, or less again.
     Fold(u64)
     Select(tyto.SelectionChange)
-    PointAtText(bool)
+    PointAt(tyto.ChatPointer)
     /// Copies what is selected.
     Copy(str)
     /// Copies a message of yours, or the whole answer that a message is in.
@@ -203,7 +211,7 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
             if chats.open.unfolded.contains(message) { chats.open.unfolded.retain({ other => other != message }) } else { chats.open.unfolded.push(message) }
         }
         .Select(change) => tyto.change_selection(mut chats.open.selection, change)
-        .PointAtText(pointed) => chats.open.pointed = pointed
+        .PointAt(pointer) => chats.open.pointer = pointer
         .Copy(text) => chats.clipboard = .Some(.Write(text))
         .CopyMessage(id) => {
             chats.clipboard = .Some(.Write(chats.open.whole_text(id)))
@@ -218,6 +226,8 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
         .ScrollTo(at) => chats.open.scroll_to = .Some(at)
         .Seen { reading, scroll } => {
             chats.open.reading = reading
+            // What was under the pointer has moved away. The next move says what is there now.
+            if scroll.at != chats.open.scroll.at { chats.open.pointer = tyto.ChatPointer {} }
             chats.open.scroll = scroll
             chats.open.jump = .None
             chats.open.scroll_to = .None

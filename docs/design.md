@@ -67,6 +67,7 @@ flowchart TB
 - **The answer is the loudest thing.** Everything around it is quiet, and has no box.
 - **What the agent did folds away** when the answer is there, into "Worked for 43s". A click brings it back. If it did nothing else, there is no such line.
 - **One ring turns at a time** in a chat, at what is going on now.
+- **The time and the copy button show under what you point at**, a message of yours or a whole answer. Their room is always there, so nothing jumps.
 - **What belongs together stands close:** 4 points between steps, 10 between passages, 20 before your next message.
 - **Text can be selected** wherever there is something to read, across messages too.
 
