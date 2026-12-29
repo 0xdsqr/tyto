@@ -1,30 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
     <linearGradient id="night" x2="0" y2="1">
-      <stop stop-color="#2b2245"/>
-      <stop offset="1" stop-color="#57447f"/>
+      <stop stop-color="#1c1333"/>
+      <stop offset="1" stop-color="#3a2866"/>
     </linearGradient>
-    <linearGradient id="body" x2="0" y2="1">
-      <stop stop-color="#b79fec"/>
-      <stop offset="1" stop-color="#8a6ecb"/>
+    <linearGradient id="owl" gradientUnits="userSpaceOnUse" y1="200" x2="0" y2="960">
+      <stop stop-color="#8e70d4"/>
+      <stop offset="1" stop-color="#543c98"/>
     </linearGradient>
-    <linearGradient id="wing" x2="0" y2="1">
-      <stop stop-color="#9d83dc"/>
-      <stop offset="1" stop-color="#6c53ae"/>
-    </linearGradient>
-    <linearGradient id="face" x2="0" y2="1">
-      <stop stop-color="#fffaf5"/>
-      <stop offset="1" stop-color="#eee0fb"/>
-    </linearGradient>
-    <path id="side" fill="url(#wing)" d="M512 846C326 846 188 736 188 540C188 520 190 500 193 482C330 520 474 640 512 846Z"/>
-    <path id="eye" fill="none" stroke="#372a5a" stroke-width="26" stroke-linecap="round" d="M350 452Q396 502 444 460"/>
+    <clipPath id="frame">
+      <rect x="100" y="100" width="824" height="824" rx="186"/>
+    </clipPath>
+    <g id="eye">
+      <circle r="124" fill="#f3ebff"/>
+      <circle cx="30" cy="20" r="64" fill="#1c1333"/>
+      <path fill="#432f7d" d="M-126 -10A126 126 0 0 1 126 -10Z"/>
+    </g>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#night)"/>
-  <path fill="url(#body)" d="M512 236C724 236 836 370 836 540C836 736 698 846 512 846S188 736 188 540C188 370 300 236 512 236Z"/>
-  <use href="#side"/>
-  <use href="#side" transform="matrix(-1 0 0 1 1024 0)"/>
-  <path fill="url(#face)" d="M512 398C540 340 592 312 648 312C726 312 766 372 760 446C750 556 640 632 512 684C384 632 274 556 264 446C258 372 298 312 376 312C432 312 484 340 512 398Z"/>
-  <use href="#eye"/>
-  <use href="#eye" transform="matrix(-1 0 0 1 1024 0)"/>
-  <path fill="#e8ad84" d="M512 490C532 514 534 544 512 578C490 544 492 514 512 490Z"/>
+  <g clip-path="url(#frame)">
+    <path fill="url(#night)" d="M100 100H924V924H100Z"/>
+    <g transform="translate(32 66) rotate(-10 512 620)">
+      <path fill="url(#owl)" stroke="url(#owl)" stroke-width="40" stroke-linejoin="round" d="M196 196C270 306 384 352 512 352C640 352 754 306 828 196C836 300 838 380 852 450C872 550 884 650 884 780V1200H140V780C140 650 152 550 172 450C186 380 188 300 196 196Z"/>
+      <use href="#eye" x="376" y="590"/>
+      <use href="#eye" x="648" y="590"/>
+      <path fill="#f3b46c" stroke="#f3b46c" stroke-width="12" stroke-linejoin="round" d="M512 640C548 654 546 700 512 738C478 700 476 654 512 640Z"/>
+    </g>
+  </g>
 </svg>
