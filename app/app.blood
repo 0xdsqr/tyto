@@ -83,6 +83,7 @@ pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut cmds: ui.Cmds<tyto.Msg>
             app.recorder = tyto.Recorder {}
             app.chats.draft.apply(.Point(false))
             app.chats.draft.apply(.Focus(false))
+            app.chats.open.pointed = false
             app.chats.picking = false
         }
         .Chat(chat) => app.chats.update(chat.clone(), mut cmds)
@@ -129,5 +130,5 @@ pub fn windows(app: tyto.App, mut shell: ui.app.Shell<ui.app.Main, tyto.Msg>) {
 /// Gives the open window what its description in `windows` cannot say.
 pub fn sync_window(app: tyto.App, mut window: ui.Window) needs { ui.WindowHost } {
     app.settings.zoom.apply(mut window)
-    let _ = window.set_cursor(if app.edge is .Some(_) { .ResizeEW } else if app.chats.draft.pointed { .Text } else { .Default })
+    let _ = window.set_cursor(if app.edge is .Some(_) { .ResizeEW } else if app.chats.draft.pointed || app.chats.open.pointed { .Text } else { .Default })
 }

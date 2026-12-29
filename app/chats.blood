@@ -22,6 +22,8 @@ pub struct Chats {
     /// Whether the panel to choose from is open.
     pub picking: bool = false
     pub picker: tyto.Picker = tyto.Picker {}
+    /// The time, in seconds since 1970, as `main` said it last.
+    pub now: i64 = 0
     /// Why chats aren't being saved.
     pub unsaved: Option<str> = .None
     /// What the engine is to do, which `main` hands over.
@@ -50,10 +52,21 @@ pub struct OpenChat {
     pub messages: Vec<tyto.ShownMessage> = []
     /// The message of yours that is being read, which the rail marks.
     pub reading: Option<u64> = .None
-    /// The thinking and commands that show in full.
+    /// The thinking and commands that show in full, and the messages of yours with what the agent did for
+    /// them, when it is done.
     pub unfolded: Vec<u64> = []
     /// The message to scroll to.
     pub jump: Option<u64> = .None
+    pub selection: Option<tyto.Selection> = .None
+    /// Whether the pointer is on text that can be selected.
+    pub pointed: bool = false
+    /// The message that was just copied.
+    pub copied: Option<u64> = .None
+    pub scroll: tyto.ScrollPlace = tyto.ScrollPlace {}
+    /// How far from its top the thumb of the scroll bar is held.
+    pub thumb: Option<f32> = .None
+    /// Where the scroll bar was moved to.
+    pub scroll_to: Option<f32> = .None
 }
 
 /// A message with its Markdown read, so that drawing doesn't have to.
@@ -85,9 +98,24 @@ pub enum ChatMsg {
     Stop
     Hear(engine.News)
     JumpTo(u64)
-    /// Shows thinking or a command in full, or on one line again.
+    /// Shows more of a step or a turn, or less again.
     Fold(u64)
-    Reading(Option<u64>)
+    Select(tyto.SelectionChange)
+    PointAtText(bool)
+    /// Copies what is selected.
+    Copy(str)
+    /// Copies a message of yours, or the whole answer that a message is in.
+    CopyMessage(u64)
+    ForgetCopied
+    /// Text for the box, typed while something else had the keys.
+    Type(str)
+    /// Takes the scroll bar at this height, or lets it go.
+    HoldBar(Option<f32>)
+    ScrollTo(f32)
+    /// What `reader.blood` sees after a frame.
+    Seen { reading: Option<u64>, scroll: tyto.ScrollPlace }
+    /// The time, in seconds since 1970.
+    Clock(i64)
 }
 
 /// What a chat is called. Its first message names it.
@@ -174,16 +202,38 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
         .Fold(message) => {
             if chats.open.unfolded.contains(message) { chats.open.unfolded.retain({ other => other != message }) } else { chats.open.unfolded.push(message) }
         }
-        .Reading(message) => {
-            chats.open.reading = message
-            chats.open.jump = .None
+        .Select(change) => tyto.change_selection(mut chats.open.selection, change)
+        .PointAtText(pointed) => chats.open.pointed = pointed
+        .Copy(text) => chats.clipboard = .Some(.Write(text))
+        .CopyMessage(id) => {
+            chats.clipboard = .Some(.Write(chats.open.whole_text(id)))
+            chats.open.copied = .Some(id)
         }
+        .ForgetCopied => chats.open.copied = .None
+        .Type(text) => {
+            chats.draft.insert(text)
+            cmds.focus(tyto.message_field())
+        }
+        .HoldBar(at) => chats.open.hold_bar(at)
+        .ScrollTo(at) => chats.open.scroll_to = .Some(at)
+        .Seen { reading, scroll } => {
+            chats.open.reading = reading
+            chats.open.scroll = scroll
+            chats.open.jump = .None
+            chats.open.scroll_to = .None
+        }
+        .Clock(now) => chats.now = now
     }
 }
 
-pub fn Chats.is_answering(chats: tyto.Chats, id: u64) -> bool {
-    if chats.find(id) is .Some(chat) { chat.state != .Quiet } else { false }
+pub fn Chats.is_answering(chats: tyto.Chats, id: u64) -> bool { chats.doing(id) != .Quiet }
+
+pub fn Chats.doing(chats: tyto.Chats, id: u64) -> engine.ChatState {
+    if chats.find(id) is .Some(chat) { chat.state } else { .Quiet }
 }
+
+/// Whether what shows depends on the time since `Chats.now`: the seconds an answer takes, or else the day.
+pub fn Chats.is_late(chats: tyto.Chats, now: i64) -> bool { now != chats.now && (chats.is_answering(chats.open.id) || now / 60 != chats.now / 60) }
 
 /// What answers in a chat, with the usual filled in.
 pub fn Chats.choice(chats: tyto.Chats, id: u64) -> engine.Choice {
@@ -255,7 +305,7 @@ priv fn Chats.hear(mut chats: tyto.Chats, move news: engine.News, mut cmds: ui.C
         .More { chat, message, text } => if chats.open.find(chat, message) is .Some(at) {
             chats.open.messages[at].write("${chats.open.messages[at].message.text}${text}")
         }
-        .Finished { chat, message, text } => if chats.open.find(chat, message) is .Some(at) { chats.open.messages[at].write(text) }
+        .Finished { chat, message } => if chats.open.find(chat, message.id) is .Some(at) { chats.open.messages[at] = tyto.show_message(message) }
         .Models { all, usual } => {
             chats.models = all
             chats.usual = usual
@@ -267,6 +317,31 @@ priv fn Chats.hear(mut chats: tyto.Chats, move news: engine.News, mut cmds: ui.C
 priv fn OpenChat.find(open: tyto.OpenChat, chat: u64, message: u64) -> Option<u64> {
     if chat != open.id { return .None }
     open.messages.find_index({ shown => shown.message.id == message })
+}
+
+/// A click beside the thumb brings its middle there.
+priv fn OpenChat.hold_bar(mut open: tyto.OpenChat, at: Option<f32>) {
+    open.thumb = .None
+    if at is .Some(y) && open.scroll.thumb() is .Some((top, height)) {
+        let on = y >= top && y <= top + height
+        open.thumb = .Some(if on { y - top } else { height / 2.0 })
+        if !on { open.scroll_to = .Some(open.scroll.at_thumb(y - height / 2.0)) }
+    }
+}
+
+/// What copying a message gives: all of a message of yours, or everything the agent wrote in the turn that
+/// the message is in, as it wrote it.
+pub fn OpenChat.whole_text(open: tyto.OpenChat, id: u64) -> str {
+    let at = open.messages.find_index({ shown => shown.message.id == id }) ?? return ""
+    if open.messages[at].message.author == .You { return open.messages[at].message.text.clone() }
+    let start = at
+    while start > 0 && open.messages[start - 1].message.author != .You { start -= 1 }
+    let parts: Vec<str> = []
+    for shown in open.messages[start..] {
+        if shown.message.author == .You { break }
+        if shown.message.author == .Agent { parts.push(shown.message.text.trim().clone()) }
+    }
+    std.text.join(parts, "\n\n")
 }
 
 /// The first line of a text without what makes it bold, to stand for all of it.

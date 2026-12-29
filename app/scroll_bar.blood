@@ -1,0 +1,53 @@
+/// The bar at the side of a chat that shows how far it is scrolled, and moves it. A view doesn't know
+/// that, so `reader.blood` says it after each frame.
+namespace tyto
+
+/// Where something is scrolled to, how far it can go, and how much of it shows.
+@derive(Copy, Eq, Show)
+pub struct ScrollPlace {
+    pub at: f32 = 0.0
+    pub most: f32 = 0.0
+    pub height: f32 = 0.0
+}
+
+/// How wide the part is that takes the pointer.
+priv const BAR_W: f32 = 16.0
+priv const THUMB_W: f32 = 6.0
+/// Between the thumb and the edges.
+priv const THUMB_GAP: f32 = 4.0
+priv const THUMB_MIN: f32 = 36.0
+
+/// The top and the height of the thumb, or none if everything shows.
+pub fn ScrollPlace.thumb(place: tyto.ScrollPlace) -> Option<(f32, f32)> {
+    if place.most <= 0.0 || place.height <= THUMB_MIN + 2.0 * THUMB_GAP { return .None }
+    let track = place.height - 2.0 * THUMB_GAP
+    let height = std.num.max(track * place.height / (place.height + place.most), THUMB_MIN)
+    .Some((THUMB_GAP + (track - height) * std.num.clamp(place.at / place.most, 0.0, 1.0), height))
+}
+
+/// Where to scroll for the thumb to have its top at `top`.
+pub fn ScrollPlace.at_thumb(place: tyto.ScrollPlace, top: f32) -> f32 {
+    let (_, height) = place.thumb() ?? return 0.0
+    let room = place.height - 2.0 * THUMB_GAP - height
+    std.num.clamp((top - THUMB_GAP) / room, 0.0, 1.0) * place.most
+}
+
+/// `held` is how far from its top the thumb is held.
+pub fn scroll_bar(mut v: ui.View<tyto.Msg>, key: str, place: tyto.ScrollPlace, held: Option<f32>, look: tyto.Palette) {
+    let (top, height) = place.thumb() ?? return
+    v.row(key, ui.Box { h: .Fill, justify: .End }) { mut v =>
+        v.stack("bar", ui.Box { w: .Fixed(BAR_W), h: .Fill }) { mut v =>
+            let strong = held is .Some(_) || v.hover_within(v.scope_id())
+            let ink = ui.Color.mix_srgb(look.main, look.quiet, v.spring("ink", if strong { 0.75 } else { 0.35 }, motion.SWIFT))
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: BAR_W - THUMB_W - THUMB_GAP, y: top, w: THUMB_W, h: height }, fill: ink, radius: THUMB_W / 2.0 })
+        }
+        v.on_input_masked(ui.InputMask.pointer()) { move event =>
+            match event.kind {
+                .Down { button: .Left, .. } => .Send(.Chat(.HoldBar(.Some(event.y))))
+                .Move => if held is .Some(from) { .Send(.Chat(.ScrollTo(place.at_thumb(event.y - from)))) } else { .Pass }
+                .Up { .. } | .Cancel if held is .Some(_) => .Send(.Chat(.HoldBar(.None)))
+                _ => .Pass
+            }
+        }
+    }
+}

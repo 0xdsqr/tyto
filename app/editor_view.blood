@@ -65,7 +65,7 @@ priv fn selected_part(mut v: ui.View<tyto.Msg>, e: tyto.Editor, line: tyto.Edito
     let more: f32 = if end > line.end && !last { 5.0 } else { 0.0 }
     v.row("selected", ui.Box { h: .Fill }) { mut v =>
         v.spacer("before", .Fixed(from), .Fill)
-        v.rect("part", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(look.raised, look.text, 0.18)), radius: 2.0 }), w: .Fixed(to - from + more), h: .Fill })
+        v.rect("part", ui.Box { style: v.style(ui.Style { bg: .Some(look.selected), radius: 2.0 }), w: .Fixed(to - from + more), h: .Fill })
     }
 }
 

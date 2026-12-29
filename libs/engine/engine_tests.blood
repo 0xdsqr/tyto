@@ -1,6 +1,6 @@
 namespace engine
 
-/// Speaks like Codex for one turn, and then ends when its input does.
+/// Speaks like Codex for one turn, names the chat, and then ends when its input does.
 priv const STAND_IN: str = "#!/bin/sh
 echo 'Welcome to your shell'
 read -r line; echo '{\"id\":1,\"result\":{}}'
@@ -11,6 +11,10 @@ read -r line; echo '{\"id\":5,\"result\":{\"turn\":{\"id\":\"u1\"}}}'
 echo '{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"t1\",\"itemId\":\"m\",\"delta\":\"Hi \"}}'
 echo '{\"method\":\"item/completed\",\"params\":{\"threadId\":\"t1\",\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"text\":\"Hi you\"}}}'
 echo '{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t1\",\"turn\":{\"id\":\"u1\",\"status\":\"completed\"}}}'
+read -r line; echo '{\"id\":6,\"result\":{\"thread\":{\"id\":\"t2\"}}}'
+read -r line; echo '{\"id\":7,\"result\":{\"turn\":{\"id\":\"u2\"}}}'
+echo '{\"method\":\"item/completed\",\"params\":{\"threadId\":\"t2\",\"item\":{\"type\":\"agentMessage\",\"id\":\"n\",\"text\":\"{\\\"title\\\":\\\"Saying hello\\\"}\"}}}'
+echo '{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t2\",\"turn\":{\"id\":\"u2\",\"status\":\"completed\"}}}'
 cat > /dev/null
 "
 
@@ -65,7 +69,7 @@ test "a chat is answered, and still there the next time" {
         first.close()
 
         let second = open_with(folder, STAND_IN)?
-        assert second.take_news()[0] is .Chats(chats) && timeless(chats) == [Chat { id: 1, name: "Hello there", thread: "t1" }]
+        assert second.take_news()[0] is .Chats(chats) && timeless(chats) == [Chat { id: 1, name: "Saying hello", thread: "t1" }]
         assert messages(mut second, 1) == [(.You, "Hello there\nand more"), (.Agent, "Hi you")]
         second.close()
     }
@@ -243,4 +247,39 @@ test "chats from the first version of the file are still there" {
             store.close()
         }
     }
+}
+
+test "a name that you give a chat stays when Codex has found one" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), STAND_IN)?
+        e.send(.New)
+        e.send(.Say { chat: 1, text: "Hello" })
+        e.send(.Rename { chat: 1, name: "Mine" })
+        finish(mut e)
+        assert e.chats[0].name == "Mine"
+        e.close()
+    }
+}
+
+test "messages keep the time they were finished" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let from = seconds()
+        let e = open_with(std.r#test.TempDir.path(temp), STAND_IN)?
+        e.send(.New)
+        e.send(.Say { chat: 1, text: "Hello" })
+        finish(mut e)
+        let _ = e.take_news()
+        e.send(.Open(1))
+        let assert .Opened { messages: said, .. } = e.take_news()[0]
+        assert said.len() == 2 && said.all({ message => message.at >= from && message.at <= seconds() })
+        e.close()
+    }
+}
+
+test "how long something took is said in two parts at most" {
+    assert how_long(0) == "0s" && how_long(59) == "59s" && how_long(65) == "1m 5s" && how_long(2 * 3600 + 61) == "2h 1m"
 }

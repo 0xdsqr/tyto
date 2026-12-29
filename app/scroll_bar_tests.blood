@@ -1,0 +1,16 @@
+namespace tyto
+
+test "the thumb is as long as the part that shows, and stands where that is" {
+    let place = ScrollPlace { at: 0.0, most: 300.0, height: 108.0 }
+    assert place.thumb() == .Some((4.0, 36.0))
+    assert ScrollPlace { at: 300.0, ..place }.thumb() == .Some((68.0, 36.0))
+    assert ScrollPlace { height: 308.0, ..place }.thumb() is .Some(thumb) && thumb.1 > 150.0
+    assert ScrollPlace { most: 0.0, ..place }.thumb() is .None
+}
+
+test "moving the thumb goes to the same place that it shows" {
+    let place = ScrollPlace { at: 120.0, most: 300.0, height: 208.0 }
+    let assert .Some((top, _)) = place.thumb()
+    assert (place.at_thumb(top) - 120.0).abs() < 0.01
+    assert place.at_thumb(-50.0) == 0.0 && place.at_thumb(900.0) == 300.0
+}

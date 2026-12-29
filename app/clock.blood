@@ -1,0 +1,13 @@
+/// Says when something was said.
+namespace tyto
+
+/// `at` and `now` are in seconds since 1970, and `zone` is how far the clocks were ahead of UTC. Only a
+/// time that isn't today comes with its day.
+pub fn told_time(at: i64, zone: i64, now: i64) -> str {
+    if at == 0 { return "" }
+    let then = std.time.at_offset(std.time.Timestamp { ns: at * 1_000_000_000 }, zone)
+    let today = std.time.at_offset(std.time.Timestamp { ns: now * 1_000_000_000 }, zone).date
+    let format = if then.date == today { "%H:%M" } else if then.date.year == today.year { "%b %e, %H:%M" } else { "%b %e, %Y, %H:%M" }
+    // A day before the 10th comes with one more space.
+    std.time.format_civil(then, format).replace("  ", " ")
+}

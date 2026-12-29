@@ -23,13 +23,16 @@ flowchart LR
 - **The engine runs inside the app**, on the same loop as the window. Each time round it takes what Codex has written so far, and never waits for more. While Codex answers, the loop looks every 30 ms.
 - **One Codex for all chats.** It starts with Tyto, through your login shell, so it is the Codex you have in a terminal.
 - **Codex says which models there are**, and how long each can think. Tyto has no list of its own, and only keeps which ones you gave a star, in the settings. A chat starts with what your Codex settings say, or with what you chose in the chat before it. Tyto keeps your choice for each chat, and sends it with every message.
-- **What the agent does on the way** shows in the chat, one line each: what it thought, and the commands it ran. A line with more to it unfolds. Codex often says only that it thought and not what, and then the line says for how long.
+- **What the agent does on the way** shows in the chat, one line each: what it thought, and the commands it ran. A line with more to it unfolds. Codex often says only that it thought and not what, and then the line says for how long. Above them stands how long it has been working. Once the answer is there, only that line stays, and a click on it brings the others back.
+- **A chat names itself.** It starts with the first words you said. As soon as Codex is at work on the answer, Tyto asks it for a title too, in a thread of its own that Codex keeps no record of, with the least thinking the model has. A name you typed always stays.
+- **Copying.** Each message of yours and each answer has its time and a button that copies all of it, an answer as the Markdown that the agent wrote. You can also select text across messages and copy that.
 - **Each chat is quiet, thinking, running a command or writing.** The engine says so with the list of chats. In the sidebar a ring turns while a chat works, and a dot stays until you have looked at what it did.
 - **Deleting a chat** removes it from Tyto for good. Codex keeps its own record of the thread.
 - **Codex can only read.** It works in an empty folder of its own, and can't change a file or ask you a question yet.
 - **Two tables**, `chat` and `message`. The larger ones in [What is kept](#what-is-kept) come with the things they hold.
 - **One Tyto at a time saves.** A second one says so, and its new chats are gone when it quits.
-- **The view only draws.** `app/reader.blood` keeps a chat at its end while an answer grows, and knows which message you are reading, for the ticks beside it. Those ticks are an idea from [T3 Code](https://github.com/pingdotgg/t3code).
+- **Tyto breaks a chat into lines itself.** `app/chat_layout.blood` gives everything its place before it is drawn. That is how it knows which letter is under the pointer, which Blood's own text doesn't say.
+- **The view only draws.** `app/reader.blood` keeps a chat at its end while an answer grows, moves it with the scroll bar, and knows which message you are reading, for the ticks beside it. Those ticks are an idea from [T3 Code](https://github.com/pingdotgg/t3code).
 
 ## Three parts
 

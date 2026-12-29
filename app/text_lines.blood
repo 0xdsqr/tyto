@@ -1,0 +1,194 @@
+/// Breaks the text of a chat into lines. Blood can do that too, but doesn't say where the letters are,
+/// which selecting needs, and has one look for each text, while an answer has bold words and code in it.
+///
+/// Everything here is an offset into the text, so nothing is copied.
+namespace tyto
+
+/// Beside code, inside its ground.
+pub const CODE_PAD: f32 = 4.0
+
+@derive(Copy, Eq, Show)
+pub enum TextFace {
+    Plain
+    Strong
+    /// Code between words, on a ground of its own.
+    Code
+    /// Code by itself.
+    Mono
+    Heading
+    /// What the agent thought, and what Tyto says.
+    Small
+}
+
+const TEXT_FACES: [tyto.TextFace; 6] = [.Plain, .Strong, .Code, .Mono, .Heading, .Small]
+
+pub fn TextFace.font(face: tyto.TextFace) -> ui.Font {
+    match face {
+        .Plain => ui.Font.sized(14.0, ui.FACE_REGULAR)
+        .Strong => ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+        .Code | .Mono => ui.Font.sized(12.5, ui.FACE_MONO)
+        .Heading => ui.Font.sized(16.0, ui.FACE_SEMIBOLD)
+        .Small => ui.Font.sized(13.0, ui.FACE_REGULAR)
+    }
+}
+
+/// How high a line is in text that is mostly in this face.
+pub fn TextFace.line_h(face: tyto.TextFace) -> f32 {
+    match face {
+        .Plain | .Strong | .Code => 22.0
+        .Mono => 19.0
+        .Heading => 24.0
+        .Small => 20.0
+    }
+}
+
+/// How much room a run in this face takes on each side.
+pub fn TextFace.pad(face: tyto.TextFace) -> f32 { if face == .Code { CODE_PAD } else { 0.0 } }
+
+/// A part of a text in one face.
+@derive(Copy, Eq, Show)
+pub struct TextRun {
+    pub face: tyto.TextFace
+    pub start: u64
+    pub end: u64
+    /// Where its letters start in its line, and how wide they are together. `measure_runs` fills these in.
+    pub x: f32 = 0.0
+    pub width: f32 = 0.0
+}
+
+/// The space or line break that ends a line is in none.
+@derive(Eq, Show)
+pub struct TextLine {
+    pub start: u64
+    pub end: u64
+    pub runs: Vec<tyto.TextRun>
+}
+
+/// How wide letters are. A chat is measured letter by letter for every frame, so this is made once for
+/// all of it.
+pub struct LetterWidths {
+    /// Of each ASCII letter in each face.
+    priv ascii: Vec<f32>
+    /// Of the other letters that came up.
+    priv others: std.Map<u64, f32>
+}
+
+pub fn letter_widths(mut v: ui.View<tyto.Msg>) -> tyto.LetterWidths {
+    let ascii: Vec<f32> = []
+    for face in TEXT_FACES {
+        for letter in 0u32..128 { ascii.push(if letter < ' ' { 0.0 } else { v.measure_text(std.text.from_scalar(letter), face.font()) }) }
+    }
+    tyto.LetterWidths { ascii, others: std.Map.new<u64, f32>() }
+}
+
+/// The width of a letter that `wrap_letters` had before.
+pub fn LetterWidths.width(l: tyto.LetterWidths, letter: u32, face: tyto.TextFace) -> f32 {
+    if letter < 128 { l.ascii[face_row(face) * 128 + letter.to_u64()] } else { l.others.get(letter_key(letter, face)) ?? 0.0 }
+}
+
+priv fn letter_key(letter: u32, face: tyto.TextFace) -> u64 { face_row(face) << 32 | letter.to_u64() }
+
+/// `wrap_runs` for the window.
+pub fn wrap_letters(mut v: ui.View<tyto.Msg>, mut letters: tyto.LetterWidths, text: str, runs: Vec<tyto.TextRun>, width: f32) -> Vec<tyto.TextLine> {
+    wrap_runs(text, runs, width) { letter, face =>
+        if letter < 128 { return letters.width(letter, face) }
+        let key = letter_key(letter, face)
+        let found = try letters.others.get(key)
+        if found is .Ok(known) { return known }
+        let measured = v.measure_text(std.text.from_scalar(letter), face.font())
+        letters.others.insert(key, measured)
+        measured
+    }
+}
+
+/// Letters next to each other stand a little closer or farther than their widths say, so the runs of the
+/// lines are measured whole.
+pub fn measure_runs(mut v: ui.View<tyto.Msg>, text: str, mut lines: Vec<tyto.TextLine>) {
+    for i in 0..lines.len() {
+        let x: f32 = 0.0
+        for j in 0..lines[i].runs.len() {
+            let run = lines[i].runs[j]
+            let width = v.measure_text(text[run.start..run.end], run.face.font())
+            lines[i].runs[j] = tyto.TextRun { x: x + run.face.pad(), width, ..run }
+            x += width + 2.0 * run.face.pad()
+        }
+    }
+}
+
+priv fn face_row(face: tyto.TextFace) -> u64 {
+    match face {
+        .Plain => 0
+        .Strong => 1
+        .Code => 2
+        .Mono => 3
+        .Heading => 4
+        .Small => 5
+    }
+}
+
+/// Breaks `text` into lines no wider than `width`, between words where it can. The runs follow each other
+/// and cover all of it. `measure` says how wide a letter is in each face.
+pub fn wrap_runs(text: str, runs: Vec<tyto.TextRun>, width: f32, measure: |u32, tyto.TextFace| -> f32) -> Vec<tyto.TextLine> {
+    let lines: Vec<tyto.TextLine> = []
+    let line = tyto.TextLine { start: 0, end: 0, runs: [] }
+    let x: f32 = 0.0
+    for run in runs {
+        let pad = 2.0 * run.face.pad()
+        x += pad
+        let at = run.start
+        while at < run.end {
+            if text.byte(at) == '\n' {
+                line.break_at(mut lines, at, at + 1)
+                x = pad
+                at += 1
+                continue
+            }
+            let end = std.num.min(tyto.piece_end(text, at), run.end)
+            let word_w: f32 = 0.0
+            for letter in text[at..end].chars() { word_w += measure(letter, run.face) }
+            if x > pad && x + word_w > width {
+                // The line break stands for the space.
+                let space = text.byte(at) == ' '
+                line.break_at(mut lines, at, if space { end } else { at })
+                x = pad
+                if space {
+                    at = end
+                    continue
+                }
+            }
+            if word_w <= width - pad {
+                line.extend(run.face, at, end)
+                x += word_w
+                at = end
+                continue
+            }
+            // A word wider than a line, such as a long path, is cut where it reaches the end.
+            while at < end {
+                let next = ui.next_utf8_cluster(text, at, end)
+                let letter_w: f32 = 0.0
+                for letter in text[at..next].chars() { letter_w += measure(letter, run.face) }
+                if x > pad && x + letter_w > width {
+                    line.break_at(mut lines, at, at)
+                    x = pad
+                }
+                line.extend(run.face, at, next)
+                x += letter_w
+                at = next
+            }
+        }
+    }
+    line.end = text.len()
+    lines.push(line)
+    lines
+}
+
+/// Ends a line at `end`, and starts the next one at `next`.
+priv fn TextLine.break_at(mut line: tyto.TextLine, mut lines: Vec<tyto.TextLine>, end: u64, next: u64) {
+    line.end = end
+    lines.push(std.mem.replace(mut line, tyto.TextLine { start: next, end: next, runs: [] }))
+}
+
+priv fn TextLine.extend(mut line: tyto.TextLine, face: tyto.TextFace, start: u64, end: u64) {
+    let count = line.runs.len()
+    if count > 0 && line.runs[count - 1].face == face && line.runs[count - 1].end == start { line.runs[count - 1].end = end } else { line.runs.push(tyto.TextRun { face, start, end }) }
+}

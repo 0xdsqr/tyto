@@ -1,6 +1,6 @@
 /// Where the open chat is scrolled to. The view only draws, so `main` calls this after each frame: it
 /// stays at the end while an answer grows, goes to the message that a tick was clicked for, and sees
-/// which message is being read.
+/// which message is being read, for the ticks and the scroll bar.
 namespace tyto
 
 /// How near the end counts as being there.
@@ -45,18 +45,18 @@ pub fn Reader.follow(mut reader: tyto.Reader, chats: tyto.Chats, mut scene: ui.S
     let range = scene.scroll_range_of(pane)
     let most: f32 = if range is .Some(range) { range.most } else { 0.0 }
     let from = scene.scroll_of(pane)
-    let to = if open.jump is .Some(message) {
+    let to = if open.scroll_to is .Some(to) { std.num.clamp(to, 0.0, most) } else if open.jump is .Some(message) {
         if scene.rect_of(tyto.message_row(open.id, message)) is .Some(row) { from + row.y - view.y - TOP_GAP } else { from }
     } else if reader.chat != open.id || from >= reader.most - END_REACH { most } else { from }
     let _ = scene.eph.scroll_by(pane, to - from, most, scene.now_ns)
     let at = scene.scroll_of(pane)
     let still = reader == tyto.Reader { chat: open.id, at, most }
     reader = tyto.Reader { chat: open.id, at, most }
-    if open.jump is .Some(_) { return .Some(.Chat(.Reading(open.jump))) }
+    let scroll = tyto.ScrollPlace { at, most, height: view.h }
+    if open.jump is .Some(_) { return .Some(.Chat(.Seen { reading: open.jump, scroll })) }
     // A tick near the end can't bring its message to the top, and still stays marked until you scroll.
-    if still { return .None }
-    let reading = message_being_read(open, scene, view, at - from, at >= most - END_REACH)
-    if reading == open.reading { .None } else { .Some(.Chat(.Reading(reading))) }
+    let reading = if still { open.reading } else { message_being_read(open, scene, view, at - from, at >= most - END_REACH) }
+    if reading == open.reading && scroll == open.scroll && open.scroll_to is .None { .None } else { .Some(.Chat(.Seen { reading, scroll })) }
 }
 
 /// The last message of yours that starts in the upper half of `view`, or the very last one at the end.

@@ -9,7 +9,7 @@ pub enum PassageKind { Words, Heading, Quote, Code, Line }
 pub struct Passage {
     pub kind: tyto.PassageKind = .Words
     pub text: str = ""
-    /// The same text in parts, if some of it is bold or code. `rich_text.blood` draws those.
+    /// The same text in parts, if some of it is bold or code. A heading has one look.
     pub pieces: Vec<tyto.Piece> = []
     /// What stands before the first passage of a list item: a bullet or a number.
     pub mark: str = ""

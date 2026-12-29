@@ -82,13 +82,12 @@ pub fn Store.delete_chat(mut s: engine.Store, chat: u64) needs { std.sys.Fs } fa
 
 /// What was said in a chat, in order.
 pub fn Store.messages(mut s: engine.Store, chat: u64) -> Vec<engine.Message> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let found = s.db.query_params("SELECT id, author, text FROM message WHERE chat = ? ORDER BY id", [.Int(chat.to_i64())])?
-    [engine.Message { id: number(row, 0), author: author(text(row, 1)), text: text(row, 2) } for row in found.rows]
+    let found = s.db.query_params("SELECT id, author, text, at FROM message WHERE chat = ? ORDER BY id", [.Int(chat.to_i64())])?
+    [engine.Message { id: number(row, 0), author: author(text(row, 1)), text: text(row, 2), at: time(row, 3) } for row in found.rows]
 }
 
-/// `at` is in seconds since 1970.
-pub fn Store.add_message(mut s: engine.Store, chat: u64, message: engine.Message, at: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let row: [bsqlite.OwnedVal] = [.Int(message.id.to_i64()), .Int(chat.to_i64()), .text(author_name(message.author)), .text(message.text), .Int(at)]
+pub fn Store.add_message(mut s: engine.Store, chat: u64, message: engine.Message) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let row: [bsqlite.OwnedVal] = [.Int(message.id.to_i64()), .Int(chat.to_i64()), .text(author_name(message.author)), .text(message.text), .Int(message.at)]
     let _ = s.db.exec_params("INSERT INTO message VALUES (?, ?, ?, ?, ?)", row)?
 }
 

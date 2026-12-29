@@ -31,6 +31,14 @@ priv fn row(chat: u64) -> ui.Id { ui.key("window").child("panes").child("left").
 
 priv fn card() -> ui.Id { ui.key("window").child("panes").child("main").child("chat").child("write").child("composer").child("card") }
 
+priv fn in_column(name: str) -> ui.Id { conversation(2).child("middle").child("column").child(name) }
+
+/// Adds a message to the open chat.
+priv fn add(mut w: Window, id: u64, author: engine.Author, text: str, at: i64) {
+    w.app.chats.open.messages.push(show_message(engine.Message { id, author, text: text.clone(), at }))
+    w.redraw()
+}
+
 priv fn type_in(mut w: Window, text: str) { w.input(.Commit { text: text.clone() }) }
 
 test "a click opens a chat, and a double click renames it" {
@@ -233,16 +241,20 @@ test "a command shows on one line, and in full when it is clicked" {
     window.app.chats.open.messages.push(show_message(engine.Message { id: 9, author: .Command, text: "ls\npwd" }))
     window.app.chats.open.messages.push(show_message(engine.Message { id: 10, author: .Command, text: "ls" }))
     window.redraw()
-    let (long, short) = (message_row(2, 9), message_row(2, 10))
-    assert window.scene.rect_of(long.child("all")) is .None
-    window.click(long.child("head"))
-    assert window.app.chats.open.unfolded == [9]
-    assert window.scene.rect_of(long.child("all")) is .Some(_)
-    window.click(long.child("head"))
-    assert window.app.chats.open.unfolded.is_empty()
+    let (long, short, all) = (message_row(2, 9), message_row(2, 10), in_column("details 9"))
+    // What the agent did shows once it is asked for.
+    assert window.scene.rect_of(long) is .None
+    window.click(in_column("work 1"))
+    assert window.scene.rect_of(long) is .Some(_) && window.scene.rect_of(all) is .None
+    window.click(long)
+    assert window.app.chats.open.unfolded == [1, 9]
+    assert window.scene.rect_of(all) is .Some(_)
+    window.click(long)
     // There is no more to see of this one.
-    window.click(short.child("head"))
-    assert window.app.chats.open.unfolded.is_empty()
+    window.click(short)
+    assert window.app.chats.open.unfolded == [1]
+    window.click(in_column("work 1"))
+    assert window.scene.rect_of(long) is .None
 }
 
 test "a row ends with what its agent is up to, and with the check when it is pointed at" {
@@ -343,4 +355,110 @@ test "left and right change how long to think, unless there is a search" {
     type_in(mut window, "o")
     window.input(.Key { key: .Right, mods: ui.Mods {} })
     assert window.app.chats.orders.len() == 1
+}
+
+test "the copy button copies a message, and says so until the pointer leaves" {
+    let window = window(.Quiet)
+    add(mut window, 2, .Agent, "I'll **look**.", 100)
+    add(mut window, 3, .Command, "ls", 101)
+    add(mut window, 4, .Agent, "Two owls.", 102)
+    assert window.scene.rect_of(in_column("foot 2")) is .None
+    let copy = in_column("foot 4").child("copy")
+    window.click(copy)
+    assert window.app.chats.clipboard == .Some(.Write("I'll **look**.\n\nTwo owls."))
+    assert window.app.chats.open.copied == .Some(4)
+    window.input(.Move { x: 10.0, y: 300.0 })
+    assert window.app.chats.open.copied is .None
+    window.click(in_column("foot 1").child("copy"))
+    assert window.app.chats.clipboard == .Some(.Write("Hi"))
+}
+
+test "an answer has its foot when it is finished, and until then the time it takes" {
+    let window = window(.Writing)
+    add(mut window, 2, .Agent, "Two", 0)
+    assert window.scene.rect_of(in_column("work 1")) is .Some(_)
+    assert window.scene.rect_of(in_column("foot 2")) is .None
+    window.app.chats.all[1].state = .Quiet
+    window.redraw()
+    // It did nothing else that would be worth a line.
+    assert window.scene.rect_of(in_column("work 1")) is .None
+    assert window.scene.rect_of(in_column("foot 2")) is .Some(_)
+}
+
+/// Where the text of the first passage is, which stands in the first row after the foot of "Hi".
+priv fn answer_row() -> ui.Id { in_column("row 2") }
+
+test "text is selected from one message to another, and copied" {
+    let window = window(.Quiet)
+    add(mut window, 2, .Agent, "Two owls\n\n- one\n- two", 100)
+    let assert .Some(first) = window.scene.rect_of(answer_row())
+    let assert .Some(last) = window.scene.rect_of(in_column("row 4"))
+    window.input(.Move { x: first.x + 1.0, y: first.y + 11.0 })
+    assert window.app.chats.open.pointed
+    window.input(.Down { x: first.x + 1.0, y: first.y + 11.0 })
+    window.input(.Move { x: last.x + 400.0, y: last.y + 11.0 })
+    window.input(.Up { x: last.x + 400.0, y: last.y + 11.0 })
+    window.input(.Move { x: first.x + 1.0, y: first.y + 11.0 })
+    window.press('c', ui.Mods { cmd: true })
+    assert window.app.chats.clipboard == .Some(.Write("Two owls\n• one\n• two"))
+    window.input(.Key { key: .Escape, mods: ui.Mods {} })
+    assert window.app.chats.open.selection is .None
+}
+
+test "a double click selects a word, a third all of the passage, and a click nothing" {
+    let window = window(.Quiet)
+    add(mut window, 2, .Agent, "Snowy owls sleep", 100)
+    let assert .Some(row) = window.scene.rect_of(answer_row())
+    let (x, y) = (row.x + 12.0, row.y + 11.0)
+    window.click_at(x, y)
+    window.press('c', ui.Mods { cmd: true })
+    assert window.app.chats.clipboard is .None
+    window.click_at(x, y)
+    window.press('c', ui.Mods { cmd: true })
+    assert window.app.chats.clipboard == .Some(.Write("Snowy"))
+    window.click_at(x, y)
+    window.press('c', ui.Mods { cmd: true })
+    assert window.app.chats.clipboard == .Some(.Write("Snowy owls sleep"))
+    window.press('a', ui.Mods { cmd: true })
+    window.press('c', ui.Mods { cmd: true })
+    assert window.app.chats.clipboard == .Some(.Write("Hi\n\nSnowy owls sleep"))
+}
+
+test "typing after a click in the chat goes to the box" {
+    let window = window(.Quiet)
+    window.click(message_row(2, 1))
+    type_in(mut window, "So")
+    assert window.app.chats.draft.text() == "So" && window.app.chats.draft.focused
+}
+
+test "every row is as high as the layout says" {
+    let window = window(.Thinking)
+    add(mut window, 2, .Thinking, "One\nmore", 0)
+    add(mut window, 3, .Agent, "## Owls\n\nThey **fly** by `night`.\n\n> quiet\n\n---\n\n```\nls\n```\n1. one\n2. two", 0)
+    add(mut window, 4, .Tyto, "Stopped.", 0)
+    window.app.chats.open.unfolded = [2]
+    window.redraw()
+    let assert .Some(column) = window.scene.rect_of(conversation(2).child("middle").child("column"))
+    let assert .Some(last) = window.scene.rect_of(in_column("thinking"))
+    assert (last.y + last.h - column.y - column.h).abs() < 0.5
+}
+
+test "the scroll bar moves a chat" {
+    let window = window(.Quiet)
+    let reader = Reader {}
+    talk(mut window, 8)
+    settle(mut window, mut reader)
+    let said = ui.key("window").child("panes").child("main").child("chat").child("said")
+    let assert .Some(bar) = window.scene.rect_of(said.child("scroll").child("bar"))
+    let x = bar.x + bar.w / 2.0
+    window.input(.Move { x, y: bar.y + 5.0 })
+    window.input(.Down { x, y: bar.y + 5.0 })
+    settle(mut window, mut reader)
+    assert window.scene.scroll_of(conversation(2)) == 0.0
+    window.input(.Move { x, y: bar.y + bar.h })
+    settle(mut window, mut reader)
+    let scroll = window.app.chats.open.scroll
+    assert scroll.at == scroll.most && scroll.most > 0.0
+    window.input(.Up { x, y: bar.y + bar.h })
+    assert window.app.chats.open.thumb is .None
 }

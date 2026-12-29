@@ -1,0 +1,10 @@
+namespace tyto
+
+test "a time has its day only when that isn't today" {
+    // 2026-12-29 13:31 in Berlin, and later the same day.
+    let (at, zone) = (1_798_547_460i64, 3600i64)
+    assert told_time(at, zone, at + 3600) == "13:31"
+    assert told_time(at - 24 * 86_400, zone, at) == "Dec 5, 13:31"
+    assert told_time(at, zone, at + 10 * 86_400) == "Dec 29, 2026, 13:31"
+    assert told_time(0, zone, at) == ""
+}

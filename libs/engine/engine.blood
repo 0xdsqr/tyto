@@ -67,6 +67,10 @@ pub struct Message {
     pub id: u64
     pub author: engine.Author
     pub text: str
+    /// When it was finished, in seconds since 1970.
+    pub at: i64 = 0
+    /// How many seconds the clocks here were ahead of UTC at that time.
+    pub zone: i64 = 0
 }
 
 @derive(Copy, Eq, Show)
@@ -109,8 +113,8 @@ pub enum News {
     Added { chat: u64, message: engine.Message }
     /// More text for a message.
     More { chat: u64, message: u64, text: str }
-    /// The whole text of a message.
-    Finished { chat: u64, message: u64, text: str }
+    /// A message as it stays, in place of the one with its id.
+    Finished { chat: u64, message: engine.Message }
     /// What a chat can choose, and what it has when it didn't.
     Models { all: Vec<engine.Model>, usual: engine.Choice }
     /// Chats aren't being saved, and why.
@@ -136,6 +140,8 @@ pub linear struct Engine {
     priv curious: bool = true
     priv chats: Vec<engine.Chat>
     priv writing: Vec<Writing> = []
+    /// The chats that Codex is finding a name for, with the start of the message that names them so far.
+    priv naming: Vec<(u64, str)> = []
     /// The highest ids so far. One that was deleted isn't used again.
     priv last_chat: u64
     priv last_message: u64
@@ -213,7 +219,7 @@ pub fn Engine.close(move e: engine.Engine) needs { std.sys.Clock, std.sys.Fs, st
 }
 
 /// Whether to call `run` often.
-pub fn Engine.is_busy(e: engine.Engine) -> bool { e.is_answering() || e.curious }
+pub fn Engine.is_busy(e: engine.Engine) -> bool { e.is_answering() || e.curious || e.codex.is_naming() }
 
 pub fn Engine.is_answering(e: engine.Engine) -> bool { e.chats.any({ chat => chat.state != .Quiet }) }
 
@@ -273,12 +279,17 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
         .Say { chat, text } => {
             let at = e.find(chat) ?? return
             if e.chats[at].state != .Quiet || text.trim() == "" { return }
-            if e.chats[at].name == "" { e.chats[at].name = first_line(text) }
+            let unnamed = e.chats[at].name == ""
+            if unnamed {
+                e.chats[at].name = first_line(text)
+                e.naming.push((chat, e.chats[at].name.clone()))
+            }
             e.chats[at].state = .Thinking
             e.chats[at].used = seconds()
             e.save_chat(at)
             e.add(chat, .You, text)
             e.codex.say(chat, e.chats[at].thread, e.chats[at].choice, text)
+            if unnamed { e.codex.find_name(chat, e.chats[at].choice, text) }
         }
         .Stop(chat) => e.codex.stop(chat)
     }
@@ -350,6 +361,14 @@ priv fn Engine.hear(mut e: engine.Engine, event: engine.CodexEvent) needs { std.
             e.add(chat, .Command, command)
         }
         .Returned { chat } => e.now_doing(chat, .Thinking)
+        .Named { chat, name } => {
+            let .Ok((_, first)) = try e.naming.remove(e.naming.find_index({ naming => naming.0 == chat }) ?? return) else { return }
+            let at = e.find(chat) ?? return
+            // A name that you gave it meanwhile stays.
+            if e.chats[at].name != first || name.trim() == "" { return }
+            e.chats[at].name = first_line(name)
+            e.save_chat(at)
+        }
         .Forgot { chat } => if e.find(chat) is .Some(_) { e.add(chat, .Tyto, "Codex no longer has this chat, so it doesn't know what was said before.") }
         .Ended { chat, how } => {
             let at = e.find(chat) ?? return
@@ -380,10 +399,10 @@ priv fn Engine.find_writing(e: engine.Engine, chat: u64, item: str) -> Option<u6
     e.writing.find_index({ writing => writing.chat == chat && writing.item == item })
 }
 
-priv fn Engine.open_chat(mut e: engine.Engine, chat: u64) needs { std.sys.Fs } {
+priv fn Engine.open_chat(mut e: engine.Engine, chat: u64) needs { std.sys.Clock, std.sys.Fs } {
     if e.find(chat) is .None { return }
     let messages = match try e.store.messages(chat) {
-        .Ok(messages) => messages
+        .Ok(messages) => [engine.Message { zone: zone_at(message.at), ..message.clone() } for message in messages]
         .Err(error) => {
             e.news.push(.Unsaved("This chat can't be read: ${error}"))
             []
@@ -401,9 +420,10 @@ priv fn Engine.save_chat(mut e: engine.Engine, at: u64) needs { std.sys.Fs } {
     e.news.push(.Chats(e.chats.clone()))
 }
 
-priv fn Engine.next_message(mut e: engine.Engine, author: engine.Author, text: str) -> engine.Message {
+priv fn Engine.next_message(mut e: engine.Engine, author: engine.Author, text: str) -> engine.Message needs { std.sys.Clock } {
     e.last_message += 1
-    engine.Message { id: e.last_message, author, text: text.clone() }
+    let at = seconds()
+    engine.Message { id: e.last_message, author, text: text.clone(), at, zone: zone_at(at) }
 }
 
 /// Adds a message that is already whole.
@@ -415,8 +435,9 @@ priv fn Engine.add(mut e: engine.Engine, chat: u64, author: engine.Author, text:
 
 priv fn Engine.finish(mut e: engine.Engine, at: u64) needs { std.sys.Clock, std.sys.Fs } {
     let .Ok(writing) = try e.writing.remove(at) else { return }
+    writing.message.at = seconds()
     e.save_message(writing.chat, writing.message)
-    e.news.push(.Finished { chat: writing.chat, message: writing.message.id, text: writing.message.text })
+    e.news.push(.Finished { chat: writing.chat, message: writing.message })
 }
 
 /// Finishes what the agent was writing in a chat, as it is.
@@ -424,8 +445,8 @@ priv fn Engine.finish_all(mut e: engine.Engine, chat: u64) needs { std.sys.Clock
     while e.writing.find_index({ writing => writing.chat == chat }) is .Some(at) { e.finish(at) }
 }
 
-priv fn Engine.save_message(mut e: engine.Engine, chat: u64, message: engine.Message) needs { std.sys.Clock, std.sys.Fs } {
-    let saved = try e.store.add_message(chat, message, seconds())
+priv fn Engine.save_message(mut e: engine.Engine, chat: u64, message: engine.Message) needs { std.sys.Fs } {
+    let saved = try e.store.add_message(chat, message)
     e.check(saved)
 }
 
@@ -436,7 +457,20 @@ priv fn Engine.check(mut e: engine.Engine, saved: Result<(), bsqlite.Error>) {
 /// Now, in seconds since 1970.
 priv fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
-/// The start of a message, to name its chat.
+/// How many seconds the clocks here are ahead of UTC at a time, or 0 if macOS can't say.
+priv fn zone_at(at: i64) -> i64 needs { std.sys.Clock } {
+    match try std.sys.Clock.zone_offset(std.time.Timestamp { ns: at * 1_000_000_000 }) {
+        .Ok(zone) => zone
+        .Err(_) => 0
+    }
+}
+
+/// A time as people say it, such as "1m 5s".
+pub fn how_long(seconds: i64) -> str {
+    if seconds < 60 { "${seconds}s" } else if seconds < 3600 { "${seconds / 60}m ${seconds % 60}s" } else { "${seconds / 3600}h ${seconds % 3600 / 60}m" }
+}
+
+/// The start of a message, to name its chat until there is a better name.
 priv fn first_line(text: str) -> str {
     let line = text.trim().split("\n")[0]
     let letters: u64 = 0

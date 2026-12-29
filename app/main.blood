@@ -1,7 +1,7 @@
 namespace tyto
 
-/// How often to look for what nothing tells the window: whether macOS became light or dark, and what
-/// the agent wrote. A chat that is being answered moves with every frame or two.
+/// How often to look for what nothing tells the window: whether macOS became light or dark, the time, and
+/// what the agent wrote. A chat that is being answered moves with every frame or two.
 priv const IDLE_WAIT_MS: u64 = 1000
 priv const ANSWER_WAIT_MS: u64 = 30
 
@@ -35,6 +35,8 @@ pub fn main() -> u8 {
             for order in move std.mem.take(mut app.chats.orders) { engine.send(move order) }
             engine.run()
             for news in move engine.take_news() { let _ = runner.send(mut app, ui.app.MAIN, .Chat(.Hear(move news)), tyto.update) }
+            let now = std.sys.Clock.wall().ns / 1_000_000_000
+            if app.chats.is_late(now) { let _ = runner.send(mut app, ui.app.MAIN, .Chat(.Clock(now)), tyto.update) }
             if tyto.use_clipboard(mut app.chats, mut runner) is .Some(msg) { let _ = runner.send(mut app, ui.app.MAIN, msg, tyto.update) }
             runner.set_idle_wait_ms(if engine.is_busy() { ANSWER_WAIT_MS } else { IDLE_WAIT_MS })
             if tyto.follow(mut reader, app.chats, mut runner) is .Some(msg) { let _ = runner.send(mut app, ui.app.MAIN, msg, tyto.update) }

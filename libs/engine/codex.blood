@@ -14,6 +14,12 @@ priv const METHOD_NOT_FOUND: i64 = -32601
 /// Thinking that took less isn't worth a line.
 priv const THOUGHT_MIN_S: i64 = 2
 
+/// How much of a message Codex reads to name a chat.
+priv const NAMER_READS: u64 = 2000
+
+/// What Codex is told instead of its usual instructions when it names a chat.
+priv const NAMER: str = "You name chats. The user's message is the first one of a chat. Don't answer it and don't use tools. Reply with a title of two to five words that says what the chat is about, in the language of the message. Only its first word and names start with a capital. It has no quotes and no full stop."
+
 pub const SIGN_IN: str = "Codex isn't signed in. Run `codex login` in a terminal, then try again."
 
 pub struct Codex {
@@ -30,6 +36,7 @@ pub struct Codex {
     priv last_request: u64 = 0
     priv ready: bool = false
     priv talks: Vec<Talk> = []
+    priv namers: Vec<Namer> = []
     priv models: Vec<engine.Model> = []
     /// What the user's own settings for Codex say.
     priv usual: engine.Choice = engine.Choice {}
@@ -50,6 +57,8 @@ pub enum CodexEvent {
     Ran { chat: u64, command: str }
     /// A command is finished.
     Returned { chat: u64 }
+    /// A name for a chat, which it asked for with `Codex.find_name`.
+    Named { chat: u64, name: str }
     /// Codex no longer has the thread, and goes on in a new one.
     Forgot { chat: u64 }
     Ended { chat: u64, how: Ending }
@@ -69,6 +78,18 @@ priv enum Request {
     OpenThread { chat: u64 }
     StartTurn { chat: u64 }
     StopTurn
+    OpenNamer { chat: u64 }
+    StartNamer { chat: u64 }
+    CloseNamer
+}
+
+/// A thread that only finds a name for a chat. Codex forgets it after that.
+priv struct Namer {
+    chat: u64
+    choice: engine.Choice
+    text: str
+    /// "" until Codex has opened it.
+    thread: str = ""
 }
 
 priv struct Talk {
@@ -122,6 +143,14 @@ pub fn Codex.say(mut c: Codex, chat: u64, thread: str, choice: engine.Choice, te
     c.advance(at)
 }
 
+/// Asks for a name for a chat, from the first thing that was said in it. That waits until Codex is at
+/// work on the answer, which is more urgent.
+pub fn Codex.find_name(mut c: Codex, chat: u64, choice: engine.Choice, text: str) {
+    c.namers.push(Namer { chat, choice: choice.clone(), text: text[..std.text.floor_char_boundary(text, std.num.min(text.len(), NAMER_READS))].clone() })
+}
+
+pub fn Codex.is_naming(c: Codex) -> bool { !c.namers.is_empty() }
+
 /// Stops what runs in a chat. It has ended when `CodexEvent.Ended` says so.
 pub fn Codex.stop(mut c: Codex, chat: u64) {
     let at = c.find(chat) ?? return
@@ -157,6 +186,7 @@ pub fn Codex.gone(mut c: Codex, why: str) {
     c.line.clear()
     c.skipping = false
     c.requests.clear()
+    c.namers.clear()
     c.ready = false
     for at in 0..c.talks.len() {
         c.talks[at].link = .Closed
@@ -219,7 +249,68 @@ priv fn Codex.interrupt(mut c: Codex, at: u64, turn: str) {
     }
 }
 
+priv fn Codex.open_namer(mut c: Codex, chat: u64) {
+    if c.namers.find({ namer => namer.chat == chat }) is .None { return }
+    let folder = c.folder.clone()
+    c.request(.OpenNamer { chat }, "thread/start") { mut w =>
+        w.field_str("cwd", folder)
+        // It keeps no record of this one.
+        w.field_bool("ephemeral", true)
+        w.field_str("baseInstructions", NAMER)
+        w.field_str("approvalPolicy", "never")
+        w.field_str("sandbox", "read-only")
+    }
+}
+
+priv fn Codex.start_namer(mut c: Codex, chat: u64, thread: str) {
+    let at = c.namers.find_index({ namer => namer.chat == chat }) ?? return
+    c.namers[at].thread = thread.clone()
+    let text = c.namers[at].text.clone()
+    let model = if c.namers[at].choice.model == "" { c.usual.model.clone() } else { c.namers[at].choice.model.clone() }
+    // A name needs the least thinking there is.
+    let level = if c.models.find({ known => known.id == model }) is .Some(known) && !known.levels.is_empty() { known.levels[0].id.clone() } else { "" }
+    c.request(.StartNamer { chat }, "turn/start") { mut w =>
+        w.field_str("threadId", thread)
+        w.field_array("input") { mut w =>
+            w.begin_object()
+            w.field_str("type", "text")
+            w.field_str("text", text)
+            w.end_object()
+        }
+        if model != "" { w.field_str("model", model) }
+        if level != "" { w.field_str("effort", level) }
+        w.field_object("outputSchema") { mut w =>
+            w.field_str("type", "object")
+            w.field_object("properties") { mut w => w.field_object("title") { mut w => w.field_str("type", "string") } }
+            w.field_array("required") { mut w => w.str("title") }
+            w.field_bool("additionalProperties", false)
+        }
+    }
+}
+
+/// The chat keeps the name it has.
+priv fn Codex.drop_namer(mut c: Codex, chat: u64) { c.namers.retain({ namer => namer.chat != chat }) }
+
+/// Something happened in the thread of a namer.
+priv fn Codex.named(mut c: Codex, chat: u64, method: str, params: std.json.DocNode) {
+    match method {
+        "item/completed" => if params.get("item") is .Some(item) && text_at(item, "type") == "agentMessage" {
+            let .Ok(doc) = try std.json.Doc.parse(text_at(item, "text")) else { return }
+            let name = text_at(doc.root(), "title")
+            if name != "" { c.events.push(.Named { chat, name }) }
+        }
+        "turn/completed" => {
+            let thread = text_at(params, "threadId")
+            c.drop_namer(chat)
+            c.request(.CloseNamer, "thread/unsubscribe") { mut w => w.field_str("threadId", thread) }
+        }
+        _ => {}
+    }
+}
+
 priv fn Codex.end(mut c: Codex, at: u64, move how: Ending) {
+    // Nothing came of what would name it, if Codex didn't get to that.
+    if c.talks[at].turn is .Starting { .. } { c.drop_namer(c.talks[at].chat) }
     c.talks[at].turn = .None
     c.talks[at].waiting = .None
     c.events.push(.Ended { chat: c.talks[at].chat, how })
@@ -313,7 +404,8 @@ priv fn Codex.answered(mut c: Codex, about: Request, result: std.json.DocNode) {
             let at = c.find(chat) ?? return
             if result.get("turn") is .Some(turn) { c.started(at, text_at(turn, "id")) }
         }
-        .StopTurn => {}
+        .OpenNamer { chat } => if result.get("thread") is .Some(thread) { c.start_namer(chat, text_at(thread, "id")) }
+        .StopTurn | .StartNamer { .. } | .CloseNamer => {}
     }
 }
 
@@ -336,8 +428,9 @@ priv fn Codex.refused(mut c: Codex, about: Request, why: str) {
         .StartTurn { chat } => if c.find(chat) is .Some(at) { c.end(at, .Failed(why.clone())) }
         // Codex works without them.
         .ReadConfig | .ListModels => c.tell_models()
+        .OpenNamer { chat } | .StartNamer { chat } => c.drop_namer(chat)
         // The turn was over already.
-        .StopTurn => {}
+        .StopTurn | .CloseNamer => {}
     }
 }
 
@@ -378,9 +471,12 @@ priv fn Codex.started(mut c: Codex, at: u64, turn: str) {
     let .Starting { stop } = c.talks[at].turn else { return }
     c.talks[at].turn = .Running(turn.clone())
     if stop { c.interrupt(at, turn) }
+    c.open_namer(c.talks[at].chat)
 }
 
 priv fn Codex.notified(mut c: Codex, method: str, params: std.json.DocNode) {
+    let thread = text_at(params, "threadId")
+    if c.namers.find({ namer => namer.thread == thread && thread != "" }) is .Some(namer) { return c.named(namer.chat, method, params) }
     let at = c.find_thread(params) ?? return
     let chat = c.talks[at].chat
     if c.talks[at].turn == .None { return }
@@ -421,7 +517,7 @@ priv fn thought(item: std.json.DocNode) -> str {
     }
     if !parts.is_empty() { return std.text.join(parts, "\n\n") }
     let seconds = (number_at(item, "completedAtMs") - number_at(item, "startedAtMs")) / 1000
-    if seconds < THOUGHT_MIN_S { "" } else if seconds < 60 { "Thought for ${seconds}s" } else { "Thought for ${seconds / 60}m ${seconds % 60}s" }
+    if seconds < THOUGHT_MIN_S { "" } else { "Thought for ${engine.how_long(seconds)}" }
 }
 
 priv fn failure(error: std.json.DocNode) -> str {

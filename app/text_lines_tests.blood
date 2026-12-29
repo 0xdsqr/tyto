@@ -1,0 +1,26 @@
+namespace tyto
+
+/// The text of each run in each line. Every letter is ten wide.
+priv fn break_up(text: str, runs: Vec<TextRun>, width: f32) -> Vec<Vec<str>> {
+    [[text[run.start..run.end].clone() for run in line.runs] for line in wrap_runs(text, runs, width) { _letter, _face => 10.0 }]
+}
+
+test "lines break between words, and each word keeps its face" {
+    let runs: Vec<TextRun> = [TextRun { face: .Plain, start: 0, end: 8 }, TextRun { face: .Strong, start: 8, end: 18 }]
+    assert break_up("one two three four", runs, 135.0) == [["one two ", "three"], ["four"]]
+}
+
+test "code counts the room beside it, and a break in the text is one in the lines" {
+    let runs: Vec<TextRun> = [TextRun { face: .Plain, start: 0, end: 3 }, TextRun { face: .Code, start: 3, end: 5 }, TextRun { face: .Plain, start: 5, end: 7 }]
+    assert break_up("ab cd\ne", runs, 58.0) == [["ab ", "cd"], ["e"]]
+    assert break_up("ab cd\ne", runs, 57.0) == [["ab "], ["cd"], ["e"]]
+}
+
+test "a path that is wider than a line is cut" {
+    assert break_up("a/long/path", [TextRun { face: .Code, start: 0, end: 11 }], 58.0) == [["a/lon"], ["g/pat"], ["h"]]
+}
+
+test "lines leave out only the space or the break between them" {
+    let lines = wrap_runs("one two\n\nsix", [TextRun { face: .Plain, start: 0, end: 12 }], 30.0) { _letter, _face => 10.0 }
+    assert [(line.start, line.end) for line in lines] == [(0, 3), (4, 7), (8, 8), (9, 12)]
+}

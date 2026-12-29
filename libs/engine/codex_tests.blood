@@ -218,3 +218,40 @@ test "a turn says what the chat chose" {
     let turn = lines[lines.len() - 1]
     assert turn.contains("\"model\":\"owl\"") && turn.contains("\"effort\":\"high\"")
 }
+
+test "a chat is named by a thread of its own, once the answer has begun" {
+    let c = Codex.new("/work")
+    c.say(7, "", Choice {}, "hello")
+    c.find_name(7, Choice {}, "hello")
+    reply(mut c, 1, "{}")
+    reply(mut c, 3, "{\"data\":[{\"model\":\"owl\",\"isDefault\":true,\"supportedReasoningEfforts\":[{\"reasoningEffort\":\"low\"},{\"reasoningEffort\":\"high\"}]}]}")
+    reply(mut c, 2, "{\"config\":{\"model\":\"owl\"}}")
+    reply(mut c, 4, "{\"thread\":{\"id\":\"t1\"}}")
+    let _ = written(mut c)
+    reply(mut c, 5, "{\"turn\":{\"id\":\"u1\"}}")
+    let opening = written(mut c)
+    assert opening.len() == 1 && opening[0].contains("thread/start") && opening[0].contains("\"ephemeral\":true")
+    reply(mut c, 6, "{\"thread\":{\"id\":\"t2\"}}")
+    let asking = written(mut c)
+    assert asking.len() == 1 && asking[0].contains("\"effort\":\"low\"") && asking[0].contains("outputSchema") && asking[0].contains("\"required\":[\"title\"]")
+    let _ = happened(mut c)
+    c.feed("{\"method\":\"item/completed\",\"params\":{\"threadId\":\"t2\",\"item\":{\"type\":\"agentMessage\",\"id\":\"n\",\"text\":\"{\\\"title\\\":\\\"Owls\\\"}\"}}}\n")
+    assert c.is_naming()
+    c.feed("{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t2\",\"turn\":{\"id\":\"u2\",\"status\":\"completed\"}}}\n")
+    assert !c.is_naming()
+    // Nothing of it shows in the chat.
+    assert happened(mut c) == [.Named { chat: 7, name: "Owls" }]
+}
+
+test "a chat that can't be named keeps the name it has" {
+    let c = Codex.new("/work")
+    c.say(7, "", Choice {}, "hello")
+    c.find_name(7, Choice {}, "hello")
+    // It was stopped before Codex had begun.
+    c.stop(7)
+    assert !c.is_naming()
+    c.say(7, "", Choice {}, "hello")
+    c.find_name(7, Choice {}, "hello")
+    c.gone("It broke.")
+    assert !c.is_naming()
+}

@@ -25,8 +25,8 @@ test "an answer grows, and another chat's answer doesn't show" {
     hear(mut chats, .Added { chat: 1, message: engine.Message { id: 3, author: .Agent, text: "Other" } })
     assert chats.open.messages.len() == 2
     assert chats.open.messages[1].passages == [Passage { text: "One two" }]
-    hear(mut chats, .Finished { chat: 2, message: 2, text: "One two three" })
-    assert chats.open.messages[1].message.text == "One two three"
+    hear(mut chats, .Finished { chat: 2, message: engine.Message { id: 2, author: .Agent, text: "One two three", at: 9 } })
+    assert chats.open.messages[1].message == engine.Message { id: 2, author: .Agent, text: "One two three", at: 9 }
 }
 
 test "sending empties the box and tells the engine" {
@@ -115,4 +115,28 @@ test "copying and cutting ask for the clipboard" {
 test "an unfolded thought doesn't say its head line again" {
     assert tyto.below_head("**Comparing owls**\n\nThe **largest** first.\nThen the rest.") == "The largest first.\nThen the rest."
     assert tyto.below_head(" One long line. ") == "One long line."
+}
+
+test "copying an answer gives all that the agent wrote in it, and nothing else" {
+    let chats = two_chats(.Quiet)
+    let said: Vec<(engine.Author, str)> = [(.Thinking, "Hm"), (.Agent, "I'll **look**.\n"), (.Command, "ls"), (.Agent, "Two owls."), (.You, "Thanks"), (.Agent, "Sure.")]
+    for (author, text) in said {
+        let id = chats.open.messages.len() + 1
+        hear(mut chats, .Added { chat: 2, message: engine.Message { id, author, text: text.clone() } })
+    }
+    tell(mut chats, .CopyMessage(5))
+    assert chats.clipboard == .Some(.Write("I'll **look**.\n\nTwo owls."))
+    assert chats.open.copied == .Some(5)
+    tell(mut chats, .CopyMessage(6))
+    assert chats.clipboard == .Some(.Write("Thanks"))
+    tell(mut chats, .ForgetCopied)
+    assert chats.open.copied is .None
+}
+
+test "the clock is looked at each second of an answer, and each minute otherwise" {
+    let (quiet, busy) = (two_chats(.Quiet), two_chats(.Thinking))
+    tell(mut quiet, .Clock(600))
+    tell(mut busy, .Clock(600))
+    assert !quiet.is_late(601) && quiet.is_late(660)
+    assert busy.is_late(601) && !busy.is_late(600)
 }

@@ -1,0 +1,60 @@
+/// What is selected in the open chat, from one letter to another, which can be in different messages.
+namespace tyto
+
+/// A place between two letters.
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub message: u64
+    /// Which text of the message: an answer has one for each of its passages.
+    pub part: u64 = 0
+    /// How far into that text, in bytes.
+    pub at: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub struct Selection {
+    pub anchor: tyto.Place
+    /// Where it was moved to last.
+    pub caret: tyto.Place
+    /// Whether the button of the mouse is still down.
+    pub held: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum SelectionChange {
+    Select { anchor: tyto.Place, caret: tyto.Place }
+    /// Like `Select`, and the pointer goes on selecting until it is let go.
+    Press { anchor: tyto.Place, caret: tyto.Place }
+    Drag(tyto.Place)
+    Release
+    Clear
+}
+
+pub fn Place.is_before(a: tyto.Place, b: tyto.Place) -> bool {
+    if a.message != b.message { a.message < b.message } else if a.part != b.part { a.part < b.part } else { a.at < b.at }
+}
+
+pub fn Selection.start(s: tyto.Selection) -> tyto.Place { if s.caret.is_before(s.anchor) { s.caret } else { s.anchor } }
+
+pub fn Selection.end(s: tyto.Selection) -> tyto.Place { if s.caret.is_before(s.anchor) { s.anchor } else { s.caret } }
+
+/// The part of a text that is selected, if any. A text that is still being written may be shorter than it
+/// was, so this stays inside it, and between letters.
+pub fn Selection.range_in(s: tyto.Selection, message: u64, part: u64, text: str) -> Option<(u64, u64)> {
+    let (first, last) = (tyto.Place { message, part }, tyto.Place { message, part, at: text.len() })
+    let (start, end) = (s.start(), s.end())
+    if start == end || last.is_before(start) || end.is_before(first) { return .None }
+    let from = if start.is_before(first) { 0 } else { std.text.floor_char_boundary(text, start.at) }
+    let to = if last.is_before(end) { text.len() } else { std.text.floor_char_boundary(text, end.at) }
+    .Some((from, to))
+}
+
+pub fn change_selection(mut selection: Option<tyto.Selection>, change: tyto.SelectionChange) {
+    match change {
+        .Select { anchor, caret } => selection = .Some(tyto.Selection { anchor, caret })
+        .Press { anchor, caret } => selection = .Some(tyto.Selection { anchor, caret, held: true })
+        .Drag(caret) => if selection is .Some(now) { selection = .Some(tyto.Selection { caret, ..now }) }
+        .Release => if selection is .Some(now) { selection = .Some(tyto.Selection { held: false, ..now }) }
+        .Clear => selection = .None
+    }
+}
