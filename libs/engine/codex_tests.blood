@@ -54,9 +54,9 @@ test "an answer comes in parts and then whole" {
     notify(mut c, "item/completed", "\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"text\":\"Hi you\"}")
     notify(mut c, "turn/completed", "\"turn\":{\"id\":\"u1\",\"status\":\"completed\"}")
     assert happened(mut c) == [
-        .More { chat: 7, item: "m", text: "Hi " }
-        .More { chat: 7, item: "m", text: "you" }
-        .Said { chat: 7, item: "m", text: "Hi you" }
+        .More { chat: 7, item: "m", author: .Agent, text: "Hi " }
+        .More { chat: 7, item: "m", author: .Agent, text: "you" }
+        .Said { chat: 7, item: "m", author: .Agent, text: "Hi you" }
         .Ended { chat: 7, how: .Done }
     ]
 }
@@ -66,7 +66,24 @@ test "lines may be cut anywhere" {
     let line = "{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"t1\",\"itemId\":\"m\",\"delta\":\"Hé\"}}\n"
     let bytes: [u8] = line
     for at in 0..bytes.len() { c.feed(bytes[at..at + 1]) }
-    assert happened(mut c) == [.More { chat: 7, item: "m", text: "Hé" }]
+    assert happened(mut c) == [.More { chat: 7, item: "m", author: .Agent, text: "Hé" }]
+}
+
+test "thinking shows what Codex says about it, or how long it took" {
+    let c = in_turn()
+    notify(mut c, "item/reasoning/summaryPartAdded", "\"itemId\":\"r\",\"summaryIndex\":0")
+    notify(mut c, "item/reasoning/summaryTextDelta", "\"itemId\":\"r\",\"delta\":\"Owls\"")
+    notify(mut c, "item/reasoning/summaryPartAdded", "\"itemId\":\"r\",\"summaryIndex\":1")
+    notify(mut c, "item/completed", "\"item\":{\"type\":\"reasoning\",\"id\":\"r\",\"summary\":[\"Owls\",\"Bears\"]}")
+    assert happened(mut c) == [
+        .More { chat: 7, item: "r", author: .Thinking, text: "Owls" }
+        .More { chat: 7, item: "r", author: .Thinking, text: "\n\n" }
+        .Said { chat: 7, item: "r", author: .Thinking, text: "Owls\n\nBears" }
+    ]
+    for (ended, text) in [(1900i64, ""), (6000, "Thought for 5s"), (126_000, "Thought for 2m 5s")] {
+        notify(mut c, "item/completed", "\"item\":{\"type\":\"reasoning\",\"id\":\"r\",\"summary\":[],\"startedAtMs\":1000,\"completedAtMs\":${ended}}")
+        assert happened(mut c) == [.Said { chat: 7, item: "r", author: .Thinking, text: text.clone() }]
+    }
 }
 
 test "commands show without the shell around them" {

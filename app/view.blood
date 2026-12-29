@@ -31,7 +31,7 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
                     match app.page {
                         .Chats => {
                             tyto.chat_list(mut v, app.chats, left_w - 2.0 * SIDEBAR_PAD, look)
-                            tyto.icon_button(mut v, "settings", "Settings", "gearshape", look, .Show(.Settings(.Appearance)))
+                            tyto.icon_button(mut v, "settings", "Settings", "gearshape", .OverLeft, look, .Show(.Settings(.Appearance)))
                         }
                         .Settings(section) => tyto.settings_sections(mut v, section, look)
                     }
@@ -119,11 +119,11 @@ priv fn titlebar(height: f32, window_buttons_w: f32, left_w: f32, page: tyto.Pag
         if page is .Settings(_) { return }
         // The plus stands at the end of the sidebar, and beside the other when that is closed.
         v.row("chats", ui.Box { w: .Fixed(std.num.max(left_w - window_buttons_w - SIDEBAR_PAD, 60.0)) }) { mut v =>
-            tyto.icon_button(mut v, "left", "Toggle left sidebar", "sidebar.left", look, .ToggleSidebar(.Left))
+            tyto.icon_button(mut v, "left", "Toggle left sidebar", "sidebar.left", .UnderLeft, look, .ToggleSidebar(.Left))
             v.space()
-            tyto.icon_button(mut v, "new", "New chat", "plus", look, .Chat(.New))
+            tyto.icon_button(mut v, "new", "New chat", "plus", .UnderRight, look, .Chat(.New))
         }
         v.space()
-        tyto.icon_button(mut v, "right", "Toggle right sidebar", "sidebar.right", look, .ToggleSidebar(.Right))
+        tyto.icon_button(mut v, "right", "Toggle right sidebar", "sidebar.right", .UnderRight, look, .ToggleSidebar(.Right))
     }
 }

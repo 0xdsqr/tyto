@@ -17,7 +17,7 @@ pub fn keyboard_page(mut v: ui.View<tyto.Msg>, shortcuts: tyto.Shortcuts, record
             v.row(line.name, ui.Box { h: .Fixed(28.0), align: .Center, gap: 4.0 }) { mut v =>
                 tyto.words(mut v, "does", line.does, 13.0, ui.FACE_REGULAR, look.text)
                 if shortcuts.keys(shortcut) != line.usual {
-                    tyto.icon_button(mut v, "reset", "Back to ${line.usual.signs()}", "arrow.uturn.backward", look, .ResetKeys(shortcut))
+                    tyto.icon_button(mut v, "reset", "Back to ${line.usual.signs()}", "arrow.uturn.backward", .UnderRight, look, .ResetKeys(shortcut))
                 }
                 keys_button(mut v, line, shortcuts.keys(shortcut), recorder.shortcut == .Some(shortcut), look)
             }

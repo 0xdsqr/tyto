@@ -10,6 +10,10 @@ priv const SIDE_PAD: f32 = 40.0
 /// How far down an empty chat starts, as a part of the window's height. It stays there while the box grows.
 priv const WELCOME_TOP: f32 = 0.3
 
+/// A line of thinking or a command, and the symbol before it.
+priv const FOLD_H: f32 = 22.0
+priv const FOLD_ICON: f32 = 16.0
+
 /// How far each list is indented.
 priv const INDENT: f32 = 22.0
 
@@ -51,14 +55,22 @@ pub fn chat_page(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: 
 
 priv fn said(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, column_w: f32, look: tyto.Palette) {
     let open = chats.open
-    let answering = chats.is_answering(open.id)
+    let doing: engine.ChatState = if chats.find(open.id) is .Some(chat) { chat.state } else { .Quiet }
     let fonts = tyto.rich_fonts(mut v)
     v.stack("said", ui.Box { h: .Fill }) { mut v =>
         v.scroll("conversation ${open.id}", ui.Box { h: .Fill, pad: ui.Insets.xy(SIDE_PAD, 12.0) }) { mut v =>
             v.row("middle", ui.Box { justify: .Center }) { mut v =>
-                v.col("column", ui.Box { max_w: COLUMN_W, gap: 18.0 }) { mut v =>
-                    for shown in open.messages { message(mut v, shown, column_w, fonts, look) }
-                    if answering { tyto.words(mut v, "working", "Working…", 13.0, ui.FACE_REGULAR, look.quiet) }
+                v.col("column", ui.Box { max_w: COLUMN_W }) { mut v =>
+                    for i in 0..open.messages.len() {
+                        let shown = open.messages[i]
+                        if i > 0 { gap(mut v, i, is_step(open.messages[i - 1]) && is_step(shown)) }
+                        // The last command is the one that still runs.
+                        message(mut v, open, shown, doing == .Running && i + 1 == open.messages.len(), column_w, fonts, look)
+                    }
+                    if doing == .Thinking {
+                        gap(mut v, open.messages.len(), is_step(open.messages[open.messages.len() - 1]))
+                        thinking(mut v, look)
+                    }
                 }
             }
         }
@@ -66,7 +78,13 @@ priv fn said(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, column_w: f32, look: t
     }
 }
 
-priv fn message(mut v: ui.View<tyto.Msg>, shown: tyto.ShownMessage, width: f32, fonts: tyto.RichFonts, look: tyto.Palette) {
+/// What the agent did on the way to its answer.
+priv fn is_step(shown: tyto.ShownMessage) -> bool { shown.message.author == .Thinking || shown.message.author == .Command }
+
+/// The room before a message. Steps stand close together.
+priv fn gap(mut v: ui.View<tyto.Msg>, at: u64, steps: bool) { v.spacer("gap ${at}", .Fixed(1.0), .Fixed(if steps { 6.0 } else { 18.0 })) }
+
+priv fn message(mut v: ui.View<tyto.Msg>, open: tyto.OpenChat, shown: tyto.ShownMessage, running: bool, width: f32, fonts: tyto.RichFonts, look: tyto.Palette) {
     let text = shown.message.text
     match shown.message.author {
         .You => v.row_ix(shown.message.id, ui.Box { justify: .End }) { mut v =>
@@ -76,8 +94,52 @@ priv fn message(mut v: ui.View<tyto.Msg>, shown: tyto.ShownMessage, width: f32, 
         .Agent => v.col_ix(shown.message.id, ui.Box { gap: 10.0 }) { mut v =>
             for i in 0..shown.passages.len() { passage(mut v, i, shown.passages[i], width, fonts, look) }
         }
-        .Command => note(mut v, shown.message.id, "terminal", text, look)
+        .Thinking => fold(mut v, open, shown.message, "brain", "", ui.FACE_REGULAR, false, width, look)
+        .Command => fold(mut v, open, shown.message, "terminal", if running { "Running " } else { "Ran " }, ui.FACE_MONO, running, width, look)
         .Tyto => note(mut v, shown.message.id, "info.circle", text, look)
+    }
+}
+
+/// What shows while the agent thinks.
+priv fn thinking(mut v: ui.View<tyto.Msg>, look: tyto.Palette) {
+    v.row("thinking", ui.Box { h: .Fixed(FOLD_H), align: .Center, gap: 9.0 }) { mut v =>
+        ring(mut v, look)
+        tyto.words(mut v, "text", "Thinking…", 13.0, ui.FACE_REGULAR, look.quiet)
+    }
+}
+
+priv fn ring(mut v: ui.View<tyto.Msg>, look: tyto.Palette) {
+    v.row("ring", ui.Box { w: .Fixed(FOLD_ICON), align: .Center, justify: .Center }) { mut v => ui.kit.spinner(mut v, "ring", 13.0, look.quiet) }
+}
+
+/// Thinking or a command, on one line. With more to it, a click shows all of it. The idea is T3 Code's.
+priv fn fold(mut v: ui.View<tyto.Msg>, open: tyto.OpenChat, message: engine.Message, symbol: str, before: str, face: u8, live: bool, width: f32, look: tyto.Palette) {
+    let first = tyto.head_line(message.text)
+    let line = "${before}${first}"
+    let room = width - FOLD_ICON - 9.0 - 24.0
+    let more = first != message.text.trim() || v.measure_text(line, ui.Font.sized(13.0, ui.FACE_REGULAR)) > room
+    let unfolded = more && open.unfolded.contains(message.id)
+    v.col_ix(message.id, ui.Box { gap: 6.0 }) { mut v =>
+        v.stack("head", ui.Box { h: .Fixed(FOLD_H) }) { mut v =>
+            let ink = if more && v.hover_within(v.scope_id()) { look.text } else { look.quiet }
+            if more {
+                v.button_box("button", "", .Fill, .Fill, v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), focus_for: v.scope_id().child("button") }), .Chat(.Fold(message.id)))
+                v.describe_label(line)
+            }
+            v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 9.0 }) { mut v =>
+                if more { v.decorative() }
+                if live { ring(mut v, look) }
+                else { v.system_symbol("icon", symbol, FOLD_ICON, 12.0, ui.FACE_REGULAR, .Color { color: ink }) }
+                tyto.one_line(mut v, "text", line, 13.0, ui.FACE_REGULAR, ink, room)
+                if more { v.system_symbol("arrow", if unfolded { "chevron.down" } else { "chevron.right" }, 12.0, 9.0, ui.FACE_SEMIBOLD, .Color { color: ink }) }
+            }
+        }
+        if unfolded {
+            v.col("all", ui.Box { pad: ui.Insets { left: FOLD_ICON + 9.0, top: 0.0, right: 24.0, bottom: 4.0 } }) { mut v =>
+                let font = ui.Font { line_height: 20.0, ..ui.Font.sized(if face == ui.FACE_MONO { 12.0 } else { 13.0 }, face) }
+                v.text_box("text", if message.author == .Thinking { tyto.below_head(message.text) } else { message.text.clone() }, .Fill, .Hug, v.style(ui.Style { font, color: .Some(look.quiet) }))
+            }
+        }
     }
 }
 

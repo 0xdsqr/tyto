@@ -11,7 +11,7 @@ What Tyto has from others. When something comes in, add it here in the same comm
 
 None of their code is here.
 
-- **[T3 Code](https://github.com/pingdotgg/t3code)**: settling a chat that is done for now, and the shelf where those go. The agent's mark beside a chat. The ticks beside a chat.
+- **[T3 Code](https://github.com/pingdotgg/t3code)**: settling a chat that is done for now, and the shelf where those go. The agent's mark beside a chat. The ticks beside a chat. Thinking and commands on one line that unfolds.
 - **[Rex](https://superlogical.com/rex)**: the quiet sidebar, and the warm dark colours.
 
 ## Licence of opencode

@@ -12,6 +12,8 @@ pub struct Chats {
     pub name: ui.TextField = ui.TextField {}
     /// What the trash was clicked for once. The second click deletes it.
     pub deleting: Option<tyto.Deletion> = .None
+    /// Chats that were answered while another was open.
+    pub unseen: Vec<u64> = []
     /// Whether the settled chats show.
     pub shelf_open: bool = false
     /// What can answer, and what does in a chat that didn't choose.
@@ -47,6 +49,8 @@ pub struct OpenChat {
     pub messages: Vec<tyto.ShownMessage> = []
     /// The message of yours that is being read, which the rail marks.
     pub reading: Option<u64> = .None
+    /// The thinking and commands that show in full.
+    pub unfolded: Vec<u64> = []
     /// The message to scroll to.
     pub jump: Option<u64> = .None
 }
@@ -79,6 +83,8 @@ pub enum ChatMsg {
     Stop
     Hear(engine.News)
     JumpTo(u64)
+    /// Shows thinking or a command in full, or on one line again.
+    Fold(u64)
     Reading(Option<u64>)
 }
 
@@ -162,6 +168,9 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
         .Stop => chats.orders.push(.Stop(chats.open.id))
         .Hear(news) => chats.hear(move news, mut cmds)
         .JumpTo(message) => chats.open.jump = .Some(message)
+        .Fold(message) => {
+            if chats.open.unfolded.contains(message) { chats.open.unfolded.retain({ other => other != message }) } else { chats.open.unfolded.push(message) }
+        }
         .Reading(message) => {
             chats.open.reading = message
             chats.open.jump = .None
@@ -170,7 +179,7 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
 }
 
 pub fn Chats.is_answering(chats: tyto.Chats, id: u64) -> bool {
-    if chats.find(id) is .Some(chat) { chat.state == .Answering } else { false }
+    if chats.find(id) is .Some(chat) { chat.state != .Quiet } else { false }
 }
 
 /// What answers in a chat, with the usual filled in.
@@ -226,9 +235,15 @@ priv fn Chats.save_name(mut chats: tyto.Chats) {
 
 priv fn Chats.hear(mut chats: tyto.Chats, move news: engine.News, mut cmds: ui.Cmds<tyto.Msg>) {
     match move news {
-        .Chats(all) => chats.all = all
+        .Chats(all) => {
+            for chat in all {
+                if chat.state == .Quiet && chat.id != chats.open.id && chats.is_answering(chat.id) { chats.unseen.push(chat.id) }
+            }
+            chats.all = all
+        }
         .Opened { chat, messages } => {
             chats.picking = false
+            chats.unseen.retain({ unseen => unseen != chat })
             chats.open = tyto.OpenChat { id: chat, messages: [tyto.show_message(message) for message in messages] }
             cmds.focus(tyto.message_field())
         }
@@ -249,6 +264,15 @@ priv fn Chats.hear(mut chats: tyto.Chats, move news: engine.News, mut cmds: ui.C
 priv fn OpenChat.find(open: tyto.OpenChat, chat: u64, message: u64) -> Option<u64> {
     if chat != open.id { return .None }
     open.messages.find_index({ shown => shown.message.id == message })
+}
+
+/// The first line of a text without what makes it bold, to stand for all of it.
+pub fn head_line(text: str) -> str { text.trim().split("\n")[0].replace("**", "").trim().clone() }
+
+/// What an unfolded thought shows below its head line, or all of it when it is one long line.
+pub fn below_head(text: str) -> str {
+    let all = text.trim()
+    all[(all.find("\n") ?? 0)..].trim().replace("**", "")
 }
 
 /// Only agents write Markdown.

@@ -24,8 +24,17 @@ pub struct Chat {
     pub settled: i64 = 0
 }
 
+/// What the agent is doing in a chat.
 @derive(Copy, Eq, Show)
-pub enum ChatState { Quiet, Answering }
+pub enum ChatState {
+    /// Nothing: the next message is yours.
+    Quiet
+    Thinking
+    /// It runs a command.
+    Running
+    /// It writes an answer.
+    Writing
+}
 
 /// Who answers in a chat, and how long it thinks. Each is the agent's own name for it, or "" for what
 /// the user's settings for that agent say.
@@ -64,6 +73,8 @@ pub struct Message {
 pub enum Author {
     You
     Agent
+    /// The agent, about what it is thinking.
+    Thinking
     /// A command that the agent ran.
     Command
     /// Tyto itself, when something went wrong.
@@ -204,7 +215,7 @@ pub fn Engine.close(move e: engine.Engine) needs { std.sys.Clock, std.sys.Fs, st
 /// Whether to call `run` often.
 pub fn Engine.is_busy(e: engine.Engine) -> bool { e.is_answering() || e.curious }
 
-pub fn Engine.is_answering(e: engine.Engine) -> bool { e.chats.any({ chat => chat.state == .Answering }) }
+pub fn Engine.is_answering(e: engine.Engine) -> bool { e.chats.any({ chat => chat.state != .Quiet }) }
 
 pub fn Engine.take_news(mut e: engine.Engine) -> Vec<engine.News> { std.mem.take(mut e.news) }
 
@@ -261,9 +272,9 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
         }
         .Say { chat, text } => {
             let at = e.find(chat) ?? return
-            if e.chats[at].state == .Answering || text.trim() == "" { return }
+            if e.chats[at].state != .Quiet || text.trim() == "" { return }
             if e.chats[at].name == "" { e.chats[at].name = first_line(text) }
-            e.chats[at].state = .Answering
+            e.chats[at].state = .Thinking
             e.chats[at].used = seconds()
             e.save_chat(at)
             e.add(chat, .You, text)
@@ -317,21 +328,28 @@ priv fn Engine.hear(mut e: engine.Engine, event: engine.CodexEvent) needs { std.
             e.chats[at].thread = thread.clone()
             e.save_chat(at)
         }
-        .More { chat, item, text } => {
+        .More { chat, item, author, text } => {
             if e.find(chat) is .None { return }
+            e.now_doing(chat, if author == .Agent { .Writing } else { .Thinking })
             if e.find_writing(chat, item) is .Some(at) { e.writing[at].message.text.push(text) } else {
-                let message = e.next_message(.Agent, text)
+                let message = e.next_message(author, text)
                 e.news.push(.Added { chat, message: message.clone() })
                 e.writing.push(Writing { chat, item: item.clone(), told: text.len(), message })
             }
         }
-        .Said { chat, item, text } => {
+        .Said { chat, item, author, text } => {
+            e.now_doing(chat, .Thinking)
             if e.find_writing(chat, item) is .Some(at) {
                 e.writing[at].message.text = text.clone()
                 e.finish(at)
-            } else if text != "" && e.find(chat) is .Some(_) { e.add(chat, .Agent, text) }
+            } else if text != "" && e.find(chat) is .Some(_) { e.add(chat, author, text) }
         }
-        .Ran { chat, command } => if e.find(chat) is .Some(_) { e.add(chat, .Command, command) }
+        .Ran { chat, command } => {
+            if e.find(chat) is .None { return }
+            e.now_doing(chat, .Running)
+            e.add(chat, .Command, command)
+        }
+        .Returned { chat } => e.now_doing(chat, .Thinking)
         .Forgot { chat } => if e.find(chat) is .Some(_) { e.add(chat, .Tyto, "Codex no longer has this chat, so it doesn't know what was said before.") }
         .Ended { chat, how } => {
             let at = e.find(chat) ?? return
@@ -349,6 +367,14 @@ priv fn Engine.hear(mut e: engine.Engine, event: engine.CodexEvent) needs { std.
 }
 
 priv fn Engine.find(e: engine.Engine, chat: u64) -> Option<u64> { e.chats.find_index({ other => other.id == chat }) }
+
+/// Tells what the agent does in a chat, if that is new.
+priv fn Engine.now_doing(mut e: engine.Engine, chat: u64, state: engine.ChatState) {
+    let at = e.find(chat) ?? return
+    if e.chats[at].state == state { return }
+    e.chats[at].state = state
+    e.news.push(.Chats(e.chats.clone()))
+}
 
 priv fn Engine.find_writing(e: engine.Engine, chat: u64, item: str) -> Option<u64> {
     e.writing.find_index({ writing => writing.chat == chat && writing.item == item })

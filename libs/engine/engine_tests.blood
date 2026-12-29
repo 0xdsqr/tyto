@@ -200,6 +200,29 @@ test "a settled chat is put away until it is opened, and an empty one is deleted
     }
 }
 
+test "a chat says what its agent is doing" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\ncat > /dev/null\n")?
+        e.send(.New)
+        e.send(.Say { chat: 1, text: "Hello" })
+        let states: Vec<ChatState> = [e.chats[0].state]
+        for event in [
+            CodexEvent.Ran { chat: 1, command: "ls" }, .Returned { chat: 1 }, .More { chat: 1, item: "m", author: .Agent, text: "Hi" }
+            .Said { chat: 1, item: "m", author: .Agent, text: "Hi" }, .Said { chat: 1, item: "r", author: .Thinking, text: "" }, .Ended { chat: 1, how: .Done }
+        ] {
+            e.codex.events.push(event.clone())
+            e.run()
+            states.push(e.chats[0].state)
+        }
+        assert states == [.Thinking, .Running, .Thinking, .Writing, .Thinking, .Thinking, .Quiet]
+        // Thinking without words leaves nothing behind.
+        assert messages(mut e, 1) == [(.You, "Hello"), (.Command, "ls"), (.Agent, "Hi")]
+        e.close()
+    }
+}
+
 /// A file of chats as Tyto first wrote them.
 priv fn write_first_version(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open_rw_trusted(path)?

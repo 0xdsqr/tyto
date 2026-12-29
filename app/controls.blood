@@ -1,9 +1,53 @@
 /// The controls that Tyto draws itself, in its own colours.
 namespace tyto
 
-/// A square button with one of Apple's symbols.
-pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, look: tyto.Palette, move msg: tyto.Msg) {
+/// Where the tip of a button goes: under or over it, and in line with its left or right side.
+@derive(Copy, Eq)
+pub enum TipPlace { UnderLeft, UnderRight, OverLeft }
+
+/// How far a tip is from its button.
+priv const TIP_GAP: f32 = 6.0
+priv const TIP_H: f32 = 26.0
+priv const TIP_PAD: f32 = 9.0
+
+/// Says what a button does when the pointer rests on it. It goes into the button's own stack.
+pub fn tip(mut v: ui.View<tyto.Msg>, text: str, place: tyto.TipPlace, look: tyto.Palette) {
+    let pointed = v.hover_within(v.scope_id())
+    // The way to 1 takes a moment, so nothing pops up while the pointer only passes.
+    let waited = v.spring("tip", if pointed { 1.0 } else { 0.0 }, motion.DRIFT)
+    if !pointed || waited < 0.85 { return }
+    let over = place == .OverLeft
+    let along: ui.Align = if place == .UnderRight { .End } else { .Start }
+    v.col("tip", ui.Box { h: .Fill, align: along, justify: if over { .Start } else { .End } }) { mut v =>
+        v.decorative()
+        v.col("beside", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0), align: along, justify: if over { .End } else { .Start } }) { mut v =>
+            if !over { v.spacer("gap", .Fixed(1.0), .Fixed(TIP_GAP)) }
+            let ground = v.style(ui.Style {
+                overlay: true
+                blocks_input: false
+                radius: 7.0
+                bg: .Some(look.raised)
+                border_w: 1.0
+                border: .Some(look.line)
+                shadow_blur: 12.0
+                shadow_dy: 3.0
+                shadow_alpha: 0.18
+            })
+            // A box as wide as what is in it would get no wider than the holder around it, which is nothing.
+            let font = ui.Font.sized(12.0, ui.FACE_MEDIUM)
+            let width = std.f32.ceil(v.measure_text(text, font)) + 2.0 * TIP_PAD
+            v.row("box", ui.Box { style: ground, w: .Fixed(width), h: .Fixed(TIP_H), align: .Center, justify: .Center }) { mut v =>
+                v.text_box("text", text, .Hug, .Hug, v.style(ui.Style { font, color: .Some(look.text) }))
+            }
+            if over { v.spacer("gap", .Fixed(1.0), .Fixed(TIP_GAP)) }
+        }
+    }
+}
+
+/// A square button with one of Apple's symbols, which gets darker when it is pointed at.
+pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, place: tyto.TipPlace, look: tyto.Palette, move msg: tyto.Msg) {
     v.stack(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0) }) { mut v =>
+        let pointed = v.hover_within(v.scope_id())
         let button = v.style(ui.Style {
             radius: 7.0
             bg: .Some(ui.Color.clear())
@@ -16,8 +60,9 @@ pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, 
         let middle = v.style(ui.Style { pad: ui.Insets.all(6.0) })
         v.col("symbol", ui.Box { style: middle, h: .Fill }) { mut v =>
             v.decorative()
-            v.system_symbol("icon", symbol, 16.0, 14.0, ui.FACE_MEDIUM, .Color { color: look.quiet })
+            v.system_symbol("icon", symbol, 16.0, 14.0, ui.FACE_MEDIUM, .Color { color: if pointed { look.text } else { look.quiet } })
         }
+        tip(mut v, label, place, look)
     }
 }
 

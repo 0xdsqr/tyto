@@ -23,6 +23,8 @@ flowchart LR
 - **The engine runs inside the app**, on the same loop as the window. Each time round it takes what Codex has written so far, and never waits for more. While Codex answers, the loop looks every 30 ms.
 - **One Codex for all chats.** It starts with Tyto, through your login shell, so it is the Codex you have in a terminal.
 - **Codex says which models there are**, and how long each can think. Tyto has no list of its own. A chat starts with what your Codex settings say, or with what you chose in the chat before it. Tyto keeps your choice for each chat, and sends it with every message.
+- **What the agent does on the way** shows in the chat, one line each: what it thought, and the commands it ran. A line with more to it unfolds. Codex often says only that it thought and not what, and then the line says for how long.
+- **Each chat is quiet, thinking, running a command or writing.** The engine says so with the list of chats. In the sidebar a ring turns while a chat works, and a dot stays until you have looked at what it did.
 - **Deleting a chat** removes it from Tyto for good. Codex keeps its own record of the thread.
 - **Codex can only read.** It works in an empty folder of its own, and can't change a file or ask you a question yet.
 - **Two tables**, `chat` and `message`. The larger ones in [What is kept](#what-is-kept) come with the things they hold.
@@ -218,10 +220,10 @@ flowchart LR
 
 ## The steps
 
-1. **Codex.** Chats that are kept, answers and stop work. Projects, edits and questions come next, one by one.
-2. **A terminal**, in the same window.
-3. **The engine by itself**, in the background, on a private socket. Now everything goes on when you quit the window.
-4. **Claude**, through your own `claude`.
+1. **Codex.** Chats that are kept, answers and stop work. Projects, edits and questions come after Claude, one by one, for both.
+2. **Claude**, through your own `claude`. It comes early, so that what the agents share is built for two and not only for Codex.
+3. **A terminal**, in the same window.
+4. **The engine by itself**, in the background, on a private socket. Now everything goes on when you quit the window.
 5. **Other machines**, over Tailscale.
 6. **The gateway**, and Discord.
 
@@ -229,5 +231,5 @@ Each step works by itself, gets tested, and ends with this page brought up to da
 
 ## Not decided
 
-- **Who starts the engine** in step 3: the window when it needs one, or macOS when you sign in. It has to be one of them, so that there are never two.
+- **Who starts the engine** in step 4: the window when it needs one, or macOS when you sign in. It has to be one of them, so that there are never two.
 - **Whether shells outlive an engine update.** That takes one more small process that only holds shells. It is worth it only if updates turn out to hurt.

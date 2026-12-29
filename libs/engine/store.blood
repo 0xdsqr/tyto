@@ -96,6 +96,7 @@ priv fn author_name(author: engine.Author) -> str {
     match author {
         .You => "you"
         .Agent => "agent"
+        .Thinking => "thinking"
         .Command => "command"
         .Tyto => "tyto"
     }
@@ -105,6 +106,7 @@ priv fn author(name: str) -> engine.Author {
     match name {
         "you" => .You
         "agent" => .Agent
+        "thinking" => .Thinking
         "command" => .Command
         _ => .Tyto
     }

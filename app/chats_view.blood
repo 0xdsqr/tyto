@@ -8,16 +8,18 @@ priv const SHELF: ui.Id = LEFT.child("shelf")
 
 priv const CHAT_H: f32 = 36.0
 priv const CHAT_GAP: f32 = 2.0
-/// Beside what is in a row.
+/// Before and after what is in a row. A small button is as far from the end as from the top.
 priv const SIDE: f32 = 11.0
+priv const END: f32 = 7.0
+priv const MARK_W: f32 = 15.0
 /// Between a name and what stands after it.
 priv const NAME_GAP: f32 = 8.0
 priv const SETTLED_H: f32 = 32.0
 /// How much of the window's height the shelf may take.
 priv const SHELF_PART: f32 = 0.4
 /// A small button at the end of a line, and one that asks whether to delete.
-priv const SMALL_W: f32 = 24.0
-priv const SMALL_H: f32 = 20.0
+priv const SMALL_W: f32 = 22.0
+priv const SMALL_H: f32 = 22.0
 priv const ASK_W: f32 = 58.0
 priv const ASK_ALL_W: f32 = 74.0
 
@@ -27,7 +29,7 @@ pub fn name_field(chat: u64) -> ui.Id { ROWS.index(chat).child("inside").child("
 /// `width` is that of a row.
 pub fn chat_list(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: tyto.Palette) {
     v.scroll("chats", ui.Box { h: .Fill, gap: CHAT_GAP }) { mut v =>
-        for chat in chats.active() { chat_row(mut v, chats, chat, width - 2.0 * SIDE, look) }
+        for chat in chats.active() { chat_row(mut v, chats, chat, width - SIDE - END, look) }
     }
     let settled = chats.settled()
     let open = v.spring("shelf", if chats.shelf_open { 1.0 } else { 0.0 }, motion.SETTLE)
@@ -36,33 +38,66 @@ pub fn chat_list(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: 
     if open > 0.0 {
         let height = std.num.min(settled.len().to_f32() * SETTLED_H, v.height() * SHELF_PART)
         v.scroll("shelf", ui.Box { h: .Fixed(height * open) }) { mut v =>
-            for chat in settled { settled_row(mut v, chats, chat, width - 2.0 * SIDE, look) }
+            for chat in settled { settled_row(mut v, chats, chat, width - SIDE - END, look) }
         }
     }
 }
 
-/// A click opens the chat, and a second one right after renames it. Pointing at it shows the check that
-/// settles it.
+/// A click opens the chat, and a second one right after renames it. At its end is what the agent is up
+/// to, or the check that settles it when it is pointed at.
 priv fn chat_row(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, chat: engine.Chat, width: f32, look: tyto.Palette) {
     let renaming = chats.renaming == .Some(chat.id)
     let pointed = v.hover_within(ROWS.index(chat.id)) && !renaming
     v.stack_ix(chat.id, ui.Box { h: .Fixed(CHAT_H) }) { mut v =>
         if renaming { v.rect("frame", ui.Box { style: v.style(ui.Style { radius: 9.0, bg: .Some(look.main), border_w: 1.0, border: .Some(look.accent) }), h: .Fill }) }
         else { open_button(mut v, chat, chat.id == chats.open.id, pointed, look) }
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: SIDE, top: 0.0, right: END, bottom: 0.0 } }) { mut v =>
+            tyto.codex_mark(mut v, MARK_W, look)
             if renaming {
                 let words = tyto.field_words(mut v, 13.0, ui.FACE_MEDIUM, look.text)
                 v.text_field("name", "Name", chats.name, ui.FieldSpec { h: .Fill, style: words }, |move change| .Chat(.EditName(move change)))
                 v.on_input_masked(ui.InputMask.of(.Blur)) { move event => if event.kind is .Blur { .Send(.Chat(.LeaveName)) } else { .Pass } }
                 v.on_key(.Enter, ui.Mods {}, .Chat(.SaveName))
                 v.on_key(.Escape, ui.Mods {}, .Chat(.CancelName))
-            } else {
-                let check_w = if pointed { SMALL_W + NAME_GAP } else { 0.0 }
-                tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_MEDIUM, look.text, width - check_w - tyto.BADGE_W - NAME_GAP)
-                if pointed { small_button(mut v, "settle", "Settle", "checkmark", look, .Chat(.Settle(chat.id))) }
+                return
             }
-            tyto.codex_badge(mut v, look)
+            let state = chat_state(chats, chat)
+            let end_w = if pointed || state != .Quiet { SMALL_W + NAME_GAP } else { 0.0 }
+            tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_MEDIUM, look.text, width - MARK_W - NAME_GAP - end_w)
+            if pointed { settle_button(mut v, chat.id, look) } else { state_mark(mut v, state, look) }
         }
+    }
+}
+
+/// What the end of a row says.
+@derive(Copy, Eq)
+priv enum RowState { Quiet, Working, Done }
+
+priv fn chat_state(chats: tyto.Chats, chat: engine.Chat) -> RowState {
+    if chat.state != .Quiet { .Working } else if chats.unseen.contains(chat.id) { .Done } else { .Quiet }
+}
+
+/// A ring that turns while the agent works, and then a dot until the chat is opened.
+priv fn state_mark(mut v: ui.View<tyto.Msg>, state: RowState, look: tyto.Palette) {
+    if state == .Quiet { return }
+    v.row("state", ui.Box { w: .Fixed(SMALL_W), h: .Fixed(SMALL_H), align: .Center, justify: .Center }) { mut v =>
+        if state == .Working { ui.kit.spinner(mut v, "working", 13.0, look.accent) }
+        else { v.rect("done", ui.Box { style: v.style(ui.Style { radius: 3.5, bg: .Some(look.accent) }), w: .Fixed(7.0), h: .Fixed(7.0) }) }
+        v.describe(0, if state == .Working { "Working" } else { "Done" })
+    }
+}
+
+priv fn settle_button(mut v: ui.View<tyto.Msg>, chat: u64, look: tyto.Palette) {
+    v.stack("settle", ui.Box { w: .Fixed(SMALL_W), h: .Fixed(SMALL_H) }) { mut v =>
+        let pointed = v.hover_within(v.scope_id())
+        let button = v.style(ui.Style { radius: SMALL_W / 2.0, bg: .Some(ui.Color.clear()), focus_for: v.scope_id().child("button") })
+        v.button_box("button", "", .Fill, .Fill, button, .Chat(.Settle(chat)))
+        v.describe_label("Settle")
+        v.row("inside", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", if pointed { "checkmark.circle.fill" } else { "checkmark.circle" }, 18.0, 15.0, ui.FACE_REGULAR, .Color { color: if pointed { look.accent } else { look.quiet } })
+        }
+        tyto.tip(mut v, "Settle", .UnderRight, look)
     }
 }
 
@@ -106,22 +141,10 @@ priv fn settled_row(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, chat: engine.Ch
     let pointed = v.hover_within(SHELF.index(chat.id))
     v.stack_ix(chat.id, ui.Box { h: .Fixed(SETTLED_H) }) { mut v =>
         open_button(mut v, chat, false, pointed, look)
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: SIDE, top: 0.0, right: END, bottom: 0.0 } }) { mut v =>
             let end_w = if !pointed { 0.0 } else if deleting { ASK_W + NAME_GAP } else { SMALL_W + NAME_GAP }
             tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_REGULAR, if pointed { look.text } else { look.quiet }, width - end_w)
             if pointed { trash(mut v, .One(chat.id), deleting, look) }
-        }
-    }
-}
-
-priv fn small_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, look: tyto.Palette, move msg: tyto.Msg) {
-    v.stack(key, ui.Box { w: .Fixed(SMALL_W), h: .Fixed(SMALL_H) }) { mut v =>
-        let button = v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(look.line), focus_for: v.scope_id().child("button") })
-        v.button_box("button", "", .Fill, .Fill, button, move msg)
-        v.describe_label(label)
-        v.row("inside", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.decorative()
-            v.system_symbol("icon", symbol, 14.0, 12.0, ui.FACE_MEDIUM, .Color { color: look.text })
         }
     }
 }
@@ -131,6 +154,7 @@ priv fn small_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str
 priv fn trash(mut v: ui.View<tyto.Msg>, what: tyto.Deletion, deleting: bool, look: tyto.Palette) {
     let (label, words, ask_w) = if what == .Settled { ("Delete all of these", "Delete all?", ASK_ALL_W) } else { ("Delete", "Delete?", ASK_W) }
     v.stack("trash", ui.Box { w: .Fixed(if deleting { ask_w } else { SMALL_W }), h: .Fixed(SMALL_H) }) { mut v =>
+        let pointed = v.hover_within(v.scope_id())
         let button = v.style(ui.Style {
             radius: 6.0
             bg: .Some(if deleting { ui.Color { a: 0.16, ..look.danger } } else { ui.Color.clear() })
@@ -149,7 +173,8 @@ priv fn trash(mut v: ui.View<tyto.Msg>, what: tyto.Deletion, deleting: bool, loo
         v.row("inside", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
             if deleting { v.text_box("ask", words, .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(look.danger) })) }
-            else { v.system_symbol("icon", "trash", 14.0, 12.0, ui.FACE_MEDIUM, .Color { color: look.text }) }
+            else { v.system_symbol("icon", "trash", 14.0, 12.0, ui.FACE_MEDIUM, .Color { color: if pointed { look.text } else { look.quiet } }) }
         }
+        if !deleting { tyto.tip(mut v, label, .UnderRight, look) }
     }
 }

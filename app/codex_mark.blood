@@ -31,11 +31,3 @@ pub fn codex_mark(mut v: ui.View<tyto.Msg>, size: f32, look: tyto.Palette) {
     v.image("codex", ui.Size { w: size, h: size }, look.codex)
     v.decorative()
 }
-
-pub const BADGE_W: f32 = 24.0
-
-/// The mark on a small key, for the row of a chat.
-pub fn codex_badge(mut v: ui.View<tyto.Msg>, look: tyto.Palette) {
-    let key = v.style(ui.Style { radius: 5.5, bg: .Some(look.raised), border_w: 1.0, border: .Some(look.line) })
-    v.row("badge", ui.Box { style: key, w: .Fixed(BADGE_W), h: .Fixed(19.0), align: .Center, justify: .Center }) { mut v => codex_mark(mut v, 13.0, look) }
-}

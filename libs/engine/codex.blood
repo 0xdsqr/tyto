@@ -11,6 +11,9 @@ priv const LINE_MAX: u64 = 32 << 20
 /// JSON-RPC's code for a method that isn't there.
 priv const METHOD_NOT_FOUND: i64 = -32601
 
+/// Thinking that took less isn't worth a line.
+priv const THOUGHT_MIN_S: i64 = 2
+
 pub const SIGN_IN: str = "Codex isn't signed in. Run `codex login` in a terminal, then try again."
 
 pub struct Codex {
@@ -41,10 +44,12 @@ pub enum CodexEvent {
     /// Codex's own id for a chat. With it the chat can go on in another process.
     Opened { chat: u64, thread: str }
     /// More of a text that is still being written.
-    More { chat: u64, item: str, text: str }
-    /// A text that is finished.
-    Said { chat: u64, item: str, text: str }
+    More { chat: u64, item: str, author: engine.Author, text: str }
+    /// A text that is finished. It is empty if Codex thought, but not for long, and didn't say about what.
+    Said { chat: u64, item: str, author: engine.Author, text: str }
     Ran { chat: u64, command: str }
+    /// A command is finished.
+    Returned { chat: u64 }
     /// Codex no longer has the thread, and goes on in a new one.
     Forgot { chat: u64 }
     Ended { chat: u64, how: Ending }
@@ -197,6 +202,7 @@ priv fn Codex.advance(mut c: Codex, at: u64) {
                 }
                 if choice.model != "" { w.field_str("model", choice.model) }
                 if choice.level != "" { w.field_str("effort", choice.level) }
+                w.field_str("summary", "auto")
                 // Tyto can't ask for permission yet, so Codex only gets what needs none.
                 w.field_str("approvalPolicy", "never")
                 w.field_object("sandboxPolicy") { mut w => w.field_str("type", "readOnly") }
@@ -380,12 +386,21 @@ priv fn Codex.notified(mut c: Codex, method: str, params: std.json.DocNode) {
     if c.talks[at].turn == .None { return }
     match method {
         "turn/started" => if params.get("turn") is .Some(turn) { c.started(at, text_at(turn, "id")) }
-        "item/agentMessage/delta" => c.events.push(.More { chat, item: text_at(params, "itemId"), text: text_at(params, "delta") })
+        "item/agentMessage/delta" => c.events.push(.More { chat, item: text_at(params, "itemId"), author: .Agent, text: text_at(params, "delta") })
+        "item/reasoning/summaryTextDelta" => c.events.push(.More { chat, item: text_at(params, "itemId"), author: .Thinking, text: text_at(params, "delta") })
+        "item/reasoning/summaryPartAdded" => if number_at(params, "summaryIndex") > 0 {
+            c.events.push(.More { chat, item: text_at(params, "itemId"), author: .Thinking, text: "\n\n" })
+        }
         "item/started" => if params.get("item") is .Some(item) {
             if text_at(item, "type") == "commandExecution" { c.events.push(.Ran { chat, command: bare_command(text_at(item, "command")) }) }
         }
         "item/completed" => if params.get("item") is .Some(item) {
-            if text_at(item, "type") == "agentMessage" { c.events.push(.Said { chat, item: text_at(item, "id"), text: text_at(item, "text") }) }
+            match text_at(item, "type") {
+                "agentMessage" => c.events.push(.Said { chat, item: text_at(item, "id"), author: .Agent, text: text_at(item, "text") })
+                "reasoning" => c.events.push(.Said { chat, item: text_at(item, "id"), author: .Thinking, text: thought(item) })
+                "commandExecution" => c.events.push(.Returned { chat })
+                _ => {}
+            }
         }
         "turn/completed" => if params.get("turn") is .Some(turn) {
             c.end(at, match text_at(turn, "status") {
@@ -398,12 +413,27 @@ priv fn Codex.notified(mut c: Codex, method: str, params: std.json.DocNode) {
     }
 }
 
+/// What Codex says about its thinking. Often that is nothing, and then it is how long it took.
+priv fn thought(item: std.json.DocNode) -> str {
+    let parts: Vec<str> = []
+    if item.get("summary") is .Some(summary) {
+        for i in 0..summary.len() { if summary.at(i) is .Some(part) { parts.push((part.as_str() ?? "").clone()) } }
+    }
+    if !parts.is_empty() { return std.text.join(parts, "\n\n") }
+    let seconds = (number_at(item, "completedAtMs") - number_at(item, "startedAtMs")) / 1000
+    if seconds < THOUGHT_MIN_S { "" } else if seconds < 60 { "Thought for ${seconds}s" } else { "Thought for ${seconds / 60}m ${seconds % 60}s" }
+}
+
 priv fn failure(error: std.json.DocNode) -> str {
     if text_at(error, "codexErrorInfo") == "unauthorized" { SIGN_IN.clone() } else { text_at(error, "message") }
 }
 
 priv fn text_at(node: std.json.DocNode, key: str) -> str {
     if node.get(key) is .Some(value) { value.as_str() ?? "" } else { "" }
+}
+
+priv fn number_at(node: std.json.DocNode, key: str) -> i64 {
+    if node.get(key) is .Some(value) { value.as_i64() ?? 0 } else { 0 }
 }
 
 priv fn flag_at(node: std.json.DocNode, key: str) -> bool {

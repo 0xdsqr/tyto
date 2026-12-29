@@ -55,10 +55,10 @@ priv fn appearance(mut v: ui.View<tyto.Msg>, settings: tyto.Settings, look: tyto
     tyto.line_h(mut v, "line", look)
     v.row("zoom", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
         about(mut v, "Zoom", "The size of everything in the window.", look)
-        tyto.icon_button(mut v, "smaller", "Smaller", "minus", look, .ZoomOut)
+        tyto.icon_button(mut v, "smaller", "Smaller", "minus", .UnderLeft, look, .ZoomOut)
         let percent = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(look.text) })
         v.text_box("percent", "${settings.zoom.percent}%", .Fixed(48.0), .Hug, percent)
-        tyto.icon_button(mut v, "larger", "Larger", "plus", look, .ZoomIn)
+        tyto.icon_button(mut v, "larger", "Larger", "plus", .UnderLeft, look, .ZoomIn)
     }
 }
 
