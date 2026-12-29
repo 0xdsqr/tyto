@@ -215,3 +215,16 @@ test "what an input method composes shows, and is not sent by its return" {
     assert window.app.chats.draft.text() == "か"
     assert window.app.chats.draft.marked == ""
 }
+
+test "the box has room for two lines, and grows downwards from the third in an empty chat" {
+    let window = window(.Quiet)
+    window.app.chats.open.messages.clear()
+    window.redraw()
+    let assert .Some(one) = window.scene.rect_of(card())
+    window.app.chats.draft.set("One\nTwo")
+    window.redraw()
+    assert window.scene.rect_of(card()) is .Some(two) && two.h == one.h
+    window.app.chats.draft.set("One\nTwo\nThree")
+    window.redraw()
+    assert window.scene.rect_of(card()) is .Some(three) && three.h == one.h + EDITOR_LINE_H && three.y == one.y
+}

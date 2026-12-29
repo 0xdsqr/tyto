@@ -10,10 +10,14 @@ priv const CARET_W: f32 = 1.5
 /// Above and below the caret in its line.
 priv const CARET_GAP: f32 = 2.0
 
+/// Letters stand a little high in a line. This puts them in the middle, beside the caret.
+priv const TEXT_DOWN: f32 = 1.5
+
 /// The width a word has at most to be measured whole. Blood remembers only so many widths.
 priv const LONG_TEXT: u64 = 3000
 
-/// An editor `width` wide, and as high as its text, but at least `lines_min` lines.
+/// An editor `width` wide, and as high as its text, but at least `lines_min` lines. It grows and shrinks
+/// smoothly.
 pub fn editor_view(mut v: ui.View<tyto.Msg>, key: str, label: str, hint: str, e: tyto.Editor, lines_min: u64, width: f32, look: tyto.Palette, send: |tyto.EditorChange| -> tyto.Msg) {
     let font = ui.Font { line_height: EDITOR_LINE_H, ..ui.Font.sized(14.0, ui.FACE_REGULAR) }
     let (text, caret) = e.shown()
@@ -24,17 +28,21 @@ pub fn editor_view(mut v: ui.View<tyto.Msg>, key: str, label: str, hint: str, e:
     let last_top = lines.len() - rows
     let top = if e.scrolled { std.num.min(e.top, last_top) } else { std.num.clamp(std.num.min(e.top, last_top), if caret_line + 1 > rows { caret_line + 1 - rows } else { 0 }, caret_line) }
     let clip = v.style(ui.Style { clip_children: true })
-    v.col(key, ui.Box { style: clip, w: .Fixed(width), h: .Fixed(std.num.max(rows, lines_min).to_f32() * EDITOR_LINE_H) }) { mut v =>
+    let height = v.spring("height", std.num.max(rows, lines_min).to_f32() * EDITOR_LINE_H, motion.SWIFT)
+    v.col(key, ui.Box { style: clip, w: .Fixed(width), h: .Fixed(height) }) { mut v =>
         for i in top..top + rows {
             v.stack_ix(i, ui.Box { h: .Fixed(EDITOR_LINE_H) }) { mut v =>
                 let line = lines[i]
                 if e.marked == "" { selected_part(mut v, e, line, i + 1 == lines.len(), look) }
-                if text == "" { v.text_box("hint", hint, .Fill, .Hug, v.style(ui.Style { font, color: .Some(look.quiet) })) }
-                else { v.text_box("text", text[line.start..line.end], .Hug, .Hug, v.style(ui.Style { font, color: .Some(look.text) })) }
+                // The hint leaves room for the caret before it.
+                v.col("words", ui.Box { pad: ui.Insets { left: if text == "" { CARET_W } else { 0.0 }, top: TEXT_DOWN, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    if text == "" { v.text_box("hint", hint, .Fill, .Hug, v.style(ui.Style { font, color: .Some(look.quiet) })) }
+                    else { v.text_box("text", text[line.start..line.end], .Hug, .Hug, v.style(ui.Style { font, color: .Some(look.text) })) }
+                }
                 if e.focused && i == caret_line {
                     v.row("caret", ui.Box { h: .Fill, align: .Center }) { mut v =>
                         v.spacer("before", .Fixed(line.x_of(caret)), .Fill)
-                        v.rect("caret", ui.Box { style: v.style(ui.Style { bg: .Some(look.accent), radius: CARET_W / 2.0 }), w: .Fixed(CARET_W), h: .Fixed(EDITOR_LINE_H - 2.0 * CARET_GAP) })
+                        v.rect("caret", ui.Box { style: v.style(ui.Style { bg: .Some(look.text), radius: CARET_W / 2.0 }), w: .Fixed(CARET_W), h: .Fixed(EDITOR_LINE_H - 2.0 * CARET_GAP) })
                     }
                 }
             }
@@ -57,7 +65,7 @@ priv fn selected_part(mut v: ui.View<tyto.Msg>, e: tyto.Editor, line: tyto.Edito
     let more: f32 = if end > line.end && !last { 5.0 } else { 0.0 }
     v.row("selected", ui.Box { h: .Fill }) { mut v =>
         v.spacer("before", .Fixed(from), .Fill)
-        v.rect("part", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color { a: 0.28, ..look.accent }), radius: 2.0 }), w: .Fixed(to - from + more), h: .Fill })
+        v.rect("part", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(look.raised, look.text, 0.18)), radius: 2.0 }), w: .Fixed(to - from + more), h: .Fill })
     }
 }
 

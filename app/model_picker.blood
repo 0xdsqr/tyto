@@ -45,7 +45,7 @@ pub fn model_picker(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, look: tyto.Pale
     let lit = chats.picking || v.hover_within(v.scope_id().child("picker"))
     v.col("picker", ui.Box { w: .Hug, align: .End }) { mut v =>
         if chats.picking { panel(mut v, chats, look) }
-        v.stack("choice", ui.Box { w: .Hug, h: .Fixed(30.0) }) { mut v =>
+        v.stack("choice", ui.Box { w: .Hug, h: .Fixed(28.0) }) { mut v =>
             let button = v.style(ui.Style { radius: 9.0, bg: .Some(if lit { look.on } else { ui.Color.clear() }), focus_for: v.scope_id().child("button") })
             v.button_box("button", "", .Fill, .Fill, button, .Chat(.Pick(!chats.picking)))
             v.describe_label("Model: ${model}. Thinking: ${level}")
@@ -54,7 +54,6 @@ pub fn model_picker(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, look: tyto.Pale
                 tyto.codex_mark(mut v, 15.0, look)
                 v.text_box("model", model, .Hug, .Hug, v.style(ui.Style { font, color: .Some(look.text) }))
                 if level != "" { v.text_box("level", level, .Hug, .Hug, v.style(ui.Style { font, color: .Some(look.quiet) })) }
-                v.system_symbol("icon", "chevron.down", 10.0, 9.0, ui.FACE_SEMIBOLD, .Color { color: look.quiet })
             }
         }
     }

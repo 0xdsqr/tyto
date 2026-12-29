@@ -7,6 +7,9 @@ priv const CHAT: ui.Id = ui.key("window").child("panes").child("main").child("ch
 priv const COLUMN_W: f32 = 720.0
 priv const SIDE_PAD: f32 = 40.0
 
+/// How far down an empty chat starts, as a part of the window's height. It stays there while the box grows.
+priv const WELCOME_TOP: f32 = 0.3
+
 /// How far each list is indented.
 priv const INDENT: f32 = 22.0
 
@@ -31,9 +34,8 @@ pub fn chat_page(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: 
     let column_w = std.num.max(std.num.min(COLUMN_W, width - 2.0 * SIDE_PAD), 0.0)
     v.col("chat", ui.Box { h: .Fill }) { mut v =>
         if !empty { said(mut v, chats, column_w, look) }
-        // An empty chat has its box in the middle, a little above the centre.
-        let below = if empty { v.height() * 0.1 } else { 20.0 }
-        let area = ui.Box { h: if empty { .Fill } else { .Hug }, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: below } }
+        let above = if empty { v.height() * WELCOME_TOP } else { 8.0 }
+        let area = ui.Box { h: if empty { .Fill } else { .Hug }, align: .Center, gap: 8.0, pad: ui.Insets { left: 0.0, top: above, right: 0.0, bottom: 16.0 } }
         v.col("write", area) { mut v =>
             if empty {
                 let words = v.style(ui.Style { font: ui.Font { line_height: 34.0, ..ui.Font.sized(26.0, ui.FACE_SEMIBOLD) }, color: .Some(look.text) })
@@ -42,7 +44,7 @@ pub fn chat_page(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: 
                 v.spacer("gap", .Fill, .Fixed(16.0))
             }
             if chats.unsaved is .Some(why) { v.text_box("unsaved", why, .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(look.quiet) })) }
-            tyto.composer(mut v, chats, column_w, empty, look)
+            tyto.composer(mut v, chats, column_w, look)
         }
     }
 }
