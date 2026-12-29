@@ -116,7 +116,7 @@ priv fn in_left(name: str) -> ui.Id { ui.key("window").child("panes").child("lef
 
 test "the check settles a chat, and only the shelf deletes" {
     let window = window(.Quiet)
-    let check = row(1).child("inside").child("title").child("settle")
+    let check = row(1).child("inside").child("settle")
     assert window.scene.rect_of(check) is .None
     window.click(row(1))
     window.click(check)

@@ -92,20 +92,6 @@ test "the shelf has the last one first, and is emptied when asked twice" {
     assert chats.orders == [.Delete(1), .Delete(3)]
 }
 
-test "a chat that was answered meanwhile says so until it is opened" {
-    let chats = two_chats(.Answering)
-    hear(mut chats, .Opened { chat: 1, messages: [] })
-    hear(mut chats, .Chats([engine.Chat { id: 1, name: "Owls" }, engine.Chat { id: 2, name: "Bears" }]))
-    assert chats.unseen == [2]
-    hear(mut chats, .Opened { chat: 2, messages: [] })
-    assert chats.unseen.is_empty()
-}
-
-test "an age is short" {
-    assert age(0, 1000) == ""
-    assert [age(1_000_000 - ago, 1_000_000) for ago in [-9i64, 59, 60, 3600, 86_399, 200_000]] == ["now", "now", "1m", "1h", "23h", "2d"]
-}
-
 test "copying and cutting ask for the clipboard" {
     let chats = two_chats(.Quiet)
     chats.draft.set("Hello you")

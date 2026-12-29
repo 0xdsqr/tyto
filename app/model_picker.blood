@@ -28,9 +28,9 @@ pub fn level_name(id: str) -> str {
     }
 }
 
-/// What a chat uses, to show: a model, and how long it thinks, or "" if it has no choice of that.
-pub fn choice_names(chats: tyto.Chats, chat: u64) -> (str, str) {
-    let choice = chats.choice(chat)
+/// What the open chat uses, to show: a model, and how long it thinks, or "" if it has no choice of that.
+priv fn choice_names(chats: tyto.Chats) -> (str, str) {
+    let choice = chats.choice(chats.open.id)
     let .Some(model) = chats.models.find({ model => model.id == choice.model }) else { return ("Codex", "") }
     (model_name(model.name), if model.levels.is_empty() { "" } else { level_name(choice.level) })
 }
@@ -40,7 +40,7 @@ pub fn choice_names(chats: tyto.Chats, chat: u64) -> (str, str) {
 pub fn model_picker(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, look: tyto.Palette) {
     // Until Codex says what there is, there is nothing to choose.
     if chats.models.is_empty() { return }
-    let (model, level) = choice_names(chats, chats.open.id)
+    let (model, level) = choice_names(chats)
     let font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
     let lit = chats.picking || v.hover_within(v.scope_id().child("picker"))
     v.col("picker", ui.Box { w: .Hug, align: .End }) { mut v =>

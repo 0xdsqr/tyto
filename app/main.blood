@@ -5,8 +5,6 @@ namespace tyto
 priv const IDLE_WAIT_MS: u64 = 1000
 priv const ANSWER_WAIT_MS: u64 = 30
 
-priv const MINUTE_NS: i64 = 60_000_000_000
-
 pub fn main() -> u8 {
     provide { ui.WindowHost, tyto.SystemSettings, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio } {
         let disk = tyto.Disk.open()
@@ -32,8 +30,6 @@ pub fn main() -> u8 {
             }
             let system = tyto.system_theme()
             if system != app.system { let _ = runner.send(mut app, ui.app.MAIN, .SystemTheme(system), tyto.update) }
-            let minute = std.sys.Clock.wall().ns / MINUTE_NS * 60
-            if minute != app.chats.now { let _ = runner.send(mut app, ui.app.MAIN, .Chat(.Clock(minute)), tyto.update) }
             if disk.save(app) is .Some(msg) { let _ = runner.send(mut app, ui.app.MAIN, msg, tyto.update) }
 
             for order in move std.mem.take(mut app.chats.orders) { engine.send(move order) }

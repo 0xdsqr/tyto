@@ -1,16 +1,15 @@
-/// The chats in the left sidebar: a card for each, and below them the shelf for those that are settled.
-/// Cards and the shelf are ideas of T3 Code's: see `docs/credits.md`.
+/// The chats in the left sidebar: a row for each, and below them the shelf for those that are settled.
+/// The shelf is an idea of T3 Code's: see `docs/credits.md`.
 namespace tyto
 
 priv const LEFT: ui.Id = ui.key("window").child("panes").child("left")
-priv const CARDS: ui.Id = LEFT.child("chats")
+priv const ROWS: ui.Id = LEFT.child("chats")
 priv const SHELF: ui.Id = LEFT.child("shelf")
 
-priv const CARD_H: f32 = 60.0
-priv const CARD_LINE_H: f32 = 20.0
-priv const CARD_GAP: f32 = 2.0
-/// Beside what is in a card or in a row of the shelf.
-priv const CARD_SIDE: f32 = 11.0
+priv const CHAT_H: f32 = 36.0
+priv const CHAT_GAP: f32 = 2.0
+/// Beside what is in a row.
+priv const SIDE: f32 = 11.0
 /// Between a name and what stands after it.
 priv const NAME_GAP: f32 = 8.0
 priv const SETTLED_H: f32 = 32.0
@@ -18,16 +17,17 @@ priv const SETTLED_H: f32 = 32.0
 priv const SHELF_PART: f32 = 0.4
 /// A small button at the end of a line, and one that asks whether to delete.
 priv const SMALL_W: f32 = 24.0
+priv const SMALL_H: f32 = 20.0
 priv const ASK_W: f32 = 58.0
 priv const ASK_ALL_W: f32 = 74.0
 
 /// The box in which a chat is renamed.
-pub fn name_field(chat: u64) -> ui.Id { CARDS.index(chat).child("inside").child("title").child("name") }
+pub fn name_field(chat: u64) -> ui.Id { ROWS.index(chat).child("inside").child("name") }
 
-/// `width` is that of a card.
+/// `width` is that of a row.
 pub fn chat_list(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: tyto.Palette) {
-    v.scroll("chats", ui.Box { h: .Fill, gap: CARD_GAP }) { mut v =>
-        for chat in chats.active() { chat_card(mut v, chats, chat, width - 2.0 * CARD_SIDE, look) }
+    v.scroll("chats", ui.Box { h: .Fill, gap: CHAT_GAP }) { mut v =>
+        for chat in chats.active() { chat_row(mut v, chats, chat, width - 2.0 * SIDE, look) }
     }
     let settled = chats.settled()
     let open = v.spring("shelf", if chats.shelf_open { 1.0 } else { 0.0 }, motion.SETTLE)
@@ -36,56 +36,40 @@ pub fn chat_list(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: 
     if open > 0.0 {
         let height = std.num.min(settled.len().to_f32() * SETTLED_H, v.height() * SHELF_PART)
         v.scroll("shelf", ui.Box { h: .Fixed(height * open) }) { mut v =>
-            for chat in settled { settled_row(mut v, chats, chat, width - 2.0 * CARD_SIDE, look) }
+            for chat in settled { settled_row(mut v, chats, chat, width - 2.0 * SIDE, look) }
         }
     }
 }
 
 /// A click opens the chat, and a second one right after renames it. Pointing at it shows the check that
 /// settles it.
-priv fn chat_card(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, chat: engine.Chat, width: f32, look: tyto.Palette) {
-    let open = chat.id == chats.open.id
+priv fn chat_row(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, chat: engine.Chat, width: f32, look: tyto.Palette) {
     let renaming = chats.renaming == .Some(chat.id)
-    let pointed = v.hover_within(CARDS.index(chat.id)) && !renaming
-    v.stack_ix(chat.id, ui.Box { h: .Fixed(CARD_H) }) { mut v =>
-        if renaming { v.rect("frame", ui.Box { style: v.style(ui.Style { radius: 11.0, bg: .Some(look.main), border_w: 1.0, border: .Some(look.accent) }), h: .Fill }) }
-        else { open_button(mut v, chat, open, pointed, 11.0, look) }
-        v.col("inside", ui.Box { h: .Fill, justify: .Center, gap: 3.0, pad: ui.Insets.xy(CARD_SIDE, 0.0) }) { mut v =>
-            v.row("title", ui.Box { h: .Fixed(CARD_LINE_H), align: .Center, gap: NAME_GAP }) { mut v =>
-                if renaming {
-                    let words = tyto.field_words(mut v, 13.0, ui.FACE_MEDIUM, look.text)
-                    v.text_field("name", "Name", chats.name, ui.FieldSpec { h: .Fill, style: words }, |move change| .Chat(.EditName(move change)))
-                    v.on_input_masked(ui.InputMask.of(.Blur)) { move event => if event.kind is .Blur { .Send(.Chat(.LeaveName)) } else { .Pass } }
-                    v.on_key(.Enter, ui.Mods {}, .Chat(.SaveName))
-                    v.on_key(.Escape, ui.Mods {}, .Chat(.CancelName))
-                    return
-                }
-                if pointed {
-                    tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_MEDIUM, look.text, width - SMALL_W - NAME_GAP)
-                    small_button(mut v, "settle", "Settle", "checkmark", look, .Chat(.Settle(chat.id)))
-                    return
-                }
-                let (state, face, ink) = how_it_is(chats, chat, look)
-                let state_w = v.measure_text(state, ui.Font.sized(12.0, face)).ceil()
-                tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_MEDIUM, look.text, width - state_w - NAME_GAP)
-                v.text_box("state", state, .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, face), color: .Some(ink) }))
+    let pointed = v.hover_within(ROWS.index(chat.id)) && !renaming
+    v.stack_ix(chat.id, ui.Box { h: .Fixed(CHAT_H) }) { mut v =>
+        if renaming { v.rect("frame", ui.Box { style: v.style(ui.Style { radius: 9.0, bg: .Some(look.main), border_w: 1.0, border: .Some(look.accent) }), h: .Fill }) }
+        else { open_button(mut v, chat, chat.id == chats.open.id, pointed, look) }
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
+            if renaming {
+                let words = tyto.field_words(mut v, 13.0, ui.FACE_MEDIUM, look.text)
+                v.text_field("name", "Name", chats.name, ui.FieldSpec { h: .Fill, style: words }, |move change| .Chat(.EditName(move change)))
+                v.on_input_masked(ui.InputMask.of(.Blur)) { move event => if event.kind is .Blur { .Send(.Chat(.LeaveName)) } else { .Pass } }
+                v.on_key(.Enter, ui.Mods {}, .Chat(.SaveName))
+                v.on_key(.Escape, ui.Mods {}, .Chat(.CancelName))
+            } else {
+                let check_w = if pointed { SMALL_W + NAME_GAP } else { 0.0 }
+                tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_MEDIUM, look.text, width - check_w - tyto.BADGE_W - NAME_GAP)
+                if pointed { small_button(mut v, "settle", "Settle", "checkmark", look, .Chat(.Settle(chat.id))) }
             }
-            v.row("about", ui.Box { h: .Fixed(CARD_LINE_H), align: .Center, gap: 7.0 }) { mut v =>
-                v.decorative()
-                let (model, level) = tyto.choice_names(chats, chat.id)
-                let small = ui.Font.sized(12.0, ui.FACE_REGULAR)
-                v.text_box("model", model, .Hug, .Hug, v.style(ui.Style { font: small, color: .Some(look.quiet) }))
-                v.text_box("level", level, .Fill, .Hug, v.style(ui.Style { font: small, color: .Some(ui.Color { a: 0.65, ..look.quiet }) }))
-                tyto.codex_badge(mut v, look)
-            }
+            tyto.codex_badge(mut v, look)
         }
     }
 }
 
-/// What lies under a card or a row, and opens its chat.
-priv fn open_button(mut v: ui.View<tyto.Msg>, chat: engine.Chat, open: bool, pointed: bool, radius: f32, look: tyto.Palette) {
+/// What lies under a row, and opens its chat.
+priv fn open_button(mut v: ui.View<tyto.Msg>, chat: engine.Chat, open: bool, pointed: bool, look: tyto.Palette) {
     let button = v.style(ui.Style {
-        radius
+        radius: 9.0
         bg: .Some(if open { look.on } else if pointed { look.hover } else { ui.Color.clear() })
         pressed_bg: .Some(look.on)
         focus_for: v.scope_id().child("button")
@@ -99,20 +83,6 @@ priv fn open_button(mut v: ui.View<tyto.Msg>, chat: engine.Chat, open: bool, poi
     }
 }
 
-/// What a chat is up to, or else how long ago it was used.
-priv fn how_it_is(chats: tyto.Chats, chat: engine.Chat, look: tyto.Palette) -> (str, u8, ui.Color) {
-    if chat.state == .Answering { return ("Working", ui.FACE_MEDIUM, look.accent) }
-    if chats.unseen.contains(chat.id) { return ("Done", ui.FACE_SEMIBOLD, look.success) }
-    (age(chat.used, chats.now), ui.FACE_REGULAR, look.quiet)
-}
-
-/// How long ago something was, in few letters. Both times are in seconds.
-pub fn age(then: i64, now: i64) -> str {
-    if then == 0 { return "" }
-    let minutes = std.num.max(now - then, 0) / 60
-    if minutes < 1 { "now" } else if minutes < 60 { "${minutes}m" } else if minutes < 24 * 60 { "${minutes / 60}h" } else { "${minutes / (24 * 60)}d" }
-}
-
 /// The top of the shelf, which opens and closes it.
 priv fn shelf_head(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, count: u64, look: tyto.Palette) {
     let deleting = chats.deleting == .Some(.Settled)
@@ -122,7 +92,7 @@ priv fn shelf_head(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, count: u64, look
         let button = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), focus_for: v.scope_id().child("button") })
         v.button_box("button", "", .Fill, .Fill, button, .Chat(.ToggleShelf))
         v.describe_label(if chats.shelf_open { "Hide ${count} settled chats" } else { "Show ${count} settled chats" })
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets.xy(CARD_SIDE, 0.0) }) { mut v =>
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
             v.text_box("words", "Settled", .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(ink) }))
             tyto.words(mut v, "count", "${count}", 12.0, ui.FACE_REGULAR, look.quiet)
             if pointed { trash(mut v, .Settled, deleting, look) }
@@ -135,19 +105,17 @@ priv fn settled_row(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, chat: engine.Ch
     let deleting = chats.deleting == .Some(.One(chat.id))
     let pointed = v.hover_within(SHELF.index(chat.id))
     v.stack_ix(chat.id, ui.Box { h: .Fixed(SETTLED_H) }) { mut v =>
-        open_button(mut v, chat, false, pointed, 8.0, look)
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets.xy(CARD_SIDE, 0.0) }) { mut v =>
-            let (state, _, ink) = how_it_is(chats, chat, look)
-            let end_w = if pointed { if deleting { ASK_W } else { SMALL_W } } else { v.measure_text(state, ui.Font.sized(12.0, ui.FACE_REGULAR)).ceil() }
-            tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_REGULAR, if pointed { look.text } else { look.quiet }, width - end_w - NAME_GAP)
+        open_button(mut v, chat, false, pointed, look)
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
+            let end_w = if !pointed { 0.0 } else if deleting { ASK_W + NAME_GAP } else { SMALL_W + NAME_GAP }
+            tyto.one_line(mut v, "words", tyto.chat_name(chat), 13.0, ui.FACE_REGULAR, if pointed { look.text } else { look.quiet }, width - end_w)
             if pointed { trash(mut v, .One(chat.id), deleting, look) }
-            else { v.text_box("state", state, .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink) })) }
         }
     }
 }
 
 priv fn small_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, look: tyto.Palette, move msg: tyto.Msg) {
-    v.stack(key, ui.Box { w: .Fixed(SMALL_W), h: .Fixed(CARD_LINE_H) }) { mut v =>
+    v.stack(key, ui.Box { w: .Fixed(SMALL_W), h: .Fixed(SMALL_H) }) { mut v =>
         let button = v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(look.line), focus_for: v.scope_id().child("button") })
         v.button_box("button", "", .Fill, .Fill, button, move msg)
         v.describe_label(label)
@@ -162,7 +130,7 @@ priv fn small_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str
 /// the first click, as a button only hears the pointer leave if it heard it come.
 priv fn trash(mut v: ui.View<tyto.Msg>, what: tyto.Deletion, deleting: bool, look: tyto.Palette) {
     let (label, words, ask_w) = if what == .Settled { ("Delete all of these", "Delete all?", ASK_ALL_W) } else { ("Delete", "Delete?", ASK_W) }
-    v.stack("trash", ui.Box { w: .Fixed(if deleting { ask_w } else { SMALL_W }), h: .Fixed(CARD_LINE_H) }) { mut v =>
+    v.stack("trash", ui.Box { w: .Fixed(if deleting { ask_w } else { SMALL_W }), h: .Fixed(SMALL_H) }) { mut v =>
         let button = v.style(ui.Style {
             radius: 6.0
             bg: .Some(if deleting { ui.Color { a: 0.16, ..look.danger } } else { ui.Color.clear() })
