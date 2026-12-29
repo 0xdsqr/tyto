@@ -6,22 +6,24 @@ Tyto is one window for terminals and coding agents. It runs the agents you alrea
 
 ## What works today
 
-You can chat with Codex, keep several chats, rename them, and come back to them after you quit.
+You can chat with Codex, choose its model and how long it thinks, keep several chats, rename or delete them, and come back to them after you quit.
 
 ```mermaid
 flowchart LR
   subgraph app[Tyto]
     window["<b>Window</b><br><code>app/</code>"]
     engine["<b>Engine</b><br><code>libs/engine</code>"]
-    window -- "Open, New, Rename,<br>Say, Stop" --> engine
-    engine -- "Chats, Opened, Added,<br>More, Finished" --> window
+    window -- "Open, New, Rename, Delete,<br>Choose, Say, Stop" --> engine
+    engine -- "Models, Chats, Opened,<br>Added, More, Finished" --> window
   end
   engine --- db[("tyto.db")]
   engine -- "JSON lines" --- codex["codex app-server"]
 ```
 
 - **The engine runs inside the app**, on the same loop as the window. Each time round it takes what Codex has written so far, and never waits for more. While Codex answers, the loop looks every 30 ms.
-- **One Codex for all chats.** It starts with your first message, through your login shell, so it is the Codex you have in a terminal.
+- **One Codex for all chats.** It starts with Tyto, through your login shell, so it is the Codex you have in a terminal.
+- **Codex says which models there are**, and how long each can think. Tyto has no list of its own. A chat starts with what your Codex settings say, or with what you chose in the chat before it. Tyto keeps your choice for each chat, and sends it with every message.
+- **Deleting a chat** removes it from Tyto for good. Codex keeps its own record of the thread.
 - **Codex can only read.** It works in an empty folder of its own, and can't change a file or ask you a question yet.
 - **Two tables**, `chat` and `message`. The larger ones in [What is kept](#what-is-kept) come with the things they hold.
 - **One Tyto at a time saves.** A second one says so, and its new chats are gone when it quits.

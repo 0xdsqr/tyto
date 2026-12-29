@@ -20,8 +20,11 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
         .Settings(_) => (std.num.min(left.width, v.width() / 2.0), 0.0)
     }
     let look = app.theme().palette()
+    let lines: f32 = (if left_w > 0.0 { 1.0 } else { 0.0 }) + (if right_w > 0.0 { 1.0 } else { 0.0 })
+    let main_w = v.width() - left_w - right_w - lines
     let ground = v.style(ui.Style { bg: .Some(look.main) })
     v.stack("window", ui.Box { style: ground, h: .Fill }) { mut v =>
+        if app.chats.picker is .Some(_) { tyto.picker_backdrop(mut v) }
         v.row("panes", ui.Box.fill()) { mut v =>
             if left_w > 0.0 {
                 sidebar("left", left_w, titlebar_h, look, mut v) { mut v =>
@@ -37,7 +40,7 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
             }
             v.col("main", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: titlebar_h, right: 0.0, bottom: 0.0 } }) { mut v =>
                 match app.page {
-                    .Chats => tyto.chat_page(mut v, app.chats, look)
+                    .Chats => tyto.chat_page(mut v, app.chats, main_w, look)
                     .Settings(section) => tyto.settings_page(mut v, section, app, look)
                 }
             }
@@ -51,7 +54,7 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
             v.space()
             if right_w > 0.0 { edge(.Right, right_w, app.edge, mut v) }
         }
-        titlebar(titlebar_h, WINDOW_BUTTONS_W / app.settings.zoom.factor(), app.page, look, mut v)
+        titlebar(titlebar_h, WINDOW_BUTTONS_W / app.settings.zoom.factor(), left_w, app.page, look, mut v)
     }
 }
 
@@ -106,7 +109,7 @@ priv fn edge(side: tyto.Side, width: f32, pointed: Option<tyto.Side>, mut v: ui.
     if side == .Right { v.spacer("right gap", gap, .Fill) }
 }
 
-priv fn titlebar(height: f32, window_buttons_w: f32, page: tyto.Page, look: tyto.Palette, mut v: ui.View<tyto.Msg>) {
+priv fn titlebar(height: f32, window_buttons_w: f32, left_w: f32, page: tyto.Page, look: tyto.Palette, mut v: ui.View<tyto.Msg>) {
     let bar = ui.Box {
         h: .Fixed(height)
         align: .Center
@@ -114,7 +117,12 @@ priv fn titlebar(height: f32, window_buttons_w: f32, page: tyto.Page, look: tyto
     }
     v.row("titlebar", bar) { mut v =>
         if page is .Settings(_) { return }
-        tyto.icon_button(mut v, "left", "Toggle left sidebar", "sidebar.left", look, .ToggleSidebar(.Left))
+        // The plus stands at the end of the sidebar, and beside the other when that is closed.
+        v.row("chats", ui.Box { w: .Fixed(std.num.max(left_w - window_buttons_w - SIDEBAR_PAD, 60.0)) }) { mut v =>
+            tyto.icon_button(mut v, "left", "Toggle left sidebar", "sidebar.left", look, .ToggleSidebar(.Left))
+            v.space()
+            tyto.icon_button(mut v, "new", "New chat", "plus", look, .Chat(.New))
+        }
         v.space()
         tyto.icon_button(mut v, "right", "Toggle right sidebar", "sidebar.right", look, .ToggleSidebar(.Right))
     }

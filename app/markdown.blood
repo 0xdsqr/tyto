@@ -1,5 +1,5 @@
-/// Reads what agents write, which is Markdown, into passages to draw. Blood's text has one style per
-/// box, so words in bold or italics are plain, and code in a line keeps its backticks.
+/// Reads what agents write, which is Markdown, into passages to draw. Words in italics are plain, as
+/// Blood has no face for them.
 namespace tyto
 
 @derive(Copy, Eq, Show)
@@ -9,10 +9,21 @@ pub enum PassageKind { Words, Heading, Quote, Code, Line }
 pub struct Passage {
     pub kind: tyto.PassageKind = .Words
     pub text: str = ""
+    /// The same text in parts, if some of it is bold or code. `rich_text.blood` draws those.
+    pub pieces: Vec<tyto.Piece> = []
     /// What stands before the first passage of a list item: a bullet or a number.
     pub mark: str = ""
     /// How many lists it is in.
     pub depth: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum PieceLook { Plain, Strong, Code }
+
+@derive(Eq, Show)
+pub struct Piece {
+    pub text: str
+    pub look: tyto.PieceLook = .Plain
 }
 
 pub fn read_markdown(source: str) -> Vec<tyto.Passage> {
@@ -35,13 +46,16 @@ pub fn read_markdown(source: str) -> Vec<tyto.Passage> {
                     depth -= count
                     mark = ""
                 }
-                .Heading { text, .. } => passages.push(tyto.Passage { kind: .Heading, text: plain(text.slice(batch.text), mut inlines) })
-                .Para { text, .. } => passages.push(tyto.Passage {
-                    kind: if quotes > 0 { .Quote } else { .Words }
-                    text: plain(text.slice(batch.text), mut inlines)
-                    mark: std.mem.take(mut mark)
-                    depth
-                })
+                .Heading { text, .. } => {
+                    let passage = tyto.Passage { kind: .Heading }
+                    passage.fill(text.slice(batch.text), mut inlines)
+                    passages.push(passage)
+                }
+                .Para { text, .. } => {
+                    let passage = tyto.Passage { kind: if quotes > 0 { .Quote } else { .Words }, mark: std.mem.take(mut mark), depth }
+                    passage.fill(text.slice(batch.text), mut inlines)
+                    passages.push(passage)
+                }
                 .Code { text, .. } | .Raw { text } | .Table { text, .. } => {
                     let code = std.text.from_utf8_lossy(text.slice(batch.text))
                     passages.push(tyto.Passage { kind: .Code, text: code.trim_end().clone(), mark: std.mem.take(mut mark), depth })
@@ -53,21 +67,28 @@ pub fn read_markdown(source: str) -> Vec<tyto.Passage> {
     passages
 }
 
-/// Text without its marks.
-priv fn plain(source: [u8], mut inlines: md.Inlines) -> str {
-    let out = std.bytes.Bytes.new()
-    inlines.parse(source) { piece =>
-        match piece {
-            .Text { text } | .Html { text } | .Autolink { text, .. } => out.push_bytes(text)
-            .Code { text } => {
-                out.push_str("`")
-                out.push_bytes(text)
-                out.push_str("`")
-            }
-            .Break { kind: .Hard } => out.push_str("\n")
-            .Break { kind: .Soft } => out.push_str(" ")
+/// Reads what is inside a passage into its `text`, and its `pieces` if they don't all look the same.
+priv fn Passage.fill(mut passage: tyto.Passage, source: [u8], mut inlines: md.Inlines) {
+    let pieces: Vec<tyto.Piece> = []
+    let strong: u64 = 0
+    inlines.parse(source) { part =>
+        let look: tyto.PieceLook = if strong > 0 { .Strong } else { .Plain }
+        match part {
+            .Text { text } | .Html { text } | .Autolink { text, .. } => add_piece(mut pieces, std.text.from_utf8_lossy(text), look)
+            .Code { text } => add_piece(mut pieces, std.text.from_utf8_lossy(text), .Code)
+            .Break { kind: .Hard } => add_piece(mut pieces, "\n", look)
+            .Break { kind: .Soft } => add_piece(mut pieces, " ", look)
+            .Open { tag: .Strong } => strong += 1
+            .Close { tag: .Strong } => strong -= 1
             .Open { .. } | .Close { .. } | .Link { .. } | .EndLink | .Image { .. } | .EndImage => {}
         }
     }
-    out.into_str_lossy()
+    for piece in pieces { passage.text.push(piece.text) }
+    if pieces.any({ piece => piece.look != .Plain }) { passage.pieces = pieces }
+}
+
+/// Adds text, to the last piece if that looks the same.
+pub fn add_piece(mut pieces: Vec<tyto.Piece>, text: str, look: tyto.PieceLook) {
+    let count = pieces.len()
+    if count > 0 && pieces[count - 1].look == look { pieces[count - 1].text.push(text) } else { pieces.push(tyto.Piece { text: text.clone(), look }) }
 }

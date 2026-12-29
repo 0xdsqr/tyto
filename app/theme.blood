@@ -9,6 +9,8 @@ pub struct Palette {
     /// The sidebars, and the main area between them.
     pub side: ui.Color
     pub main: ui.Color
+    /// What stands out from the main area, such as the box to write in.
+    pub raised: ui.Color
     /// Lines between areas and around things.
     pub line: ui.Color
     /// Behind a control that is pointed at, and behind one that is on.
@@ -18,6 +20,8 @@ pub struct Palette {
     pub quiet: ui.Color
     /// The purple of the owl, for what is chosen.
     pub accent: ui.Color
+    /// For what can't be undone.
+    pub danger: ui.Color
 }
 
 pub fn Theme.palette(theme: tyto.Theme) -> tyto.Palette {
@@ -25,22 +29,26 @@ pub fn Theme.palette(theme: tyto.Theme) -> tyto.Palette {
         .Dark => tyto.Palette {
             side: rgb(0x1a1715)
             main: rgb(0x211d1b)
+            raised: rgb(0x2a2522)
             line: rgb(0x38322e)
             hover: rgb(0x2b2623)
             on: rgb(0x37302c)
             text: rgb(0xece6e1)
             quiet: rgb(0xa89f98)
             accent: rgb(0xb8a2e3)
+            danger: rgb(0xe5877f)
         }
         .Light => tyto.Palette {
             side: rgb(0xf0eeec)
             main: rgb(0xfbfaf9)
+            raised: rgb(0xffffff)
             line: rgb(0xdedad6)
             hover: rgb(0xe7e4e1)
             on: rgb(0xdcd8d4)
             text: rgb(0x2b2624)
             quiet: rgb(0x6a625d)
             accent: rgb(0x7153b8)
+            danger: rgb(0xb8403a)
         }
     }
 }

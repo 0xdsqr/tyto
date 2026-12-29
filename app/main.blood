@@ -32,10 +32,24 @@ pub fn main() -> u8 {
             for order in move std.mem.take(mut app.chats.orders) { engine.send(move order) }
             engine.run()
             for news in move engine.take_news() { let _ = runner.send(mut app, ui.app.MAIN, .Chat(.Hear(move news)), tyto.update) }
-            runner.set_idle_wait_ms(if engine.is_answering() { ANSWER_WAIT_MS } else { IDLE_WAIT_MS })
+            if tyto.use_clipboard(mut app.chats, mut runner) is .Some(msg) { let _ = runner.send(mut app, ui.app.MAIN, msg, tyto.update) }
+            runner.set_idle_wait_ms(if engine.is_busy() { ANSWER_WAIT_MS } else { IDLE_WAIT_MS })
             if tyto.follow(mut reader, app.chats, mut runner) is .Some(msg) { let _ = runner.send(mut app, ui.app.MAIN, msg, tyto.update) }
         }
         disk.close(app)
         0
     }
+}
+
+/// Does what the chats want of the clipboard, and says what was read from it.
+priv fn use_clipboard(mut chats: tyto.Chats, mut runner: ui.app.Runner<ui.app.Main, tyto.Msg>) -> Option<tyto.Msg> needs { ui.WindowHost } {
+    let wish = std.mem.replace(mut chats.clipboard, .None)?
+    let read: Option<tyto.Msg> = .None
+    let _ = runner.with_window(ui.app.MAIN) { mut window =>
+        match wish {
+            .Write(text) => { let _ = window.clipboard_write(text) }
+            .Read => if window.clipboard_read() is .Some(text) { read = .Some(.Chat(.Paste(text))) }
+        }
+    }
+    move read
 }

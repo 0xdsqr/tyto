@@ -5,7 +5,7 @@ priv const CHAT: ui.Id = ui.key("window").child("panes").child("main").child("ch
 
 /// How wide the text of a chat gets.
 priv const COLUMN_W: f32 = 720.0
-priv const MESSAGE_BOX_H: f32 = 48.0
+priv const SIDE_PAD: f32 = 40.0
 
 /// How far each list is indented.
 priv const INDENT: f32 = 22.0
@@ -16,37 +16,55 @@ priv const TICK_GAP: f32 = 12.0
 priv const RAIL_FILL: f32 = 0.7
 
 /// The box in which a message is written.
-pub fn message_field() -> ui.Id { CHAT.child("write").child("box").child("message") }
+pub fn message_field() -> ui.Id { CHAT.child("write").child("composer").child("card").child("words").child("message") }
 
 /// What scrolls in a chat, and a message in it.
 pub fn conversation(chat: u64) -> ui.Id { CHAT.child("said").child("conversation ${chat}") }
 
 pub fn message_row(chat: u64, message: u64) -> ui.Id { conversation(chat).child("middle").child("column").index(message) }
 
-pub fn chat_page(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, look: tyto.Palette) {
+/// `width` is that of the main area.
+pub fn chat_page(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: tyto.Palette) {
     let open = chats.open
     if open.id == 0 { return }
-    let answering = chats.is_answering(open.id)
+    let empty = open.messages.is_empty()
+    let column_w = std.num.max(std.num.min(COLUMN_W, width - 2.0 * SIDE_PAD), 0.0)
     v.col("chat", ui.Box { h: .Fill }) { mut v =>
-        v.stack("said", ui.Box { h: .Fill }) { mut v =>
-            v.scroll("conversation ${open.id}", ui.Box { h: .Fill, pad: ui.Insets.xy(40.0, 12.0) }) { mut v =>
-                v.row("middle", ui.Box { justify: .Center }) { mut v =>
-                    v.col("column", ui.Box { max_w: COLUMN_W, gap: 18.0 }) { mut v =>
-                        for shown in open.messages { message(mut v, shown, look) }
-                        if answering { tyto.words(mut v, "working", "Working…", 13.0, ui.FACE_REGULAR, look.quiet) }
-                    }
-                }
+        if !empty { said(mut v, chats, column_w, look) }
+        // An empty chat has its box in the middle, a little above the centre.
+        let below = if empty { v.height() * 0.1 } else { 20.0 }
+        let area = ui.Box { h: if empty { .Fill } else { .Hug }, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: below } }
+        v.col("write", area) { mut v =>
+            if empty {
+                let words = v.style(ui.Style { font: ui.Font { line_height: 34.0, ..ui.Font.sized(26.0, ui.FACE_SEMIBOLD) }, color: .Some(look.text) })
+                v.text_box("welcome", "What are we working on?", .Hug, .Hug, words)
+                v.describe_heading()
+                v.spacer("gap", .Fill, .Fixed(16.0))
             }
-            rail(mut v, open, look)
-        }
-        v.col("write", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets { left: 40.0, top: 8.0, right: 40.0, bottom: 20.0 } }) { mut v =>
             if chats.unsaved is .Some(why) { v.text_box("unsaved", why, .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(look.quiet) })) }
-            message_box(mut v, chats.draft, answering, look)
+            tyto.composer(mut v, chats, column_w, empty, look)
         }
     }
 }
 
-priv fn message(mut v: ui.View<tyto.Msg>, shown: tyto.ShownMessage, look: tyto.Palette) {
+priv fn said(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, column_w: f32, look: tyto.Palette) {
+    let open = chats.open
+    let answering = chats.is_answering(open.id)
+    let fonts = tyto.rich_fonts(mut v)
+    v.stack("said", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("conversation ${open.id}", ui.Box { h: .Fill, pad: ui.Insets.xy(SIDE_PAD, 12.0) }) { mut v =>
+            v.row("middle", ui.Box { justify: .Center }) { mut v =>
+                v.col("column", ui.Box { max_w: COLUMN_W, gap: 18.0 }) { mut v =>
+                    for shown in open.messages { message(mut v, shown, column_w, fonts, look) }
+                    if answering { tyto.words(mut v, "working", "Working…", 13.0, ui.FACE_REGULAR, look.quiet) }
+                }
+            }
+        }
+        rail(mut v, open, look)
+    }
+}
+
+priv fn message(mut v: ui.View<tyto.Msg>, shown: tyto.ShownMessage, width: f32, fonts: tyto.RichFonts, look: tyto.Palette) {
     let text = shown.message.text
     match shown.message.author {
         .You => v.row_ix(shown.message.id, ui.Box { justify: .End }) { mut v =>
@@ -54,7 +72,7 @@ priv fn message(mut v: ui.View<tyto.Msg>, shown: tyto.ShownMessage, look: tyto.P
             v.col("bubble", ui.Box { style: bubble, w: .Hug, max_w: COLUMN_W * 0.8, pad: ui.Insets.xy(14.0, 10.0) }) { mut v => v.text("text", text, body(mut v, look.text)) }
         }
         .Agent => v.col_ix(shown.message.id, ui.Box { gap: 10.0 }) { mut v =>
-            for i in 0..shown.passages.len() { passage(mut v, i, shown.passages[i], look) }
+            for i in 0..shown.passages.len() { passage(mut v, i, shown.passages[i], width, fonts, look) }
         }
         .Command => note(mut v, shown.message.id, "terminal", text, look)
         .Tyto => note(mut v, shown.message.id, "info.circle", text, look)
@@ -69,7 +87,7 @@ priv fn note(mut v: ui.View<tyto.Msg>, id: u64, symbol: str, text: str, look: ty
     }
 }
 
-priv fn passage(mut v: ui.View<tyto.Msg>, at: u64, passage: tyto.Passage, look: tyto.Palette) {
+priv fn passage(mut v: ui.View<tyto.Msg>, at: u64, passage: tyto.Passage, width: f32, fonts: tyto.RichFonts, look: tyto.Palette) {
     let marked = passage.mark != ""
     // A mark stands in the indent of its own list.
     let steps = if marked { passage.depth - 1 } else { passage.depth }
@@ -77,10 +95,14 @@ priv fn passage(mut v: ui.View<tyto.Msg>, at: u64, passage: tyto.Passage, look: 
     v.row_ix(at, ui.Box { pad: ui.Insets { left: INDENT * steps.to_f32(), top: over, right: 0.0, bottom: 0.0 } }) { mut v =>
         if marked { v.text_box("mark", passage.mark, .Fixed(INDENT), .Hug, body(mut v, look.quiet)) }
         match passage.kind {
+            .Words if !passage.pieces.is_empty() => tyto.rich_text(mut v, passage, width - INDENT * passage.depth.to_f32(), fonts, look.text, look)
             .Words => v.text_box("text", passage.text, .Fill, .Hug, body(mut v, look.text))
             .Quote => {
                 tyto.line_v(mut v, "bar", look)
-                v.col("quote", ui.Box { pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text_box("text", passage.text, .Fill, .Hug, body(mut v, look.quiet)) }
+                v.col("quote", ui.Box { pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    if passage.pieces.is_empty() { v.text_box("text", passage.text, .Fill, .Hug, body(mut v, look.quiet)) }
+                    else { tyto.rich_text(mut v, passage, width - INDENT * passage.depth.to_f32() - 25.0, fonts, look.quiet, look) }
+                }
             }
             .Heading => {
                 tyto.words(mut v, "text", passage.text, 16.0, ui.FACE_SEMIBOLD, look.text)
@@ -100,31 +122,6 @@ priv fn passage(mut v: ui.View<tyto.Msg>, at: u64, passage: tyto.Passage, look: 
 
 priv fn body(mut v: ui.View<tyto.Msg>, color: ui.Color) -> ui.StyleId {
     v.style(ui.Style { font: ui.Font { line_height: 22.0, ..ui.Font.sized(14.0, ui.FACE_REGULAR) }, color: .Some(color) })
-}
-
-priv fn message_box(mut v: ui.View<tyto.Msg>, draft: ui.TextField, answering: bool, look: tyto.Palette) {
-    let frame = v.style(ui.Style { radius: 14.0, bg: .Some(look.side), border_w: 1.0, border: .Some(look.line) })
-    let inside = ui.Insets { left: 16.0, top: 0.0, right: 9.0, bottom: 0.0 }
-    v.row("box", ui.Box { style: frame, max_w: COLUMN_W, h: .Fixed(MESSAGE_BOX_H), align: .Center, gap: 8.0, pad: inside }) { mut v =>
-        let words = tyto.field_words(mut v, 14.0, ui.FACE_REGULAR, if draft.value == "" { look.quiet } else { look.text })
-        v.text_field("message", "Message Codex", draft, ui.FieldSpec { h: .Fill, style: words }, |move change| .Chat(.EditDraft(move change)))
-        v.on_key(.Enter, ui.Mods {}, .Chat(.Send))
-        if answering { round_button(mut v, "stop", "Stop", "stop.fill", look.text, look.main, .Chat(.Stop)) }
-        else if draft.value.trim() != "" { round_button(mut v, "send", "Send", "arrow.up", look.accent, look.main, .Chat(.Send)) }
-        else { round_button(mut v, "send", "Send", "arrow.up", look.on, look.quiet, .Chat(.Send)) }
-    }
-}
-
-priv fn round_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, ground: ui.Color, ink: ui.Color, move msg: tyto.Msg) {
-    v.stack(key, ui.Box { w: .Fixed(30.0), h: .Fixed(30.0) }) { mut v =>
-        let button = v.style(ui.Style { radius: 15.0, bg: .Some(ground), focus_for: v.scope_id().child("button") })
-        v.button_box("button", "", .Fill, .Fill, button, move msg)
-        v.describe_label(label)
-        v.col("symbol", ui.Box { h: .Fill, pad: ui.Insets.all(7.0) }) { mut v =>
-            v.decorative()
-            v.system_symbol("icon", symbol, 16.0, 13.0, ui.FACE_SEMIBOLD, .Color { color: ink })
-        }
-    }
 }
 
 /// A tick for each message of yours. The one being read is darker, and a click goes to one.

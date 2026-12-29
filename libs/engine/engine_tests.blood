@@ -4,8 +4,10 @@ namespace engine
 priv const STAND_IN: str = "#!/bin/sh
 echo 'Welcome to your shell'
 read -r line; echo '{\"id\":1,\"result\":{}}'
-read -r line; read -r line; echo '{\"id\":2,\"result\":{\"thread\":{\"id\":\"t1\"}}}'
-read -r line; echo '{\"id\":3,\"result\":{\"turn\":{\"id\":\"u1\"}}}'
+read -r line; read -r line; echo '{\"id\":2,\"result\":{\"config\":{}}}'
+read -r line; echo '{\"id\":3,\"result\":{\"data\":[{\"model\":\"owl\",\"displayName\":\"Owl\",\"isDefault\":true}]}}'
+read -r line; echo '{\"id\":4,\"result\":{\"thread\":{\"id\":\"t1\"}}}'
+read -r line; echo '{\"id\":5,\"result\":{\"turn\":{\"id\":\"u1\"}}}'
 echo '{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"t1\",\"itemId\":\"m\",\"delta\":\"Hi \"}}'
 echo '{\"method\":\"item/completed\",\"params\":{\"threadId\":\"t1\",\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"text\":\"Hi you\"}}}'
 echo '{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t1\",\"turn\":{\"id\":\"u1\",\"status\":\"completed\"}}}'
@@ -22,11 +24,17 @@ priv fn open_with(folder: str, script: str) -> Engine needs { std.sys.Fs, std.sy
     Engine.open(Place { shell, folder: folder.clone() })?
 }
 
-/// Runs the engine until no chat is answering, for ten seconds at most.
+/// Runs the engine until it has nothing to wait for, for ten seconds at most.
 priv fn finish(mut e: Engine) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
     for _ in 0..1000 {
+        run_for(mut e, 1)
+        if !e.is_busy() { return }
+    }
+}
+
+priv fn run_for(mut e: Engine, rounds: u64) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    for _ in 0..rounds {
         e.run()
-        if !e.is_answering() { return }
         std.sys.Clock.sleep(std.time.millis(10))
     }
 }
@@ -130,5 +138,62 @@ test "nobody else on the machine can read the chats" {
         open_with(folder, STAND_IN)?.close()
         assert std.sys.Fs.stat("${folder}/chats")?.mode.to_u32() % 0o1000 == 0o700
         assert std.sys.Fs.exists("${folder}/chats/tyto.db")?
+    }
+}
+
+test "Codex says what it can do before anything is said" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), STAND_IN)?
+        finish(mut e)
+        assert e.take_news()[1] == .Models { all: [Model { id: "owl", name: "Owl" }], usual: Choice { model: "owl" } }
+        e.close()
+    }
+}
+
+test "a new chat takes the choice of the one before, and a deleted one is gone for good" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), STAND_IN)?
+        e.send(.New)
+        e.send(.Rename { chat: 1, name: "One" })
+        e.send(.Choose { chat: 1, choice: Choice { model: "owl", level: "high" } })
+        e.send(.New)
+        e.send(.Say { chat: 2, text: "Hello" })
+        e.run()
+        e.send(.Delete(2))
+        // What Codex still says about it goes nowhere.
+        run_for(mut e, 30)
+        assert messages(mut e, 2).is_empty()
+        e.send(.New)
+        let kept = try e.store.kept()
+        let owl = Choice { model: "owl", level: "high" }
+        assert kept is .Ok(all) && all.chats == [Chat { id: 1, name: "One", choice: owl.clone() }, Chat { id: 3, choice: owl }]
+        assert kept is .Ok(all) && all.last_message == 0
+        e.close()
+    }
+}
+
+/// A file of chats as Tyto first wrote them.
+priv fn write_first_version(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw_trusted(path)?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("${STEPS[0]} INSERT INTO chat VALUES (4, 'Owls', 't4'); PRAGMA user_version = 1;")?
+}
+
+test "chats from the first version of the file are still there" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = "${std.r#test.TempDir.path(temp)}/old.db"
+        write_first_version(path)?
+        for _ in 0..2 {
+            let store = engine.Store.open(path)?
+            let kept = try store.kept()
+            assert kept is .Ok(all) && all.chats == [Chat { id: 4, name: "Owls", thread: "t4" }]
+            store.close()
+        }
     }
 }

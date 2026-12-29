@@ -3,13 +3,15 @@ namespace engine
 
 pub linear struct Store { priv db: bsqlite.Database }
 
-/// To change the tables later, count `user_version` up and bring older files up to date.
-priv const TABLES: str = "
-CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY, name TEXT NOT NULL, thread TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS message (id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS message_chat ON message (chat, id);
-PRAGMA user_version = 1;
-"
+/// What brings a file from each version to the next. `user_version` counts how many it has had, so to
+/// change the tables, add a step and leave the others as they are.
+const STEPS: [str; 2] = [
+    "CREATE TABLE chat (id INTEGER PRIMARY KEY, name TEXT NOT NULL, thread TEXT NOT NULL);
+     CREATE TABLE message (id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
+     CREATE INDEX message_chat ON message (chat, id);"
+    "ALTER TABLE chat ADD COLUMN model TEXT NOT NULL DEFAULT '';
+     ALTER TABLE chat ADD COLUMN level TEXT NOT NULL DEFAULT '';"
+]
 
 /// Opens the file at `path`, or makes it. Only one Tyto can have it open.
 pub fn Store.open(path: str) -> engine.Store needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -19,7 +21,7 @@ pub fn Store.open(path: str) -> engine.Store needs { std.sys.Fs } fails { bsqlit
     let _ = db.query("PRAGMA journal_mode = WAL")?
     // A power cut can lose the last messages, but it can't damage the file.
     let _ = db.exec("PRAGMA synchronous = NORMAL")?
-    let _ = db.exec(TABLES)?
+    bring_up_to_date(mut db)?
     engine.Store { db }
 }
 
@@ -27,8 +29,17 @@ pub fn Store.open(path: str) -> engine.Store needs { std.sys.Fs } fails { bsqlit
 pub fn Store.in_memory() -> engine.Store needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open_memory_rw()?
     errdefer bsqlite.Database.close(move db)
-    let _ = db.exec(TABLES)?
+    bring_up_to_date(mut db)?
     engine.Store { db }
+}
+
+priv fn bring_up_to_date(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let version = db.query("PRAGMA user_version")?
+    for step in number(version.rows[0], 0)..STEPS.len() {
+        db.transaction() { mut db =>
+            let _ = db.exec("${STEPS[step]} PRAGMA user_version = ${step + 1};")?
+        }?
+    }
 }
 
 pub fn Store.close(move s: engine.Store) needs { std.sys.Fs } {
@@ -45,13 +56,25 @@ pub struct Kept {
 }
 
 pub fn Store.kept(mut s: engine.Store) -> engine.Kept needs { std.sys.Fs } fails { bsqlite.Error } {
-    let chats = [engine.Chat { id: number(row, 0), name: text(row, 1), thread: text(row, 2) } for row in s.db.query("SELECT id, name, thread FROM chat ORDER BY id")?.rows]
+    let chats = [
+        engine.Chat { id: number(row, 0), name: text(row, 1), thread: text(row, 2), choice: engine.Choice { model: text(row, 3), level: text(row, 4) } }
+        for row in s.db.query("SELECT id, name, thread, model, level FROM chat ORDER BY id")?.rows
+    ]
     let last = s.db.query("SELECT max(id) FROM message")?
     engine.Kept { chats, last_message: if last.rows.is_empty() { 0 } else { number(last.rows[0], 0) } }
 }
 
 pub fn Store.save_chat(mut s: engine.Store, chat: engine.Chat) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = s.db.exec_params("INSERT OR REPLACE INTO chat VALUES (?, ?, ?)", [.Int(chat.id.to_i64()), .text(chat.name), .text(chat.thread)])?
+    let row: [bsqlite.OwnedVal] = [.Int(chat.id.to_i64()), .text(chat.name), .text(chat.thread), .text(chat.choice.model), .text(chat.choice.level)]
+    let _ = s.db.exec_params("INSERT OR REPLACE INTO chat (id, name, thread, model, level) VALUES (?, ?, ?, ?, ?)", row)?
+}
+
+/// Deletes a chat with everything that was said in it.
+pub fn Store.delete_chat(mut s: engine.Store, chat: u64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    s.db.transaction() { mut db =>
+        let _ = db.exec_params("DELETE FROM message WHERE chat = ?", [.Int(chat.to_i64())])?
+        let _ = db.exec_params("DELETE FROM chat WHERE id = ?", [.Int(chat.to_i64())])?
+    }?
 }
 
 /// What was said in a chat, in order.

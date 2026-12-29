@@ -40,7 +40,10 @@ pub fn Window.drag(mut w: Window, from: f32, to: f32) {
 
 pub fn Window.click(mut w: Window, id: ui.Id) {
     let .Some(rect) = w.scene.rect_of(id) else { return }
-    let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+    w.click_at(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+}
+
+pub fn Window.click_at(mut w: Window, x: f32, y: f32) {
     w.input(.Move { x, y })
     w.input(.Down { x, y })
     w.input(.Up { x, y })
@@ -111,7 +114,7 @@ test "each titlebar button opens and closes its sidebar" {
     window.click(in_titlebar("right"))
     assert window.width_of("right") == 248.0
     assert window.width_of("left") == 248.0
-    window.click(in_titlebar("left"))
+    window.click(in_titlebar("chats").child("left"))
     assert window.width_of("left") == 0.0
     window.click(in_titlebar("right"))
     assert window.width_of("right") == 0.0

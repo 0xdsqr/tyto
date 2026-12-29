@@ -27,6 +27,13 @@ pub struct Codex {
     priv last_request: u64 = 0
     priv ready: bool = false
     priv talks: Vec<Talk> = []
+    priv models: Vec<engine.Model> = []
+    /// What the user's own settings for Codex say.
+    priv usual: engine.Choice = engine.Choice {}
+    /// Codex's own first choice, for when the user's settings have none.
+    priv first: str = ""
+    /// How many of the two answers, the settings and the models, are still to come.
+    priv unanswered: u64 = 0
 }
 
 @derive(Eq, Show)
@@ -41,6 +48,8 @@ pub enum CodexEvent {
     /// Codex no longer has the thread, and goes on in a new one.
     Forgot { chat: u64 }
     Ended { chat: u64, how: Ending }
+    /// What can answer, and what does when a chat didn't choose.
+    Models { all: Vec<engine.Model>, usual: engine.Choice }
 }
 
 @derive(Eq, Show)
@@ -50,6 +59,8 @@ pub enum Ending { Done, Stopped, Failed(str) }
 @derive(Copy, Eq)
 priv enum Request {
     Initialize
+    ReadConfig
+    ListModels
     OpenThread { chat: u64 }
     StartTurn { chat: u64 }
     StopTurn
@@ -62,6 +73,7 @@ priv struct Talk {
     turn: Turn = .None
     /// What to say as soon as the thread is open.
     waiting: Option<str> = .None
+    choice: engine.Choice = engine.Choice {}
 }
 
 /// Whether this process knows the thread of a chat.
@@ -94,12 +106,13 @@ priv fn Codex.initialize(mut c: Codex) {
 }
 
 /// Says something in a chat that is not busy. `thread` is Codex's id for it, or "" for a new one.
-pub fn Codex.say(mut c: Codex, chat: u64, thread: str, text: str) {
+pub fn Codex.say(mut c: Codex, chat: u64, thread: str, choice: engine.Choice, text: str) {
     let at = c.find(chat) ?? {
         c.talks.push(Talk { chat, thread: thread.clone() })
         c.talks.len() - 1
     }
     c.talks[at].waiting = .Some(text.clone())
+    c.talks[at].choice = choice.clone()
     c.talks[at].turn = .Starting { stop: false }
     c.advance(at)
 }
@@ -158,7 +171,7 @@ priv fn Codex.find_thread(c: Codex, params: std.json.DocNode) -> Option<u64> {
 /// Takes the next step to say what is waiting.
 priv fn Codex.advance(mut c: Codex, at: u64) {
     if !c.ready || c.talks[at].waiting is .None { return }
-    let (chat, thread, folder) = (c.talks[at].chat, c.talks[at].thread.clone(), c.folder.clone())
+    let (chat, thread, folder, choice) = (c.talks[at].chat, c.talks[at].thread.clone(), c.folder.clone(), c.talks[at].choice.clone())
     match c.talks[at].link {
         .Opening => {}
         .Closed => {
@@ -182,6 +195,8 @@ priv fn Codex.advance(mut c: Codex, at: u64) {
                     w.field_str("text", text)
                     w.end_object()
                 }
+                if choice.model != "" { w.field_str("model", choice.model) }
+                if choice.level != "" { w.field_str("effort", choice.level) }
                 // Tyto can't ask for permission yet, so Codex only gets what needs none.
                 w.field_str("approvalPolicy", "never")
                 w.field_object("sandboxPolicy") { mut w => w.field_str("type", "readOnly") }
@@ -261,7 +276,25 @@ priv fn Codex.answered(mut c: Codex, about: Request, result: std.json.DocNode) {
         .Initialize => {
             c.write() { mut w => w.field_str("method", "initialized") }
             c.ready = true
+            let folder = c.folder.clone()
+            c.request(.ReadConfig, "config/read") { mut w => w.field_str("cwd", folder) }
+            c.models.clear()
+            c.unanswered = 2
+            c.list_models("")
             for at in 0..c.talks.len() { c.advance(at) }
+        }
+        .ReadConfig => {
+            if result.get("config") is .Some(config) { c.usual = engine.Choice { model: text_at(config, "model"), level: text_at(config, "model_reasoning_effort") } }
+            c.tell_models()
+        }
+        .ListModels => {
+            if result.get("data") is .Some(models) {
+                for i in 0..models.len() {
+                    if models.at(i) is .Some(node) { c.add_model(node) }
+                }
+            }
+            let next = text_at(result, "nextCursor")
+            if next == "" { c.tell_models() } else { c.list_models(next) }
         }
         .OpenThread { chat } => {
             let at = c.find(chat) ?? return
@@ -280,8 +313,11 @@ priv fn Codex.answered(mut c: Codex, about: Request, result: std.json.DocNode) {
 
 priv fn Codex.refused(mut c: Codex, about: Request, why: str) {
     match about {
-        .Initialize => for at in 0..c.talks.len() {
-            if c.talks[at].turn != .None { c.end(at, .Failed(why.clone())) }
+        .Initialize => {
+            for at in 0..c.talks.len() {
+                if c.talks[at].turn != .None { c.end(at, .Failed(why.clone())) }
+            }
+            c.events.push(.Models { all: [], usual: engine.Choice {} })
         }
         .OpenThread { chat } => {
             let at = c.find(chat) ?? return
@@ -292,9 +328,43 @@ priv fn Codex.refused(mut c: Codex, about: Request, why: str) {
             c.advance(at)
         }
         .StartTurn { chat } => if c.find(chat) is .Some(at) { c.end(at, .Failed(why.clone())) }
-        // It was over already.
+        // Codex works without them.
+        .ReadConfig | .ListModels => c.tell_models()
+        // The turn was over already.
         .StopTurn => {}
     }
+}
+
+/// Asks for the models after `cursor`, where Codex stopped the last time.
+priv fn Codex.list_models(mut c: Codex, cursor: str) {
+    c.request(.ListModels, "model/list") { mut w =>
+        if cursor != "" { w.field_str("cursor", cursor) }
+    }
+}
+
+priv fn Codex.add_model(mut c: Codex, node: std.json.DocNode) {
+    if flag_at(node, "hidden") { return }
+    let model = engine.Model { id: text_at(node, "model"), name: text_at(node, "displayName"), about: text_at(node, "description"), usual: text_at(node, "defaultReasoningEffort") }
+    if node.get("supportedReasoningEfforts") is .Some(levels) {
+        for i in 0..levels.len() {
+            if levels.at(i) is .Some(level) { model.levels.push(engine.Level { id: text_at(level, "reasoningEffort"), about: text_at(level, "description") }) }
+        }
+    }
+    if flag_at(node, "isDefault") { c.first = model.id.clone() }
+    c.models.push(model)
+}
+
+/// Tells which models there are, once both answers came or were refused. They can come in any order.
+priv fn Codex.tell_models(mut c: Codex) {
+    if c.unanswered > 0 { c.unanswered -= 1 }
+    if c.unanswered > 0 { return }
+    // The user's settings go before Codex's own.
+    let usual = c.usual.clone()
+    if usual.model == "" { usual.model = c.first.clone() }
+    if usual.level == "" {
+        if c.models.find({ model => model.id == usual.model }) is .Some(model) { usual.level = model.usual.clone() }
+    }
+    c.events.push(.Models { all: c.models.clone(), usual })
 }
 
 /// A turn has its id. Both the reply and a notification say so, in either order.
@@ -334,6 +404,10 @@ priv fn failure(error: std.json.DocNode) -> str {
 
 priv fn text_at(node: std.json.DocNode, key: str) -> str {
     if node.get(key) is .Some(value) { value.as_str() ?? "" } else { "" }
+}
+
+priv fn flag_at(node: std.json.DocNode, key: str) -> bool {
+    if node.get(key) is .Some(value) { value.as_bool() ?? false } else { false }
 }
 
 /// A command without the shell that Codex runs it in, as in `/bin/zsh -lc 'ls -a'`.

@@ -20,9 +20,9 @@ priv fn happened(mut c: Codex) -> Vec<CodexEvent> { std.mem.take(mut c.events) }
 priv fn in_turn() -> Codex {
     let c = Codex.new("/work")
     reply(mut c, 1, "{}")
-    c.say(7, "", "hello")
-    reply(mut c, 2, "{\"thread\":{\"id\":\"t1\"}}")
-    reply(mut c, 3, "{\"turn\":{\"id\":\"u1\"}}")
+    c.say(7, "", Choice {}, "hello")
+    reply(mut c, 4, "{\"thread\":{\"id\":\"t1\"}}")
+    reply(mut c, 5, "{\"turn\":{\"id\":\"u1\"}}")
     let _ = written(mut c)
     let _ = happened(mut c)
     c
@@ -30,15 +30,16 @@ priv fn in_turn() -> Codex {
 
 test "what is said waits until Codex is ready and has a thread" {
     let c = Codex.new("/work")
-    c.say(7, "", "hello")
+    c.say(7, "", Choice {}, "hello")
     let first = written(mut c)
     assert first.len() == 1 && first[0].contains("\"method\":\"initialize\"")
     reply(mut c, 1, "{}")
     let second = written(mut c)
-    assert second.len() == 2
+    assert second.len() == 4
     assert second[0] == "{\"method\":\"initialized\"}"
-    assert second[1].contains("thread/start") && second[1].contains("\"cwd\":\"/work\"")
-    reply(mut c, 2, "{\"thread\":{\"id\":\"t1\"}}")
+    assert second[1].contains("config/read") && second[2].contains("model/list")
+    assert second[3].contains("thread/start") && second[3].contains("\"cwd\":\"/work\"")
+    reply(mut c, 4, "{\"thread\":{\"id\":\"t1\"}}")
     let third = written(mut c)
     assert third.len() == 1
     assert third[0].contains("turn/start") && third[0].contains("\"text\":\"hello\"")
@@ -86,8 +87,8 @@ test "stopping interrupts the turn" {
 test "stopping a turn without an id waits for it" {
     let c = Codex.new("/work")
     reply(mut c, 1, "{}")
-    c.say(7, "", "hello")
-    reply(mut c, 2, "{\"thread\":{\"id\":\"t1\"}}")
+    c.say(7, "", Choice {}, "hello")
+    reply(mut c, 4, "{\"thread\":{\"id\":\"t1\"}}")
     let _ = written(mut c)
     c.stop(7)
     assert written(mut c).is_empty()
@@ -98,28 +99,28 @@ test "stopping a turn without an id waits for it" {
 
 test "stopping before Codex was told says nothing to it" {
     let c = Codex.new("/work")
-    c.say(7, "", "hello")
+    c.say(7, "", Choice {}, "hello")
     c.stop(7)
     let _ = written(mut c)
     reply(mut c, 1, "{}")
-    assert written(mut c) == ["{\"method\":\"initialized\"}"]
+    assert !written(mut c).any({ line => line.contains("thread/") })
     assert happened(mut c) == [.Ended { chat: 7, how: .Stopped }]
 }
 
 test "a kept chat goes on in its thread" {
     let c = Codex.new("/work")
     reply(mut c, 1, "{}")
-    c.say(7, "t0", "hello")
+    c.say(7, "t0", Choice {}, "hello")
     let lines = written(mut c)
-    assert lines[2].contains("thread/resume") && lines[2].contains("\"threadId\":\"t0\"")
+    assert lines[lines.len() - 1].contains("thread/resume") && lines[lines.len() - 1].contains("\"threadId\":\"t0\"")
 }
 
 test "a thread that Codex forgot is started anew" {
     let c = Codex.new("/work")
     reply(mut c, 1, "{}")
-    c.say(7, "t0", "hello")
+    c.say(7, "t0", Choice {}, "hello")
     let _ = written(mut c)
-    c.feed("{\"id\":2,\"error\":{\"code\":1,\"message\":\"no such thread\"}}\n")
+    c.feed("{\"id\":4,\"error\":{\"code\":1,\"message\":\"no such thread\"}}\n")
     let lines = written(mut c)
     assert lines.len() == 1 && lines[0].contains("thread/start")
     assert happened(mut c) == [.Forgot { chat: 7 }]
@@ -145,8 +146,58 @@ test "when Codex dies its turns fail, and the next message starts over in the sa
     let c = in_turn()
     c.gone("It broke")
     assert happened(mut c) == [.Ended { chat: 7, how: .Failed("It broke") }]
-    c.say(7, "t1", "again")
-    reply(mut c, 4, "{}")
+    c.say(7, "t1", Choice {}, "again")
+    reply(mut c, 6, "{}")
     let lines = written(mut c)
-    assert lines.len() == 3 && lines[2].contains("thread/resume") && lines[2].contains("\"threadId\":\"t1\"")
+    assert lines[lines.len() - 1].contains("thread/resume") && lines[lines.len() - 1].contains("\"threadId\":\"t1\"")
+}
+
+test "the models come in pages, and the user's settings for Codex say which is usual" {
+    let c = Codex.new("/work")
+    reply(mut c, 1, "{}")
+    reply(mut c, 2, "{\"config\":{\"model\":\"owl\",\"model_reasoning_effort\":\"high\"}}")
+    reply(mut c, 3, "{\"data\":[{\"model\":\"wren\",\"displayName\":\"Wren\",\"isDefault\":true,\"defaultReasoningEffort\":\"low\"},{\"model\":\"old\",\"hidden\":true}],\"nextCursor\":\"n\"}")
+    assert happened(mut c).is_empty()
+    let lines = written(mut c)
+    assert lines[lines.len() - 1].contains("\"cursor\":\"n\"")
+    reply(mut c, 4, "{\"data\":[{\"model\":\"owl\",\"displayName\":\"Owl\",\"description\":\"Sees at night\",\"supportedReasoningEfforts\":[{\"reasoningEffort\":\"high\",\"description\":\"Slow\"}],\"defaultReasoningEffort\":\"low\"}],\"nextCursor\":null}")
+    let owl = Model { id: "owl", name: "Owl", about: "Sees at night", levels: [Level { id: "high", about: "Slow" }], usual: "low" }
+    assert happened(mut c) == [.Models { all: [Model { id: "wren", name: "Wren", usual: "low" }, owl], usual: Choice { model: "owl", level: "high" } }]
+}
+
+test "without settings Codex's own default is the usual one" {
+    let c = Codex.new("/work")
+    reply(mut c, 1, "{}")
+    reply(mut c, 2, "{\"config\":{\"model\":null}}")
+    reply(mut c, 3, "{\"data\":[{\"model\":\"wren\",\"displayName\":\"Wren\",\"isDefault\":true,\"defaultReasoningEffort\":\"low\"}]}")
+    assert happened(mut c) == [.Models { all: [Model { id: "wren", name: "Wren", usual: "low" }], usual: Choice { model: "wren", level: "low" } }]
+}
+
+test "the settings may come after the models, and either may be refused" {
+    let wren = Model { id: "wren", name: "Wren", usual: "low" }
+    let list = "{\"data\":[{\"model\":\"wren\",\"displayName\":\"Wren\",\"isDefault\":true,\"defaultReasoningEffort\":\"low\"}]}"
+    let c = Codex.new("/work")
+    reply(mut c, 1, "{}")
+    reply(mut c, 3, list)
+    assert happened(mut c).is_empty()
+    reply(mut c, 2, "{\"config\":{\"model\":\"owl\",\"model_reasoning_effort\":\"high\"}}")
+    assert happened(mut c) == [.Models { all: [wren.clone()], usual: Choice { model: "owl", level: "high" } }]
+    let d = Codex.new("/work")
+    reply(mut d, 1, "{}")
+    d.feed("{\"id\":2,\"error\":{\"code\":1,\"message\":\"no\"}}\n")
+    reply(mut d, 3, list)
+    assert happened(mut d) == [.Models { all: [wren], usual: Choice { model: "wren", level: "low" } }]
+    let e = Codex.new("/work")
+    e.feed("{\"id\":1,\"error\":{\"code\":1,\"message\":\"no\"}}\n")
+    assert happened(mut e) == [.Models { all: [], usual: Choice {} }]
+}
+
+test "a turn says what the chat chose" {
+    let c = Codex.new("/work")
+    reply(mut c, 1, "{}")
+    c.say(7, "", Choice { model: "owl", level: "high" }, "hello")
+    reply(mut c, 4, "{\"thread\":{\"id\":\"t1\"}}")
+    let lines = written(mut c)
+    let turn = lines[lines.len() - 1]
+    assert turn.contains("\"model\":\"owl\"") && turn.contains("\"effort\":\"high\"")
 }

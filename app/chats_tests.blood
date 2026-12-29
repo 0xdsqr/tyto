@@ -34,7 +34,7 @@ test "sending empties the box and tells the engine" {
     chats.draft.set("Hello")
     tell(mut chats, .Send)
     assert chats.orders == [.Say { chat: 2, text: "Hello" }]
-    assert chats.draft.value == ""
+    assert chats.draft.text() == ""
     tell(mut chats, .Send)
     assert chats.orders.len() == 1
 }
@@ -44,7 +44,7 @@ test "a message waits in the box while an answer is coming" {
     chats.draft.set("Hello")
     tell(mut chats, .Send)
     assert chats.orders.is_empty()
-    assert chats.draft.value == "Hello"
+    assert chats.draft.text() == "Hello"
 }
 
 test "opening another chat keeps the name that is being typed" {
@@ -63,4 +63,31 @@ test "escape leaves the name as it was" {
     tell(mut chats, .CancelName)
     assert chats.renaming == .None
     assert chats.orders.is_empty()
+}
+
+test "a model that can't think that long gets its own usual level" {
+    let chats = two_chats(.Quiet)
+    let levels: Vec<engine.Level> = [engine.Level { id: "low" }]
+    hear(mut chats, .Models { all: [engine.Model { id: "wren", name: "Wren", levels, usual: "low" }], usual: engine.Choice { model: "owl", level: "ultra" } })
+    assert chats.choice() == engine.Choice { model: "owl", level: "ultra" }
+    tell(mut chats, .ChooseModel("wren"))
+    assert chats.orders == [.Choose { chat: 2, choice: engine.Choice { model: "wren", level: "low" } }]
+}
+
+test "deleting the open chat opens another, and an empty one goes at once" {
+    let chats = two_chats(.Quiet)
+    hear(mut chats, .Chats([engine.Chat { id: 1, name: "Owls" }, engine.Chat { id: 2 }]))
+    tell(mut chats, .Delete(2))
+    assert chats.orders == [.Delete(2), .OpenLast]
+}
+
+test "copying and cutting ask for the clipboard" {
+    let chats = two_chats(.Quiet)
+    chats.draft.set("Hello you")
+    chats.draft.apply(.Select { anchor: 0, caret: 6 })
+    tell(mut chats, .EditDraft(.Cut))
+    assert chats.clipboard == .Some(.Write("Hello "))
+    assert chats.draft.text() == "you"
+    tell(mut chats, .Paste("Not "))
+    assert chats.draft.text() == "Not you"
 }

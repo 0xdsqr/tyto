@@ -29,6 +29,10 @@ priv fn settle(mut w: Window, mut reader: Reader) {
 
 priv fn row(chat: u64) -> ui.Id { ui.key("window").child("panes").child("left").child("chats").index(chat) }
 
+priv fn card() -> ui.Id { ui.key("window").child("panes").child("main").child("chat").child("write").child("composer").child("card") }
+
+priv fn type_in(mut w: Window, text: str) { w.input(.Commit { text: text.clone() }) }
+
 test "a click opens a chat, and a double click renames it" {
     let window = window(.Quiet)
     window.click(row(1))
@@ -53,7 +57,7 @@ test "return sends what was typed" {
 
 test "the button stops an answer" {
     let window = window(.Answering)
-    window.click(ui.key("window").child("panes").child("main").child("chat").child("write").child("box").child("stop"))
+    window.click(card().child("tools").child("stop"))
     assert window.app.chats.orders == [.Stop(2)]
 }
 
@@ -82,4 +86,98 @@ test "a tick goes to its message" {
     assert window.app.chats.open.reading == .Some(13)
     let (pane, message) = (window.scene.rect_of(conversation(2)), window.scene.rect_of(message_row(2, 13)))
     assert pane is .Some(pane) && message is .Some(message) && (message.y - pane.y - 12.0).abs() < 1.0
+}
+
+test "shift and return start a new line, and return sends all of them" {
+    let window = window(.Quiet)
+    window.click(message_field())
+    assert window.app.chats.draft.focused
+    type_in(mut window, "One")
+    window.input(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+    type_in(mut window, "two")
+    window.input(.Key { key: .Backspace, mods: ui.Mods {} })
+    window.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert window.app.chats.orders == [.Say { chat: 2, text: "One\ntw" }]
+    assert window.app.chats.draft.is_blank()
+}
+
+test "clicking elsewhere keeps the new name, and clicking in it goes on" {
+    let window = window(.Quiet)
+    window.click(row(1))
+    window.click(row(1))
+    window.click(name_field(1))
+    assert window.app.chats.renaming == .Some(1)
+    window.click_at(700.0, 200.0)
+    assert window.app.chats.renaming == .None
+    assert window.app.chats.orders[window.app.chats.orders.len() - 1] == .Rename { chat: 1, name: "Owls" }
+}
+
+test "the trash asks before it deletes, also when it is double clicked" {
+    let window = window(.Quiet)
+    let trash = row(1).child("end").child("trash")
+    assert window.scene.rect_of(trash) is .None
+    window.click(row(1))
+    let .Some(at) = window.scene.rect_of(trash) else { return }
+    for _ in 0..2 {
+        window.click_at(at.x + 4.0, at.y + 4.0)
+        assert window.app.chats.deleting == .Some(1)
+    }
+    window.click(trash)
+    assert window.app.chats.orders == [.Open(1), .Delete(1)]
+}
+
+test "leaving the trash keeps the chat" {
+    let window = window(.Quiet)
+    let trash = row(1).child("end").child("trash")
+    window.click(row(1))
+    window.click(trash)
+    window.input(.Move { x: 700.0, y: 200.0 })
+    assert window.app.chats.deleting == .None
+}
+
+test "a model and how long it thinks are chosen from their lists" {
+    let window = window(.Quiet)
+    let owl = engine.Model { id: "owl", name: "Owl", levels: [engine.Level { id: "low" }, engine.Level { id: "high" }], usual: "low" }
+    let wren = engine.Model { id: "wren", name: "Wren", levels: [engine.Level { id: "low" }], usual: "low" }
+    window.app.chats.models = [owl, wren]
+    window.app.chats.usual = engine.Choice { model: "owl", level: "low" }
+    window.redraw()
+    let panel = ui.key("window").child("panes").child("main").child("chat").child("write").child("composer").child("list").child("panel")
+    window.click(card().child("tools").child("level"))
+    assert window.app.chats.picker == .Some(.Level)
+    window.click(panel.child("high"))
+    assert window.app.chats.picker == .None
+    assert window.app.chats.orders == [.Choose { chat: 2, choice: engine.Choice { model: "owl", level: "high" } }]
+    window.click(card().child("tools").child("model"))
+    window.input(.Key { key: .Escape, mods: ui.Mods {} })
+    assert window.app.chats.picker == .None
+    window.click(card().child("tools").child("model"))
+    window.click_at(700.0, 100.0)
+    assert window.app.chats.picker == .None
+    assert window.app.chats.orders.len() == 1
+}
+
+test "after a rename the box to write in has the keys, and shortcuts still work there" {
+    let window = window(.Quiet)
+    window.click(row(1))
+    window.click(row(1))
+    window.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert window.app.chats.draft.focused
+    type_in(mut window, "Hi")
+    assert window.app.chats.draft.text() == "Hi"
+    window.press('b', CMD)
+    assert window.width_of("left") == 0.0
+    assert window.app.chats.draft.text() == "Hi"
+}
+
+test "what an input method composes shows, and is not sent by its return" {
+    let window = window(.Quiet)
+    window.click(message_field())
+    window.input(.Preedit { text: "ka", cursor_start: 2, cursor_end: 2 })
+    assert window.app.chats.draft.marked == "ka"
+    window.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert window.app.chats.orders.is_empty()
+    type_in(mut window, "か")
+    assert window.app.chats.draft.text() == "か"
+    assert window.app.chats.draft.marked == ""
 }

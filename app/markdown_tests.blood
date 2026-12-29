@@ -1,7 +1,17 @@
 namespace tyto
 
-test "marks go and code keeps its backticks" {
-    assert read_markdown("Some **bold**, *soft* and `code` [here](https://example.com)\nand on") == [Passage { text: "Some bold, soft and `code` here and on" }]
+test "marks go, and bold words and code are pieces of their own" {
+    assert read_markdown("Some **bold**, *soft* and `code` [here](https://example.com)\nand on") == [Passage {
+        text: "Some bold, soft and code here and on"
+        pieces: [
+            Piece { text: "Some " }
+            Piece { text: "bold", look: .Strong }
+            Piece { text: ", soft and " }
+            Piece { text: "code", look: .Code }
+            Piece { text: " here and on" }
+        ]
+    }]
+    assert read_markdown("Only *soft*")[0].pieces.is_empty()
 }
 
 test "lists keep their marks and depth" {

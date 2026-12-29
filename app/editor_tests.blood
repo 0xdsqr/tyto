@@ -1,0 +1,111 @@
+namespace tyto
+
+/// Every letter is ten wide.
+priv fn wrap(text: str, width: f32) -> Vec<EditorLine> { wrap_text(text, width) { piece => piece.len().to_f32() * 10.0 } }
+
+priv fn shown(text: str, width: f32) -> Vec<str> { [text[line.start..line.end].clone() for line in wrap(text, width)] }
+
+priv fn editor(text: str) -> Editor {
+    let e = Editor {}
+    e.set(text)
+    e
+}
+
+/// Presses a key in lines ten letters wide.
+priv fn press(mut e: Editor, key: ui.KeyIn, mods: ui.Mods) {
+    if e.press(wrap(e.text(), 100.0), key, mods) is .Some(change) { e.apply(change) }
+}
+
+priv fn letters(mut e: Editor, text: str) {
+    for letter in text.chars() { e.insert(std.text.from_scalar(letter)) }
+}
+
+test "text wraps between words, and a word that is too long is cut" {
+    assert shown("one two three", 80.0) == ["one two ", "three"]
+    assert shown("abcdefghijkl", 50.0) == ["abcde", "fghij", "kl"]
+    assert shown("a\n\nb\n", 50.0) == ["a", "", "b", ""]
+    assert shown("", 50.0) == [""]
+}
+
+test "where a line was wrapped, the caret stands on the next one" {
+    let lines = wrap("one two three", 80.0)
+    assert line_of(lines, 8) == 1
+    assert lines[1].x_of(8) == 0.0
+    assert lines[0].stops[lines[0].stops.len() - 1].0 == 7
+}
+
+test "letters that belong together are one stop" {
+    let lines = wrap("e\u{301}a", 500.0)
+    assert [stop.0 for stop in lines[0].stops] == [0, 3, 4]
+}
+
+test "up and down keep to their column" {
+    let e = editor("longer line\nab\nanother one")
+    e.apply(.Select { anchor: 8, caret: 8 })
+    let lines = wrap(e.text(), 1000.0)
+    for _ in 0..2 { if e.press(lines, .Down, ui.Mods {}) is .Some(change) { e.apply(change) } }
+    assert e.selection.caret == "longer line\nab\n".len() + 8
+}
+
+test "up from the first line goes to the start, and down from the last to the end" {
+    let e = editor("abc")
+    e.apply(.Select { anchor: 1, caret: 1 })
+    press(mut e, .Up, ui.Mods {})
+    assert e.selection.caret == 0
+    press(mut e, .Down, ui.Mods {})
+    assert e.selection.caret == 3
+}
+
+test "typing replaces what is selected" {
+    let e = editor("one two")
+    e.apply(.Select { anchor: 4, caret: 7 })
+    e.insert("2")
+    assert e.text() == "one 2"
+}
+
+test "undo takes a word at a time, and redo brings it back" {
+    let e = Editor {}
+    letters(mut e, "one two")
+    e.apply(.Undo)
+    assert e.text() == "one "
+    e.apply(.Undo)
+    e.apply(.Undo)
+    assert e.text() == ""
+    e.apply(.Redo)
+    e.apply(.Redo)
+    e.apply(.Redo)
+    assert e.text() == "one two"
+}
+
+test "backspace takes a whole letter, and with option a word" {
+    let e = editor("one tw\u{e9}")
+    press(mut e, .Backspace, ui.Mods {})
+    assert e.text() == "one tw"
+    press(mut e, .Backspace, ui.Mods { opt: true })
+    assert e.text() == "one "
+}
+
+test "a double click takes the word, and a third the line" {
+    let e = editor("one two\nthree")
+    let lines = wrap(e.text(), 1000.0)
+    e.apply(e.press_at(lines, 0, 50.0, 2, false))
+    assert e.selected() == "two"
+    e.apply(e.press_at(lines, 0, 50.0, 3, false))
+    assert e.selected() == "one two"
+}
+
+test "what is pasted has plain line ends" {
+    let e = Editor {}
+    e.insert("a\r\nb\rc")
+    assert e.text() == "a\nb\nc"
+}
+
+test "what is composed shows at the caret until it is done" {
+    let e = editor("ab")
+    e.apply(.Select { anchor: 1, caret: 1 })
+    e.apply(.Mark("´"))
+    let (text, caret) = e.shown()
+    assert text == "a´b" && caret == 3
+    e.insert("é")
+    assert e.text() == "aéb" && e.marked == ""
+}

@@ -6,14 +6,33 @@ pub struct Chats {
     /// The newest last.
     pub all: Vec<engine.Chat> = []
     pub open: tyto.OpenChat = tyto.OpenChat {}
-    pub draft: ui.TextField = ui.TextField {}
+    pub draft: tyto.Editor = tyto.Editor {}
     /// The chat whose name is being changed, and the new name.
     pub renaming: Option<u64> = .None
     pub name: ui.TextField = ui.TextField {}
+    /// The chat whose trash was clicked once. The second click deletes it.
+    pub deleting: Option<u64> = .None
+    /// What can answer, and what does in a chat that didn't choose.
+    pub models: Vec<engine.Model> = []
+    pub usual: engine.Choice = engine.Choice {}
+    /// The list that is open over the box to write in.
+    pub picker: Option<tyto.Picker> = .None
     /// Why chats aren't being saved.
     pub unsaved: Option<str> = .None
     /// What the engine is to do, which `main` hands over.
     pub orders: Vec<engine.Order> = []
+    /// What to do with the clipboard, which only `main` can reach.
+    pub clipboard: Option<tyto.ClipboardWish> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Picker { Model, Level }
+
+@derive(Eq, Show)
+pub enum ClipboardWish {
+    Write(str)
+    /// Reads it, for `ChatMsg.Paste`.
+    Read
 }
 
 pub struct OpenChat {
@@ -38,8 +57,16 @@ pub enum ChatMsg {
     Rename(u64)
     EditName(ui.FieldChange)
     SaveName
+    /// Like `SaveName`, when something else was clicked, which has the focus now.
+    LeaveName
     CancelName
-    EditDraft(ui.FieldChange)
+    Delete(u64)
+    KeepChat
+    EditDraft(tyto.EditorChange)
+    Paste(str)
+    Pick(Option<tyto.Picker>)
+    ChooseModel(str)
+    ChooseLevel(str)
     Send
     Stop
     Hear(engine.News)
@@ -74,16 +101,40 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
             chats.save_name()
             cmds.focus(tyto.message_field())
         }
+        .LeaveName => chats.save_name()
         .CancelName => {
             chats.renaming = .None
             cmds.focus(tyto.message_field())
         }
+        .Delete(id) => chats.delete(id)
+        .KeepChat => chats.deleting = .None
         .EditDraft(change) => {
-            chats.save_name()
-            let _ = chats.draft.apply_change(change)
+            chats.draft.apply(change)
+            match change {
+                .Copy | .Cut => {
+                    let text = chats.draft.selected()
+                    if text == "" { return }
+                    chats.clipboard = .Some(.Write(text))
+                    if change is .Cut { chats.draft.insert("") }
+                }
+                .Paste => chats.clipboard = .Some(.Read)
+                _ => {}
+            }
         }
+        .Paste(text) => chats.draft.insert(text)
+        .Pick(picker) => {
+            chats.picker = picker
+            if picker is .None { cmds.focus(tyto.message_field()) }
+        }
+        .ChooseModel(id) => {
+            let .Some(model) = chats.models.find({ model => model.id == id }) else { return }
+            // The level stays, if this model has it.
+            let now = chats.choice().level
+            chats.choose(id, if model.levels.any({ level => level.id == now }) { now } else { model.usual.clone() }, mut cmds)
+        }
+        .ChooseLevel(level) => chats.choose(chats.choice().model, level, mut cmds)
         .Send => {
-            let (chat, text) = (chats.open.id, chats.draft.value.clone())
+            let (chat, text) = (chats.open.id, chats.draft.text())
             // The message stays in the box while an answer is coming.
             if chat == 0 || chats.is_answering(chat) || text.trim() == "" { return }
             chats.orders.push(.Say { chat, text })
@@ -103,6 +154,34 @@ pub fn Chats.is_answering(chats: tyto.Chats, id: u64) -> bool {
     if chats.find(id) is .Some(chat) { chat.state == .Answering } else { false }
 }
 
+/// What answers in the open chat, with the usual filled in.
+pub fn Chats.choice(chats: tyto.Chats) -> engine.Choice {
+    let own = if chats.find(chats.open.id) is .Some(chat) { chat.choice } else { engine.Choice {} }
+    if own.model == "" { return engine.Choice { model: chats.usual.model.clone(), level: if own.level == "" { chats.usual.level.clone() } else { own.level.clone() } } }
+    if own.level != "" { return own.clone() }
+    let level = if chats.models.find({ model => model.id == own.model }) is .Some(model) { model.usual.clone() } else { "" }
+    engine.Choice { model: own.model.clone(), level }
+}
+
+priv fn Chats.choose(mut chats: tyto.Chats, model: str, level: str, mut cmds: ui.Cmds<tyto.Msg>) {
+    chats.orders.push(.Choose { chat: chats.open.id, choice: engine.Choice { model: model.clone(), level: level.clone() } })
+    chats.picker = .None
+    cmds.focus(tyto.message_field())
+}
+
+/// Asks first, unless there is nothing in it.
+priv fn Chats.delete(mut chats: tyto.Chats, id: u64) {
+    let .Some(chat) = chats.find(id) else { return }
+    let empty = chat.name == "" && chat.thread == ""
+    if !empty && chats.deleting != .Some(id) {
+        chats.deleting = .Some(id)
+        return
+    }
+    chats.deleting = .None
+    chats.orders.push(.Delete(id))
+    if chats.open.id == id { chats.orders.push(.OpenLast) }
+}
+
 /// Keeps the name that is being typed, if there is one.
 priv fn Chats.save_name(mut chats: tyto.Chats) {
     if chats.renaming is .Some(chat) { chats.orders.push(.Rename { chat, name: chats.name.value.clone() }) }
@@ -113,6 +192,7 @@ priv fn Chats.hear(mut chats: tyto.Chats, move news: engine.News, mut cmds: ui.C
     match move news {
         .Chats(all) => chats.all = all
         .Opened { chat, messages } => {
+            chats.picker = .None
             chats.open = tyto.OpenChat { id: chat, messages: [tyto.show_message(message) for message in messages] }
             cmds.focus(tyto.message_field())
         }
@@ -122,6 +202,10 @@ priv fn Chats.hear(mut chats: tyto.Chats, move news: engine.News, mut cmds: ui.C
             chats.open.messages[at].write("${chats.open.messages[at].message.text}${text}")
         }
         .Finished { chat, message, text } => if chats.open.find(chat, message) is .Some(at) { chats.open.messages[at].write(text) }
+        .Models { all, usual } => {
+            chats.models = all
+            chats.usual = usual
+        }
         .Unsaved(why) => chats.unsaved = .Some(why)
     }
 }

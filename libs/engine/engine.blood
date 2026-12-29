@@ -16,11 +16,37 @@ pub struct Chat {
     pub name: str = ""
     /// Codex's own id for it, or "".
     pub thread: str = ""
+    pub choice: engine.Choice = engine.Choice {}
     pub state: engine.ChatState = .Quiet
 }
 
 @derive(Copy, Eq, Show)
 pub enum ChatState { Quiet, Answering }
+
+/// Who answers in a chat, and how long it thinks. Each is the agent's own name for it, or "" for what
+/// the user's settings for that agent say.
+@derive(Eq, Show)
+pub struct Choice {
+    pub model: str = ""
+    pub level: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Model {
+    pub id: str
+    pub name: str
+    pub about: str = ""
+    /// How long it can think, from short to long.
+    pub levels: Vec<engine.Level> = []
+    /// The id of the level it has unless told otherwise.
+    pub usual: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Level {
+    pub id: str
+    pub about: str = ""
+}
 
 @derive(Eq, Show)
 pub struct Message {
@@ -47,6 +73,10 @@ pub enum Order {
     /// Opens the newest chat, or a new one if there is none.
     OpenLast
     Rename { chat: u64, name: str }
+    /// Counts from the next message on.
+    Choose { chat: u64, choice: engine.Choice }
+    /// Deletes a chat for good, and stops what runs in it. The agent's own record of it stays.
+    Delete(u64)
     /// Does nothing while the chat is answering.
     Say { chat: u64, text: str }
     Stop(u64)
@@ -63,6 +93,8 @@ pub enum News {
     More { chat: u64, message: u64, text: str }
     /// The whole text of a message.
     Finished { chat: u64, message: u64, text: str }
+    /// What a chat can choose, and what it has when it didn't.
+    Models { all: Vec<engine.Model>, usual: engine.Choice }
     /// Chats aren't being saved, and why.
     Unsaved(str)
 }
@@ -82,8 +114,12 @@ pub linear struct Engine {
     priv codex: engine.Codex
     /// None or one.
     priv running: Vec<engine.Process>
+    /// Whether to start Codex to hear what it can do, before anything is said.
+    priv curious: bool = true
     priv chats: Vec<engine.Chat>
     priv writing: Vec<Writing> = []
+    /// The highest ids so far. One that was deleted isn't used again.
+    priv last_chat: u64
     priv last_message: u64
     priv news: Vec<engine.News> = []
 }
@@ -116,6 +152,7 @@ pub fn Engine.open(move place: engine.Place) -> engine.Engine needs { std.sys.Fs
         place
         store: move store
         running: Vec.new_linear()
+        last_chat: if kept.chats.is_empty() { 0 } else { kept.chats[kept.chats.len() - 1].id }
         chats: kept.chats
         last_message: kept.last_message
         news
@@ -158,6 +195,8 @@ pub fn Engine.close(move e: engine.Engine) needs { std.sys.Clock, std.sys.Fs, st
 }
 
 /// Whether to call `run` often.
+pub fn Engine.is_busy(e: engine.Engine) -> bool { e.is_answering() || e.curious }
+
 pub fn Engine.is_answering(e: engine.Engine) -> bool { e.chats.any({ chat => chat.state == .Answering }) }
 
 pub fn Engine.take_news(mut e: engine.Engine) -> Vec<engine.News> { std.mem.take(mut e.news) }
@@ -168,8 +207,10 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
             // One chat that nothing was said in is enough.
             let count = e.chats.len()
             if count > 0 && e.chats[count - 1].name == "" { return e.open_chat(e.chats[count - 1].id) }
-            let id = if count == 0 { 1 } else { e.chats[count - 1].id + 1 }
-            e.chats.push(engine.Chat { id })
+            e.last_chat += 1
+            let id = e.last_chat
+            // Most people stay with what they chose the last time.
+            e.chats.push(engine.Chat { id, choice: if count == 0 { engine.Choice {} } else { e.chats[count - 1].choice.clone() } })
             e.save_chat(count)
             e.open_chat(id)
         }
@@ -181,6 +222,20 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
             e.chats[at].name = name.trim().clone()
             e.save_chat(at)
         }
+        .Choose { chat, choice } => {
+            let at = e.find(chat) ?? return
+            e.chats[at].choice = choice
+            e.save_chat(at)
+        }
+        .Delete(chat) => {
+            if e.find(chat) is .None { return }
+            e.codex.stop(chat)
+            e.writing.retain({ writing => writing.chat != chat })
+            e.chats.retain({ kept => kept.id != chat })
+            let deleted = try e.store.delete_chat(chat)
+            e.check(deleted)
+            e.news.push(.Chats(e.chats.clone()))
+        }
         .Say { chat, text } => {
             let at = e.find(chat) ?? return
             if e.chats[at].state == .Answering || text.trim() == "" { return }
@@ -188,7 +243,7 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
             e.chats[at].state = .Answering
             e.save_chat(at)
             e.add(chat, .You, text)
-            e.codex.say(chat, e.chats[at].thread, text)
+            e.codex.say(chat, e.chats[at].thread, e.chats[at].choice, text)
         }
         .Stop(chat) => e.codex.stop(chat)
     }
@@ -196,10 +251,13 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
 
 /// Does what there is to do now: gives the agent its orders, and hears what it did.
 pub fn Engine.run(mut e: engine.Engine) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    if e.running.is_empty() && e.is_answering() {
+    if e.running.is_empty() && e.is_busy() {
         match move try engine.Process.start(e.place.shell, "${e.place.folder}/work") {
             .Ok(process) => e.running.push(move process)
-            .Err(error) => e.codex.gone("${e.place.shell} can't be started: ${error.kind.message()}")
+            .Err(error) => {
+                e.curious = false
+                e.codex.gone("${e.place.shell} can't be started: ${error.kind.message()}")
+            }
         }
     }
     if !e.running.is_empty() {
@@ -210,6 +268,7 @@ pub fn Engine.run(mut e: engine.Engine) needs { std.sys.Clock, std.sys.Fs, std.s
         e.codex.feed(read.view_of())
         if reading == .Ended {
             let .Ok(process) = move try e.running.pop_linear() else { return }
+            e.curious = false
             e.codex.gone(process.close())
         }
     }
@@ -225,12 +284,17 @@ pub fn Engine.run(mut e: engine.Engine) needs { std.sys.Clock, std.sys.Fs, std.s
 
 priv fn Engine.hear(mut e: engine.Engine, event: engine.CodexEvent) needs { std.sys.Clock, std.sys.Fs } {
     match event {
+        .Models { all, usual } => {
+            e.curious = false
+            e.news.push(.Models { all: all.clone(), usual: usual.clone() })
+        }
         .Opened { chat, thread } => {
             let at = e.find(chat) ?? return
             e.chats[at].thread = thread.clone()
             e.save_chat(at)
         }
         .More { chat, item, text } => {
+            if e.find(chat) is .None { return }
             if e.find_writing(chat, item) is .Some(at) { e.writing[at].message.text.push(text) } else {
                 let message = e.next_message(.Agent, text)
                 e.news.push(.Added { chat, message: message.clone() })
@@ -241,18 +305,18 @@ priv fn Engine.hear(mut e: engine.Engine, event: engine.CodexEvent) needs { std.
             if e.find_writing(chat, item) is .Some(at) {
                 e.writing[at].message.text = text.clone()
                 e.finish(at)
-            } else if text != "" { e.add(chat, .Agent, text) }
+            } else if text != "" && e.find(chat) is .Some(_) { e.add(chat, .Agent, text) }
         }
-        .Ran { chat, command } => e.add(chat, .Command, command)
-        .Forgot { chat } => e.add(chat, .Tyto, "Codex no longer has this chat, so it doesn't know what was said before.")
+        .Ran { chat, command } => if e.find(chat) is .Some(_) { e.add(chat, .Command, command) }
+        .Forgot { chat } => if e.find(chat) is .Some(_) { e.add(chat, .Tyto, "Codex no longer has this chat, so it doesn't know what was said before.") }
         .Ended { chat, how } => {
+            let at = e.find(chat) ?? return
             e.finish_all(chat)
             match how {
                 .Done => {}
                 .Stopped => e.add(chat, .Tyto, "Stopped.")
                 .Failed(why) => e.add(chat, .Tyto, why)
             }
-            let at = e.find(chat) ?? return
             e.chats[at].state = .Quiet
             e.news.push(.Chats(e.chats.clone()))
         }

@@ -1,0 +1,120 @@
+/// Text in which some words are bold or code. Blood's text has one style per box, so this breaks the
+/// lines itself and puts a box for each look into them.
+namespace tyto
+
+priv const LINE_H: f32 = 22.0
+priv const TEXT_SIZE: f32 = 14.0
+priv const CODE_SIZE: f32 = 12.5
+/// Beside code, inside its ground.
+priv const CODE_PAD: f32 = 4.0
+
+/// The fonts of the three looks, and how wide each ASCII letter is in them. A chat is measured letter
+/// by letter for every frame, so this is made once for all of it.
+pub struct RichFonts {
+    plain: ui.Font
+    strong: ui.Font
+    code: ui.Font
+    /// 128 for each look, in the order above.
+    widths: Vec<f32>
+}
+
+pub fn rich_fonts(mut v: ui.View<tyto.Msg>) -> tyto.RichFonts {
+    let fonts = tyto.RichFonts {
+        plain: ui.Font { line_height: LINE_H, ..ui.Font.sized(TEXT_SIZE, ui.FACE_REGULAR) }
+        strong: ui.Font { line_height: LINE_H, ..ui.Font.sized(TEXT_SIZE, ui.FACE_SEMIBOLD) }
+        code: ui.Font { line_height: 18.0, ..ui.Font.sized(CODE_SIZE, ui.FACE_MONO) }
+        widths: []
+    }
+    for font in [fonts.plain, fonts.strong, fonts.code] {
+        for letter in 0u32..128 { fonts.widths.push(if letter < ' ' { 0.0 } else { v.measure_text(std.text.from_scalar(letter), font) }) }
+    }
+    fonts
+}
+
+/// Breaks `pieces` into lines no wider than `width`, between words where it can. `measure` says how wide
+/// a letter is in each look.
+pub fn wrap_pieces(pieces: Vec<tyto.Piece>, width: f32, measure: |u32, tyto.PieceLook| -> f32) -> Vec<Vec<tyto.Piece>> {
+    let lines: Vec<Vec<tyto.Piece>> = []
+    let line: Vec<tyto.Piece> = []
+    let x: f32 = 0.0
+    for piece in pieces {
+        let pad: f32 = if piece.look == .Code { 2.0 * CODE_PAD } else { 0.0 }
+        x += pad
+        let text = piece.text
+        let at: u64 = 0
+        while at < text.len() {
+            if text.byte(at) == '\n' {
+                lines.push(std.mem.take(mut line))
+                x = pad
+                at += 1
+                continue
+            }
+            let end = tyto.piece_end(text, at)
+            let word_w: f32 = 0.0
+            for letter in text[at..end].chars() { word_w += measure(letter, piece.look) }
+            if x > pad && x + word_w > width {
+                lines.push(std.mem.take(mut line))
+                x = pad
+                // The line break stands for the space.
+                if text.byte(at) == ' ' {
+                    at = end
+                    continue
+                }
+            }
+            if word_w <= width - pad {
+                tyto.add_piece(mut line, text[at..end].clone(), piece.look)
+                x += word_w
+                at = end
+                continue
+            }
+            // A word wider than a line, such as a long path, is cut where it reaches the end.
+            while at < end {
+                let next = ui.next_utf8_cluster(text, at, end)
+                let letter_w: f32 = 0.0
+                for letter in text[at..next].chars() { letter_w += measure(letter, piece.look) }
+                if x > pad && x + letter_w > width {
+                    lines.push(std.mem.take(mut line))
+                    x = pad
+                }
+                tyto.add_piece(mut line, text[at..next].clone(), piece.look)
+                x += letter_w
+                at = next
+            }
+        }
+    }
+    lines.push(line)
+    lines
+}
+
+/// Draws `passage` in lines `width` wide.
+pub fn rich_text(mut v: ui.View<tyto.Msg>, passage: tyto.Passage, width: f32, fonts: tyto.RichFonts, color: ui.Color, look: tyto.Palette) {
+    let lines = wrap_pieces(passage.pieces, width) { letter, kind =>
+        let (from, font) = match kind {
+            .Plain => (0u64, fonts.plain)
+            .Strong => (128u64, fonts.strong)
+            .Code => (256u64, fonts.code)
+        }
+        if letter < 128 { fonts.widths[from + letter.to_u64()] } else { v.measure_text(std.text.from_scalar(letter), font) }
+    }
+    v.col("text", ui.Box {}) { mut v =>
+        v.decorative()
+        for i in 0..lines.len() {
+            v.row_ix(i, ui.Box { h: .Fixed(LINE_H), align: .Center }) { mut v =>
+                for j in 0..lines[i].len() {
+                    let piece = lines[i][j]
+                    match piece.look {
+                        .Plain => v.text_box("plain ${j}", piece.text, .Hug, .Hug, v.style(ui.Style { font: fonts.plain, color: .Some(color) }))
+                        .Strong => v.text_box("strong ${j}", piece.text, .Hug, .Hug, v.style(ui.Style { font: fonts.strong, color: .Some(color) }))
+                        .Code => {
+                            let chip = v.style(ui.Style { bg: .Some(look.on), radius: 5.0 })
+                            v.row("code ${j}", ui.Box { style: chip, w: .Hug, pad: ui.Insets.xy(CODE_PAD, 0.0) }) { mut v =>
+                                v.text_box("text", piece.text, .Hug, .Hug, v.style(ui.Style { font: fonts.code, color: .Some(color) }))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    v.describe_label(passage.text)
+}

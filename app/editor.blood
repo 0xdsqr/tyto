@@ -1,0 +1,297 @@
+/// Text on several lines that can be edited. Blood's own field has one line, and its editor for more
+/// doesn't take keys on a desktop yet, so this is what Tyto needs of one: `ui.doc` keeps the text and
+/// its history, and `ui.edit_key` knows the keys.
+///
+/// Nothing here draws. `editor_view.blood` measures the text, shows it, and turns input into an
+/// `EditorChange`.
+namespace tyto
+
+/// How many edits can be undone.
+priv const HISTORY: ui.doc.HistoryLimit = ui.doc.HistoryLimit { edits: 2000, bytes: 4 << 20 }
+
+pub struct Editor {
+    priv doc: ui.doc.Document = ui.doc.Document.new("", HISTORY)
+    /// Offsets in the text. The caret is where it was moved to last.
+    pub selection: ui.doc.Selection = ui.doc.Selection {}
+    /// What an input method is writing, which stands in for the selection until it is done.
+    pub marked: str = ""
+    /// The x that going up and down keeps to.
+    pub goal: Option<f32> = .None
+    /// The first line that shows, and whether it was scrolled there, away from the caret.
+    pub top: u64 = 0
+    pub scrolled: bool = false
+    pub focused: bool = false
+    pub pointed: bool = false
+    pub dragging: bool = false
+    /// How many edits each step back and forward takes, so that a word goes at once.
+    priv back: Vec<u64> = []
+    priv forward: Vec<u64> = []
+    /// Where the next letter still belongs to the last step.
+    priv typing: Option<u64> = .None
+}
+
+@derive(Eq, Show)
+pub enum EditorChange {
+    Replace { start: u64, end: u64, text: str }
+    Select { anchor: u64, caret: u64, goal: Option<f32> = .None }
+    /// Like `Select`, and the pointer goes on selecting until it is let go.
+    Press { anchor: u64, caret: u64 }
+    Release
+    Mark(str)
+    Undo
+    Redo
+    Copy
+    Cut
+    Paste
+    /// Shows this line first.
+    Scroll(u64)
+    Focus(bool)
+    Point(bool)
+}
+
+pub fn Editor.text(e: tyto.Editor) -> str { e.doc.to_str() }
+
+pub fn Editor.is_blank(e: tyto.Editor) -> bool { e.doc.text().trim() == "" }
+
+pub fn Editor.selected(e: tyto.Editor) -> str { e.doc.text()[e.selection.start()..e.selection.end()].clone() }
+
+/// Starts over with `text`, and nothing to undo.
+pub fn Editor.set(mut e: tyto.Editor, text: str) {
+    e = tyto.Editor { doc: ui.doc.Document.new(text.clone(), HISTORY), selection: ui.doc.Selection { anchor: text.len(), caret: text.len() }, focused: e.focused, pointed: e.pointed }
+}
+
+/// The text to show, with what is being composed in it, and where the caret stands in that.
+pub fn Editor.shown(e: tyto.Editor) -> (str, u64) {
+    if e.marked == "" { return (e.text(), e.selection.caret) }
+    let text = e.doc.text()
+    ("${text[..e.selection.start()]}${e.marked}${text[e.selection.end()..]}", e.selection.start() + e.marked.len())
+}
+
+/// Copying and pasting need the clipboard, so who holds the editor does those.
+pub fn Editor.apply(mut e: tyto.Editor, change: tyto.EditorChange) {
+    match change {
+        .Scroll(_) | .Focus(_) | .Point(_) | .Release => {}
+        _ => e.scrolled = false
+    }
+    match change {
+        .Replace { start, end, text } => e.replace(ui.doc.Selection { anchor: start, caret: end }, clean(text))
+        .Select { anchor, caret, goal } => e.select(anchor, caret, goal)
+        .Press { anchor, caret } => {
+            e.select(anchor, caret, .None)
+            e.dragging = true
+        }
+        .Release => e.dragging = false
+        .Mark(text) => e.marked = text.clone()
+        .Undo => e.step(.Undo)
+        .Redo => e.step(.Redo)
+        .Scroll(top) => {
+            e.top = top
+            e.scrolled = true
+        }
+        .Focus(focused) => {
+            e.focused = focused
+            e.marked = ""
+        }
+        .Point(pointed) => e.pointed = pointed
+        .Copy | .Cut | .Paste => {}
+    }
+}
+
+/// Replaces what is selected, as pasting does.
+pub fn Editor.insert(mut e: tyto.Editor, text: str) {
+    e.scrolled = false
+    let range = e.selection
+    e.replace(range, clean(text))
+}
+
+priv fn Editor.select(mut e: tyto.Editor, anchor: u64, caret: u64, goal: Option<f32>) {
+    let text = e.doc.text()
+    e.selection = ui.doc.Selection { anchor: ui.doc.boundary(text, anchor, .Before), caret: ui.doc.boundary(text, caret, .Before) }
+    e.goal = goal
+    e.typing = .None
+}
+
+priv fn Editor.replace(mut e: tyto.Editor, range: ui.doc.Selection, text: str) {
+    e.marked = ""
+    e.goal = .None
+    if range.is_empty() && text == "" { return }
+    let .Some(delta) = e.doc.apply(e.doc.rev(), .Replace { selection: range, text: text.clone() }) else { return }
+    // A run of letters is one step, up to the next space.
+    let letter = range.is_empty() && text.len() <= 4 && text.trim() != ""
+    if letter && e.typing == .Some(delta.at) && !e.back.is_empty() { e.back[e.back.len() - 1] += 1 } else { e.back.push(1) }
+    e.forward.clear()
+    let caret = delta.at + delta.inserted_len
+    e.typing = if letter { .Some(caret) } else { .None }
+    e.selection = ui.doc.Selection { anchor: caret, caret }
+}
+
+priv fn Editor.step(mut e: tyto.Editor, edit: ui.doc.Edit) {
+    let undo = edit is .Undo
+    let count = if undo { e.back.pop() ?? return } else { e.forward.pop() ?? return }
+    for _ in 0..count {
+        let .Some(delta) = e.doc.apply(e.doc.rev(), if undo { .Undo } else { .Redo }) else { break }
+        let caret = delta.at + delta.inserted_len
+        e.selection = ui.doc.Selection { anchor: caret, caret }
+    }
+    if undo { e.forward.push(count) } else { e.back.push(count) }
+    e.typing = .None
+    e.goal = .None
+}
+
+/// Text as the editor keeps it: lines end in "\n", and a tab is four spaces.
+priv fn clean(text: str) -> str { text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ") }
+
+/// A line as it shows. One that was wrapped ends where the next starts, and any other before its "\n".
+@derive(Eq, Show)
+pub struct EditorLine {
+    pub start: u64
+    pub end: u64
+    /// Where the caret can stand, from left to right: an offset in the text, and its x.
+    pub stops: Vec<(u64, f32)>
+}
+
+/// Breaks `text` into lines no wider than `width`, between words where it can. `measure` says how wide a
+/// piece of text is.
+pub fn wrap_text(text: str, width: f32, measure: |str| -> f32) -> Vec<tyto.EditorLine> {
+    let lines: Vec<tyto.EditorLine> = []
+    let line = tyto.EditorLine { start: 0, end: 0, stops: [(0, 0.0)] }
+    let (at, x) = (0u64, 0.0f32)
+    while at < text.len() {
+        if text.byte(at) == '\n' {
+            line.end = at
+            lines.push(std.mem.replace(mut line, tyto.EditorLine { start: at + 1, end: at + 1, stops: [(at + 1, 0.0)] }))
+            at += 1
+            x = 0.0
+            continue
+        }
+        let end = piece_end(text, at)
+        let piece = text[at..end].clone()
+        let space = text.byte(at) == ' '
+        let piece_w = measure(piece)
+        if !space && x > 0.0 && x + piece_w > width {
+            line.wrap(at)
+            lines.push(std.mem.replace(mut line, tyto.EditorLine { start: at, end: at, stops: [(at, 0.0)] }))
+            x = 0.0
+        }
+        // Letters are measured one by one only to share out the width of their word.
+        let letters: Vec<(u64, f32)> = []
+        let sum: f32 = 0.0
+        while at < end {
+            let next = ui.next_utf8_cluster(text, at, end)
+            let letter_w = measure(text[at..next].clone())
+            sum += letter_w
+            letters.push((next, letter_w))
+            at = next
+        }
+        let share: f32 = if sum > 0.0 { piece_w / sum } else { 1.0 }
+        for (next, letter_w) in letters {
+            let from = line.stops[line.stops.len() - 1].0
+            // A word wider than a line is cut where it reaches the end. Spaces may hang over it.
+            if !space && x > 0.0 && x + letter_w * share > width {
+                line.wrap(from)
+                lines.push(std.mem.replace(mut line, tyto.EditorLine { start: from, end: from, stops: [(from, 0.0)] }))
+                x = 0.0
+            }
+            x += letter_w * share
+            line.stops.push((next, std.num.min(x, width)))
+        }
+    }
+    line.end = text.len()
+    lines.push(line)
+    lines
+}
+
+/// Ends a line at `at`, where the next one starts. The caret shows there, and not here.
+priv fn EditorLine.wrap(mut line: tyto.EditorLine, at: u64) {
+    line.end = at
+    if line.stops.len() > 1 { line.stops.truncate(line.stops.len() - 1) }
+}
+
+/// The end of the word or the space at `at`.
+pub fn piece_end(text: str, at: u64) -> u64 {
+    if text.byte(at) == ' ' { return at + 1 }
+    let end = at
+    while end < text.len() && text.byte(end) != ' ' && text.byte(end) != '\n' { end += 1 }
+    end
+}
+
+/// The line that an offset shows on.
+pub fn line_of(lines: Vec<tyto.EditorLine>, offset: u64) -> u64 {
+    let found: u64 = 0
+    for i in 0..lines.len() { if lines[i].start <= offset { found = i } }
+    found
+}
+
+pub fn EditorLine.x_of(line: tyto.EditorLine, offset: u64) -> f32 {
+    let x: f32 = 0.0
+    for stop in line.stops { if stop.0 <= offset { x = stop.1 } }
+    x
+}
+
+/// The offset nearest to `x`.
+pub fn EditorLine.offset_at(line: tyto.EditorLine, x: f32) -> u64 {
+    let best = line.stops[0]
+    for stop in line.stops { if (stop.1 - x).abs() < (best.1 - x).abs() { best = stop } }
+    best.0
+}
+
+/// What a key asks for, or none if it isn't for the editor. `lines` is the text as it shows.
+pub fn Editor.press(e: tyto.Editor, lines: Vec<tyto.EditorLine>, key: ui.KeyIn, mods: ui.Mods) -> Option<tyto.EditorChange> {
+    let text = e.doc.text()
+    let (start, end, caret) = (e.selection.start(), e.selection.end(), e.selection.caret)
+    if key == .Space && !mods.cmd && !mods.ctrl { return .Some(.Replace { start, end, text: " " }) }
+    if key == .Enter { return .Some(.Replace { start, end, text: "\n" }) }
+    if key == .Up || key == .Down { return .Some(e.climb(lines, key == .Down, mods)) }
+    match ui.edit_key(key, mods) {
+        .Pass => .None
+        .Move { unit, right, extend } => {
+            // Without shift, an arrow first leaves the selection at that side.
+            let leaves = !extend && !e.selection.is_empty() && unit is .Grapheme
+            let to = if leaves { if right { end } else { start } } else { e.step_from(lines, caret, right, unit) }
+            .Some(.Select { anchor: if extend { e.selection.anchor } else { to }, caret: to })
+        }
+        .Delete { unit, right } => {
+            if !e.selection.is_empty() { return .Some(.Replace { start, end, text: "" }) }
+            let to = e.step_from(lines, caret, right, unit)
+            .Some(.Replace { start: std.num.min(caret, to), end: std.num.max(caret, to), text: "" })
+        }
+        .SelectAll => .Some(.Select { anchor: 0, caret: text.len() })
+        .Copy => .Some(.Copy)
+        .Cut => .Some(.Cut)
+        .Paste => .Some(.Paste)
+        .Undo => .Some(.Undo)
+        .Redo => .Some(.Redo)
+    }
+}
+
+priv fn Editor.step_from(e: tyto.Editor, lines: Vec<tyto.EditorLine>, from: u64, right: bool, unit: ui.CaretUnit) -> u64 {
+    if unit is .Line {
+        let line = lines[line_of(lines, from)]
+        return if right { line.stops[line.stops.len() - 1].0 } else { line.start }
+    }
+    let text = e.doc.text()
+    ui.edit_step(text, 0, text.len(), from, right, unit)
+}
+
+/// A line up or down, and with Command to the start or the end.
+priv fn Editor.climb(e: tyto.Editor, lines: Vec<tyto.EditorLine>, down: bool, mods: ui.Mods) -> tyto.EditorChange {
+    let caret = e.selection.caret
+    let at = line_of(lines, caret)
+    let goal = e.goal ?? lines[at].x_of(caret)
+    let edge = mods.cmd || (if down { at + 1 == lines.len() } else { at == 0 })
+    let to = if edge { if down { e.doc.len() } else { 0 } } else { lines[if down { at + 1 } else { at - 1 }].offset_at(goal) }
+    .Select { anchor: if mods.shift { e.selection.anchor } else { to }, caret: to, goal: if edge { .None } else { .Some(goal) } }
+}
+
+/// What a press at `x` in line `at` selects: the place, then its word, then its line.
+pub fn Editor.press_at(e: tyto.Editor, lines: Vec<tyto.EditorLine>, at: u64, x: f32, clicks: u32, extend: bool) -> tyto.EditorChange {
+    let line = lines[std.num.min(at, lines.len() - 1)]
+    let text = e.doc.text()
+    let to = line.offset_at(x)
+    if clicks == 2 {
+        let end = ui.edit_step(text, 0, text.len(), to, true, .Word)
+        return .Press { anchor: ui.edit_step(text, 0, text.len(), end, false, .Word), caret: end }
+    }
+    if clicks > 2 { return .Press { anchor: line.start, caret: line.end } }
+    .Press { anchor: if extend { e.selection.anchor } else { to }, caret: to }
+}

@@ -66,6 +66,9 @@ pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut cmds: ui.Cmds<tyto.Msg>
             // What the pointer was on is gone, and so are the keys that were being changed.
             app.edge = .None
             app.recorder = tyto.Recorder {}
+            app.chats.draft.apply(.Point(false))
+            app.chats.draft.apply(.Focus(false))
+            app.chats.picker = .None
         }
         .Chat(chat) => app.chats.update(chat.clone(), mut cmds)
         .ZoomIn => app.settings.zoom = app.settings.zoom.larger()
@@ -107,5 +110,5 @@ pub fn windows(app: tyto.App, mut shell: ui.app.Shell<ui.app.Main, tyto.Msg>) {
 /// Gives the open window what its description in `windows` cannot say.
 pub fn sync_window(app: tyto.App, mut window: ui.Window) needs { ui.WindowHost } {
     app.settings.zoom.apply(mut window)
-    let _ = window.set_cursor(if app.edge is .Some(_) { .ResizeEW } else { .Default })
+    let _ = window.set_cursor(if app.edge is .Some(_) { .ResizeEW } else if app.chats.draft.pointed { .Text } else { .Default })
 }

@@ -1,0 +1,96 @@
+/// Shows an `Editor` and turns keys, clicks and typing in it into changes.
+namespace tyto
+
+pub const EDITOR_LINE_H: f32 = 22.0
+
+/// How many lines show at once. With more, it scrolls.
+pub const EDITOR_LINES_MAX: u64 = 9
+
+priv const CARET_W: f32 = 1.5
+/// Above and below the caret in its line.
+priv const CARET_GAP: f32 = 2.0
+
+/// The width a word has at most to be measured whole. Blood remembers only so many widths.
+priv const LONG_TEXT: u64 = 3000
+
+/// An editor `width` wide, and as high as its text, but at least `lines_min` lines.
+pub fn editor_view(mut v: ui.View<tyto.Msg>, key: str, label: str, hint: str, e: tyto.Editor, lines_min: u64, width: f32, look: tyto.Palette, send: |tyto.EditorChange| -> tyto.Msg) {
+    let font = ui.Font { line_height: EDITOR_LINE_H, ..ui.Font.sized(14.0, ui.FACE_REGULAR) }
+    let (text, caret) = e.shown()
+    let lines = wrap_in(mut v, text, width, font)
+    let rows = std.num.min(lines.len(), EDITOR_LINES_MAX)
+    let caret_line = line_of(lines, caret)
+    // It follows the caret, unless it was scrolled away from it.
+    let last_top = lines.len() - rows
+    let top = if e.scrolled { std.num.min(e.top, last_top) } else { std.num.clamp(std.num.min(e.top, last_top), if caret_line + 1 > rows { caret_line + 1 - rows } else { 0 }, caret_line) }
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col(key, ui.Box { style: clip, w: .Fixed(width), h: .Fixed(std.num.max(rows, lines_min).to_f32() * EDITOR_LINE_H) }) { mut v =>
+        for i in top..top + rows {
+            v.stack_ix(i, ui.Box { h: .Fixed(EDITOR_LINE_H) }) { mut v =>
+                let line = lines[i]
+                if e.marked == "" { selected_part(mut v, e, line, i + 1 == lines.len(), look) }
+                if text == "" { v.text_box("hint", hint, .Fill, .Hug, v.style(ui.Style { font, color: .Some(look.quiet) })) }
+                else { v.text_box("text", text[line.start..line.end], .Hug, .Hug, v.style(ui.Style { font, color: .Some(look.text) })) }
+                if e.focused && i == caret_line {
+                    v.row("caret", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                        v.spacer("before", .Fixed(line.x_of(caret)), .Fill)
+                        v.rect("caret", ui.Box { style: v.style(ui.Style { bg: .Some(look.accent), radius: CARET_W / 2.0 }), w: .Fixed(CARET_W), h: .Fixed(EDITOR_LINE_H - 2.0 * CARET_GAP) })
+                    }
+                }
+            }
+        }
+    }
+    v.describe_label(label)
+    v.describe(0, text)
+    v.on_input() { move event =>
+        let change = heard(e, lines, top, event)
+        if change is .Some(change) { .Send(send(change)) } else { .Pass }
+    }
+}
+
+/// The part of a line that is selected.
+priv fn selected_part(mut v: ui.View<tyto.Msg>, e: tyto.Editor, line: tyto.EditorLine, last: bool, look: tyto.Palette) {
+    let (start, end) = (e.selection.start(), e.selection.end())
+    if start == end || start > line.end || end < line.start { return }
+    let (from, to) = (line.x_of(start), line.x_of(end))
+    // A line end that is selected too shows as a little more.
+    let more: f32 = if end > line.end && !last { 5.0 } else { 0.0 }
+    v.row("selected", ui.Box { h: .Fill }) { mut v =>
+        v.spacer("before", .Fixed(from), .Fill)
+        v.rect("part", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color { a: 0.28, ..look.accent }), radius: 2.0 }), w: .Fixed(to - from + more), h: .Fill })
+    }
+}
+
+priv fn heard(e: tyto.Editor, lines: Vec<tyto.EditorLine>, top: u64, event: ui.InputEvent) -> Option<tyto.EditorChange> {
+    let row = std.num.min(top + (std.num.max(event.y, 0.0) / EDITOR_LINE_H).to_u64(), lines.len() - 1)
+    match event.kind {
+        .Text { text } => .Some(.Replace { start: e.selection.start(), end: e.selection.end(), text: text.clone() })
+        .Composing { text, .. } => .Some(.Mark(text.clone()))
+        // While something is composed, the keys are for that.
+        .Key { key, .. } if e.marked == "" => e.press(lines, key, event.mods)
+        .Down { button: .Left, clicks } => .Some(e.press_at(lines, row, event.x, clicks, event.mods.shift))
+        .Move if e.dragging => .Some(.Press { anchor: e.selection.anchor, caret: lines[if event.y < 0.0 && row > 0 { row - 1 } else { row }].offset_at(event.x) })
+        .Move if !e.pointed => .Some(.Point(true))
+        .Leave => .Some(.Point(false))
+        .Up { .. } | .Cancel if e.dragging => .Some(.Release)
+        .Wheel { dy, .. } if lines.len() > EDITOR_LINES_MAX && dy != 0.0 => {
+            let by = std.num.max((dy.abs() / EDITOR_LINE_H).round().to_u64(), 1)
+            .Some(.Scroll(if dy > 0.0 { top + by } else if by > top { 0 } else { top - by }))
+        }
+        .Focus => .Some(.Focus(true))
+        .Blur => .Some(.Focus(false))
+        _ => .None
+    }
+}
+
+/// Wraps text in a font. Words are measured whole, so that the caret stands exactly between letters.
+priv fn wrap_in(mut v: ui.View<tyto.Msg>, text: str, width: f32, font: ui.Font) -> Vec<tyto.EditorLine> {
+    let whole = text.len() <= LONG_TEXT
+    wrap_text(text, width) { piece =>
+        if whole { v.measure_text(piece, font) } else {
+            let sum: f32 = 0.0
+            for letter in piece.chars() { sum += v.measure_text(std.text.from_scalar(letter), font) }
+            sum
+        }
+    }
+}
