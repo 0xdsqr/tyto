@@ -1,11 +1,12 @@
 namespace tyto
 
-test "the sidebar starts open and closes and opens again" {
+test "each sidebar opens and closes on its own" {
     let app = tyto.App {}
     let cmds = ui.Cmds.new<tyto.Msg>()
-    assert app.sidebar == .Open
-    tyto.update(mut app, .ToggleSidebar, mut cmds)
-    assert app.sidebar == .Closed
-    tyto.update(mut app, .ToggleSidebar, mut cmds)
-    assert app.sidebar == .Open
+    tyto.update(mut app, .ToggleSidebar(.Right), mut cmds)
+    assert app.left.state == .Open
+    assert app.right.state == .Open
+    tyto.update(mut app, .ToggleSidebar(.Left), mut cmds)
+    assert app.left.state == .Closed
+    assert app.right.state == .Open
 }

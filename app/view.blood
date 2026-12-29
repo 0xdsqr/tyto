@@ -1,42 +1,100 @@
-/// How the window looks: a sidebar, and the space beside it.
+/// How the window looks: the main area with a sidebar on either side.
 namespace tyto
 
-priv const SIDEBAR_W: f32 = 248.0
-
-/// The height of the titlebar, and where the window's own three buttons end in it.
+/// The titlebar of a Mac window, and where its three buttons end. Both stay as they are on the
+/// screen when the rest is zoomed.
 priv const TITLEBAR_H: f32 = 52.0
 priv const WINDOW_BUTTONS_W: f32 = 84.0
 
+/// How much of the space around a sidebar's edge can be dragged.
+priv const EDGE_W: f32 = 9.0
+
 pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
-    v.key(.Char('b'), ui.Mods { cmd: true }, .ToggleSidebar)
+    tyto.bind_shortcuts(mut v)
+    let titlebar_h = TITLEBAR_H / app.zoom.factor()
+    let (left_w, right_w) = tyto.fit_sidebars(
+        shown_width("left", app.left, mut v), shown_width("right", app.right, mut v), v.width(),
+    )
     let ground = v.style(ui.Style { bg: .Some(ui.Theme.dark().bg) })
     v.stack("window", ui.Box { style: ground, h: .Fill }) { mut v =>
         v.row("panes", ui.Box.fill()) { mut v =>
-            sidebar(app.sidebar, mut v)
+            sidebar(.Left, left_w, mut v)
             v.col("main", ui.Box.fill()) { _v => }
+            sidebar(.Right, right_w, mut v)
         }
-        titlebar(mut v)
+        v.row("edges", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: titlebar_h, right: 0.0, bottom: 0.0 } }) { mut v =>
+            if app.left.state == .Open { edge(.Left, left_w, app.edge, mut v) }
+            v.space()
+            if app.right.state == .Open { edge(.Right, right_w, app.edge, mut v) }
+        }
+        titlebar(titlebar_h, WINDOW_BUTTONS_W / app.zoom.factor(), mut v)
     }
 }
 
-priv fn sidebar(state: tyto.Sidebar, mut v: ui.View<tyto.Msg>) {
-    let ground = v.style(ui.Style { bg: .Some(ui.Theme.dark().surface), clip_children: true })
-    let width = match state {
-        .Open => SIDEBAR_W
+/// The width of a sidebar on its way open or closed. A drag changes it at once.
+priv fn shown_width(name: str, sidebar: tyto.Sidebar, mut v: ui.View<tyto.Msg>) -> f32 {
+    let target: f32 = match sidebar.state {
+        .Open => 1.0
         .Closed => 0.0
     }
-    v.col("sidebar", ui.Box { style: ground, w: .Fixed(width), h: .Fill }) { _v => }
-    v.spring_size()
-    if state == .Open { ui.kit.divider_v(mut v, "edge", .Dark) }
+    sidebar.width * v.spring(name, target, motion.SETTLE)
 }
 
-priv fn titlebar(mut v: ui.View<tyto.Msg>) {
+priv fn side_name(side: tyto.Side) -> str {
+    match side {
+        .Left => "left"
+        .Right => "right"
+    }
+}
+
+/// A sidebar, with a line where it meets the main area.
+priv fn sidebar(side: tyto.Side, width: f32, mut v: ui.View<tyto.Msg>) {
+    if width <= 0.0 { return }
+    if side == .Right { ui.kit.divider_v(mut v, "right line", .Dark) }
+    let ground = v.style(ui.Style { bg: .Some(ui.Theme.dark().surface), clip_children: true })
+    v.col(side_name(side), ui.Box { style: ground, w: .Fixed(width), h: .Fill }) { _v => }
+    if side == .Left { ui.kit.divider_v(mut v, "left line", .Dark) }
+}
+
+/// The part of a sidebar's edge that can be dragged, laid over the line.
+priv fn edge(side: tyto.Side, width: f32, pointed: Option<tyto.Side>, mut v: ui.View<tyto.Msg>) {
+    let window_w = v.width()
+    let gap = ui.Sizing.fixed(std.num.max(width - EDGE_W / 2.0, 0.0))
+    if side == .Left { v.spacer("left gap", gap, .Fill) }
+    v.rect(side_name(side), ui.Box { w: .Fixed(EDGE_W), h: .Fill })
+    v.describe_label("Resize the ${side_name(side)} sidebar")
+    v.on_drag { drag =>
+        let line = drag.rect.x + drag.rect.w / 2.0 + drag.dx
+        match drag.kind {
+            .Move => .Some(.ResizeSidebar {
+                side
+                width: match side {
+                    .Left => line
+                    .Right => window_w - line
+                }
+            })
+            .Start | .End | .Cancel => .None
+        }
+    }
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave)) { move event =>
+        match event.kind {
+            .Move if pointed != .Some(side) => .Send(.PointAtEdge(.Some(side)))
+            .Leave => .Send(.PointAtEdge(.None))
+            _ => .Pass
+        }
+    }
+    if side == .Right { v.spacer("right gap", gap, .Fill) }
+}
+
+priv fn titlebar(height: f32, window_buttons_w: f32, mut v: ui.View<tyto.Msg>) {
     let bar = ui.Box {
-        h: .Fixed(TITLEBAR_H)
+        h: .Fixed(height)
         align: .Center
-        pad: ui.Insets { left: WINDOW_BUTTONS_W, top: 0.0, right: 0.0, bottom: 0.0 }
+        pad: ui.Insets { left: window_buttons_w, top: 0.0, right: 12.0, bottom: 0.0 }
     }
     v.row("titlebar", bar) { mut v =>
-        ui.kit.icon_button(mut v, "toggle", "Toggle sidebar", "sidebar.left", .Sm, .Ghost, .Dark, .ToggleSidebar)
+        ui.kit.icon_button(mut v, "left", "Toggle left sidebar", "sidebar.left", .Sm, .Ghost, .Dark, .ToggleSidebar(.Left))
+        v.space()
+        ui.kit.icon_button(mut v, "right", "Toggle right sidebar", "sidebar.right", .Sm, .Ghost, .Dark, .ToggleSidebar(.Right))
     }
 }

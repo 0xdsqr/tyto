@@ -8,6 +8,7 @@ pub fn main() -> u8 {
         while runner.next(mut app, tyto.windows, tyto.draw, tyto.update) {
             // The runner would wait forever for a window that macOS did not open.
             if runner.has_open_error(ui.app.MAIN) { return 1 }
+            let _ = runner.with_window(ui.app.MAIN) { mut window => tyto.sync_window(app, mut window) }
         }
         0
     }

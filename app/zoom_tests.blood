@@ -1,0 +1,15 @@
+namespace tyto
+
+test "zoom stops at the largest and smallest level" {
+    let zoom = tyto.Zoom {}
+    for _ in 0..20 { zoom = zoom.larger() }
+    assert zoom.percent == 200
+    for _ in 0..20 { zoom = zoom.smaller() }
+    assert zoom.percent == 75
+}
+
+test "larger and smaller undo each other" {
+    let zoom = tyto.Zoom {}
+    assert zoom.larger().smaller() == zoom
+    assert zoom.smaller().larger() == zoom
+}

@@ -1,0 +1,28 @@
+/// Every keyboard shortcut. This table is the only place that names keys.
+namespace tyto
+
+@derive(Copy)
+pub struct Shortcut {
+    pub key: ui.KeyIn
+    pub mods: ui.Mods
+    pub msg: tyto.Msg
+}
+
+/// Command on a Mac, and Control on Linux, where the window host reports it as `cmd`.
+priv const CMD: ui.Mods = ui.Mods { cmd: true }
+priv const CMD_SHIFT: ui.Mods = ui.Mods { cmd: true, shift: true }
+
+/// Plus shares a key with equals on many keyboards, so it counts with and without Shift.
+pub const SHORTCUTS: [tyto.Shortcut; 6] = [
+    tyto.Shortcut { key: .Char { ch: 'b' }, mods: CMD, msg: .ToggleSidebar(.Left) },
+    tyto.Shortcut { key: .Char { ch: '=' }, mods: CMD, msg: .ZoomIn },
+    tyto.Shortcut { key: .Char { ch: '=' }, mods: CMD_SHIFT, msg: .ZoomIn },
+    tyto.Shortcut { key: .Char { ch: '+' }, mods: CMD, msg: .ZoomIn },
+    tyto.Shortcut { key: .Char { ch: '+' }, mods: CMD_SHIFT, msg: .ZoomIn },
+    tyto.Shortcut { key: .Char { ch: '-' }, mods: CMD, msg: .ZoomOut },
+]
+
+/// Makes every shortcut work in the whole window.
+pub fn bind_shortcuts(mut v: ui.View<tyto.Msg>) {
+    for shortcut in SHORTCUTS { v.key(shortcut.key, shortcut.mods, shortcut.msg) }
+}

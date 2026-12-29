@@ -1,0 +1,10 @@
+namespace tyto
+
+test "no two shortcuts share the same keys" {
+    for i in 0..tyto.SHORTCUTS.len() {
+        for j in 0..i {
+            let (a, b) = (tyto.SHORTCUTS[i], tyto.SHORTCUTS[j])
+            assert !(a.key == b.key && a.mods == b.mods)
+        }
+    }
+}

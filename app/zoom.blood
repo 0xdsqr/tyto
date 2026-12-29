@@ -1,0 +1,34 @@
+/// How large everything in the window is. The window scales itself, so nothing else has to know.
+namespace tyto
+
+/// In percent. A Mac window takes 75 to 200.
+priv const ZOOM_LEVELS: [u64; 9] = [75, 80, 90, 100, 110, 125, 150, 175, 200]
+
+@derive(Copy, Eq, Show)
+pub struct Zoom {
+    pub percent: u64 = 100
+}
+
+/// The next level up, or the same at the top.
+pub fn Zoom.larger(z: tyto.Zoom) -> tyto.Zoom {
+    for percent in ZOOM_LEVELS {
+        if percent > z.percent { return tyto.Zoom { percent } }
+    }
+    z
+}
+
+/// The next level down, or the same at the bottom.
+pub fn Zoom.smaller(z: tyto.Zoom) -> tyto.Zoom {
+    let below = z
+    for percent in ZOOM_LEVELS {
+        if percent < z.percent { below = tyto.Zoom { percent } }
+    }
+    below
+}
+
+pub fn Zoom.factor(z: tyto.Zoom) -> f32 { z.percent.to_f32() / 100.0 }
+
+/// Scales the window, unless it has that scale already.
+pub fn Zoom.apply(z: tyto.Zoom, mut window: ui.Window) needs { ui.WindowHost } {
+    if window.ui_scale() != z.factor() { let _ = window.set_ui_scale(z.percent * 10) }
+}

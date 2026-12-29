@@ -2,22 +2,38 @@
 namespace tyto
 
 @derive(Copy, Eq, Show)
-pub enum Sidebar { Open, Closed }
-
-@derive(Copy, Eq, Show)
 pub struct App {
-    pub sidebar: tyto.Sidebar = .Open
+    pub left: tyto.Sidebar = tyto.Sidebar { state: .Open }
+    pub right: tyto.Sidebar = tyto.Sidebar { state: .Closed }
+    /// The sidebar whose edge the pointer is on.
+    pub edge: Option<tyto.Side> = .None
+    pub zoom: tyto.Zoom = tyto.Zoom {}
 }
 
 @derive(Copy, Eq, Show)
-pub enum Msg { ToggleSidebar }
+pub enum Msg {
+    ToggleSidebar(tyto.Side)
+    ResizeSidebar { side: tyto.Side, width: f32 }
+    PointAtEdge(Option<tyto.Side>)
+    ZoomIn
+    ZoomOut
+}
 
 pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut _cmds: ui.Cmds<tyto.Msg>) {
     match msg {
-        .ToggleSidebar => app.sidebar = match app.sidebar {
-            .Open => .Closed
-            .Closed => .Open
+        .ToggleSidebar(side) => {
+            match side {
+                .Left => app.left.toggle()
+                .Right => app.right.toggle()
+            }
+            // A closed sidebar has no edge, and the pointer never leaves one that is gone.
+            app.edge = .None
         }
+        .ResizeSidebar { side: .Left, width } => app.left.resize(width)
+        .ResizeSidebar { side: .Right, width } => app.right.resize(width)
+        .PointAtEdge(edge) => app.edge = edge
+        .ZoomIn => app.zoom = app.zoom.larger()
+        .ZoomOut => app.zoom = app.zoom.smaller()
     }
 }
 
@@ -29,4 +45,10 @@ pub fn windows(_app: tyto.App, mut shell: ui.app.Shell<ui.app.Main, tyto.Msg>) {
             toolbar: .Unified {}
         }
     })
+}
+
+/// Gives the open window what its description in `windows` cannot say.
+pub fn sync_window(app: tyto.App, mut window: ui.Window) needs { ui.WindowHost } {
+    app.zoom.apply(mut window)
+    let _ = window.set_cursor(if app.edge is .Some(_) { .ResizeEW } else { .Default })
 }

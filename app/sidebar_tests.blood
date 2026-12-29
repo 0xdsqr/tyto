@@ -1,0 +1,23 @@
+namespace tyto
+
+test "a sidebar keeps its width between the limits" {
+    let sidebar = tyto.Sidebar { state: .Open }
+    sidebar.resize(20.0)
+    assert sidebar.width == 180.0
+    sidebar.resize(2000.0)
+    assert sidebar.width == 480.0
+}
+
+test "a sidebar keeps its width while it is closed" {
+    let sidebar = tyto.Sidebar { state: .Open }
+    sidebar.resize(300.0)
+    sidebar.toggle()
+    sidebar.toggle()
+    assert sidebar == tyto.Sidebar { state: .Open, width: 300.0 }
+}
+
+test "a narrow window keeps room for the main area, then for the left sidebar" {
+    assert tyto.fit_sidebars(300.0, 300.0, 1200.0) == (300.0, 300.0)
+    assert tyto.fit_sidebars(300.0, 300.0, 720.0) == (300.0, 100.0)
+    assert tyto.fit_sidebars(300.0, 300.0, 300.0) == (0.0, 0.0)
+}

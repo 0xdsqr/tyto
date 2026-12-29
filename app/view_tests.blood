@@ -23,11 +23,28 @@ priv fn Window.input(mut w: Window, event: ui.Input) {
     w.step()
 }
 
+priv fn Window.press(mut w: Window, ch: u32, mods: ui.Mods) { w.input(.Key { key: .Char { ch }, mods }) }
+
+priv fn Window.drag(mut w: Window, from: f32, to: f32) {
+    w.input(.Move { x: from, y: 300.0 })
+    w.input(.Down { x: from, y: 300.0 })
+    w.input(.Move { x: to, y: 300.0 })
+    w.input(.Up { x: to, y: 300.0 })
+}
+
+/// Clicks a button in the titlebar.
+priv fn Window.click(mut w: Window, button: str) {
+    let .Some(rect) = w.scene.rect_of(ui.key("window").child("titlebar").child(button)) else { return }
+    let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+    w.input(.Down { x, y })
+    w.input(.Up { x, y })
+}
+
+/// The width of a pane, or 0 for one that is closed.
 priv fn Window.width_of(w: Window, pane: str) -> f32 {
-    let id = ui.key("window").child("panes").child(pane)
-    match w.scene.rect_of(id) {
+    match w.scene.rect_of(ui.key("window").child("panes").child(pane)) {
         .Some(rect) => rect.w
-        .None => -1.0
+        .None => 0.0
     }
 }
 
@@ -38,18 +55,83 @@ priv fn update_main(mut app: tyto.App, move msg: tyto.Msg, move cmds: ui.Cmds<ty
     move cmds
 }
 
-test "the main pane takes the width that the sidebar leaves" {
+test "the main area takes the width that the sidebars leave" {
     let window = Window.open(1200.0)
-    assert window.width_of("sidebar") == 248.0
+    assert window.width_of("left") == 248.0
+    assert window.width_of("right") == 0.0
     assert window.width_of("main") == 1200.0 - 248.0 - 1.0
 }
 
-test "command B closes the sidebar and opens it again" {
+test "command B closes the left sidebar and opens it again" {
     let window = Window.open(1200.0)
-    let command_b = ui.Input.Key { key: .Char('b'), mods: ui.Mods { cmd: true } }
-    window.input(command_b)
-    assert window.width_of("sidebar") == 0.0
+    window.press('b', CMD)
+    assert window.width_of("left") == 0.0
     assert window.width_of("main") == 1200.0
-    window.input(command_b)
-    assert window.width_of("sidebar") == 248.0
+    window.press('b', CMD)
+    assert window.width_of("left") == 248.0
+}
+
+test "control B is left for the terminal" {
+    let window = Window.open(1200.0)
+    window.press('b', ui.Mods { ctrl: true })
+    assert window.width_of("left") == 248.0
+}
+
+test "command with plus or minus zooms" {
+    let window = Window.open(1200.0)
+    window.press('=', CMD)
+    assert window.app.zoom.percent == 110
+    window.press('+', ui.Mods { cmd: true, shift: true })
+    assert window.app.zoom.percent == 125
+    window.press('-', CMD)
+    assert window.app.zoom.percent == 110
+}
+
+test "each titlebar button opens and closes its sidebar" {
+    let window = Window.open(1200.0)
+    window.click("right")
+    assert window.width_of("right") == 248.0
+    assert window.width_of("left") == 248.0
+    window.click("left")
+    assert window.width_of("left") == 0.0
+    window.click("right")
+    assert window.width_of("right") == 0.0
+}
+
+test "dragging its edge resizes the left sidebar" {
+    let window = Window.open(1200.0)
+    window.drag(248.0, 300.0)
+    assert window.width_of("left") == 300.0
+    window.drag(300.0, 220.0)
+    assert window.width_of("left") == 220.0
+}
+
+test "dragging its edge resizes the right sidebar" {
+    let window = Window.open(1200.0)
+    window.click("right")
+    window.drag(1200.0 - 248.0, 1200.0 - 400.0)
+    assert window.width_of("right") == 400.0
+    assert window.width_of("left") == 248.0
+}
+
+test "the pointer is on an edge until it leaves or the sidebar closes" {
+    let window = Window.open(1200.0)
+    window.input(.Move { x: 249.0, y: 300.0 })
+    assert window.app.edge == .Some(.Left)
+    window.input(.Move { x: 600.0, y: 300.0 })
+    assert window.app.edge == .None
+    window.input(.Move { x: 249.0, y: 300.0 })
+    window.press('b', CMD)
+    assert window.app.edge == .None
+}
+
+test "the pointer stays on the edge for the whole drag" {
+    let window = Window.open(1200.0)
+    window.input(.Move { x: 248.0, y: 300.0 })
+    window.input(.Down { x: 248.0, y: 300.0 })
+    window.input(.Move { x: 700.0, y: 300.0 })
+    assert window.width_of("left") == 480.0
+    assert window.app.edge == .Some(.Left)
+    window.input(.Up { x: 700.0, y: 300.0 })
+    assert window.app.edge == .None
 }

@@ -18,7 +18,8 @@ nix fmt                           # Nix files
 
 ## Layout
 
-- `app/` is the app. `main.blood` runs it, `app.blood` holds its state and what each message does to it, and `view.blood` draws it. Tests sit beside the code in `*_tests.blood`.
+- `app/` is the app. `main.blood` runs it, `app.blood` holds its state and what each message does to it, and `view.blood` draws it. `sidebar.blood` and `zoom.blood` hold their own rules. Tests sit beside the code in `*_tests.blood`.
+- `app/shortcuts.blood` lists every keyboard shortcut. To add one, add a line there. Use `cmd`: it is Command on a Mac and Control on Linux. Leave the Mac's Control key to the terminal.
 - `libs/` doesn't exist yet. Make a package there only when a second one needs the code.
 - `docs/assets/icon.svg` is the logo. Nix makes the Mac icon from it.
 - `nix/` has the packages, the dev shell and the formatter. `flake.nix` only wires them together.
