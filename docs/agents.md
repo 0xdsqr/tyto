@@ -65,7 +65,7 @@ Codex only says *that* it made room. It doesn't show the summary, so Tyto can't 
 | **T3 Code** | A wrapper | A server that the desktop app starts, or that runs as a service. Each machine keeps its own chats |
 | **Tyto** | A wrapper | One engine for each user. First inside the app, then in the background |
 
-Tyto is a wrapper because the agents people pay for are the ones they already have. Your plan, settings, skills and `AGENTS.md` work as they do in a terminal. A loop of our own could come later as one more agent beside Codex. Nothing here stands in its way.
+Tyto is a wrapper because the agents people pay for are the ones they already have. Your plan, settings, skills and `AGENTS.md` work as they do in a terminal. A loop of our own can come later as [one more agent beside Codex](#a-harness-of-our-own).
 
 ## How Tyto talks with each agent
 
@@ -91,6 +91,21 @@ What we do take from it is its shape: items that are updated by their id, and wh
 - So Tyto will only start the `claude` you installed. It won't sign you in, read your login, or change the program.
 - `claude -p` counts against your plan's limits. Anthropic planned to change that, and paused the change in June 2026.
 - No text says plainly that a window around `claude` is fine. This is the most careful way to do it, not a promise from Anthropic. We check again before that step.
+
+### A harness of our own
+
+The loop itself is small: pi's is under 1,000 lines. The work is in what goes around it, such as tools, limits, retries and compaction. What decides whether it is worth it is who pays for the model:
+
+| Paid with | Our own loop? |
+|---|---|
+| **A ChatGPT plan** | Yes. OpenAI has a sign-in for open-source apps that run on your machine. It is a preview |
+| **An API key**, from anyone | Yes. You pay for what you use |
+| **A model on your own machine** | Yes |
+| **A Claude plan** | No. Only through your own `claude` |
+
+So it would be one more agent in `libs/agent`, and Claude stays wrapped whatever we do. With a loop of our own we would also decide what goes in the context, when to compact, and how to use the provider's prompt cache. With a wrapped agent, those are the agent's to decide.
+
+Others with a Claude plan: opencode starts your `claude` with its tools and compaction turned off, and gives it opencode's own tools. pi signs in by itself and says that this is billed as extra use, not against the plan.
 
 ## What we take, and what we leave
 
@@ -122,5 +137,6 @@ Pages:
 [Codex app-server](https://learn.chatgpt.com/docs/app-server),
 [Claude Code from another program](https://code.claude.com/docs/en/headless),
 [Claude Code's models](https://code.claude.com/docs/en/model-config),
+[ChatGPT plans in open-source apps](https://developers.openai.com/siwc/token-sharing-open-source),
 [Claude Code's terms](https://code.claude.com/docs/en/legal-and-compliance) and
 [Claude plans and `claude -p`](https://support.claude.com/en/articles/15036540).
