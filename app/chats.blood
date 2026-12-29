@@ -158,9 +158,8 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
             chats.choose(id, if model.levels.any({ level => level.id == now }) { now } else { model.usual.clone() })
         }
         .ChooseLevel(level) => {
+            // The panel stays open here too, and shows how far the bar is.
             chats.choose(chats.choice(chats.open.id).model, level)
-            chats.picking = false
-            cmds.focus(tyto.message_field())
         }
         .Send => {
             let (chat, text) = (chats.open.id, chats.draft.text())

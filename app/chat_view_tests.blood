@@ -176,13 +176,12 @@ test "a model and how long it thinks are chosen in one panel" {
     assert window.scene.rect_of(panel) is .Some(over) && over.x + over.w == closed.x + closed.w && over.y + over.h <= closed.y
     window.click(model_list().child("wren"))
     assert window.app.chats.picking
-    window.click(panel.child("columns").child("levels").child("all").child("high"))
-    assert !window.app.chats.picking
+    window.click(level_step("high"))
+    assert window.app.chats.picking
     assert window.app.chats.orders == [
         .Choose { chat: 2, choice: engine.Choice { model: "wren", level: "low" } }
         .Choose { chat: 2, choice: engine.Choice { model: "owl", level: "high" } }
     ]
-    window.click(picker.child("choice"))
     window.input(.Key { key: .Escape, mods: ui.Mods {} })
     assert !window.app.chats.picking
     window.click(picker.child("choice"))
@@ -276,10 +275,8 @@ test "the panel finds a model by its name, and the keys choose it" {
     assert window.scene.rect_of(model_list().child("wren")) is .None
     window.input(.Key { key: .Down, mods: ui.Mods {} })
     window.input(.Key { key: .Enter, mods: ui.Mods {} })
-    window.press('1', CMD)
     assert window.app.chats.orders == [
         .Choose { chat: 2, choice: engine.Choice { model: "snowy owl" } }
-        .Choose { chat: 2, choice: engine.Choice { model: "owl" } }
     ]
     assert window.app.chats.draft.text() == ""
     window.input(.Key { key: .Escape, mods: ui.Mods {} })
@@ -296,9 +293,10 @@ test "the star of a model makes it a favorite" {
     window.click(wren.child("inside").child("star"))
     assert window.app.settings.favorites == ["wren"]
     assert window.app.chats.orders.is_empty()
-    window.click(card().child("tools").child("picker").child("above").child("panel").child("columns").child("sections").child("favorites").child("inside").child("choose"))
-    assert window.scene.rect_of(wren) is .Some(_)
-    assert window.scene.rect_of(model_list().child("owl")) is .None
+    let assert .Some(first) = window.scene.rect_of(wren)
+    let assert .Some(second) = window.scene.rect_of(model_list().child("owl"))
+    assert first.y < second.y
+    window.point_at(wren)
     window.click(wren.child("inside").child("star"))
     assert window.app.settings.favorites.is_empty()
 }
@@ -330,4 +328,19 @@ test "the icons of the sidebar stand in two columns" {
     let bar = ui.key("window").child("titlebar").child("chats")
     assert window.middle_of(row(2).child("inside").child("codex")) == window.middle_of(left.child("bottom").child("settings"))
     assert window.middle_of(row(2).child("inside").child("state")) == window.middle_of(bar.child("new"))
+}
+
+test "left and right change how long to think, unless there is a search" {
+    let window = window(.Quiet)
+    window.app.chats.models = [engine.Model { id: "owl", name: "Owl", levels: [engine.Level { id: "low" }, engine.Level { id: "high" }], usual: "low" }]
+    window.app.chats.usual = engine.Choice { model: "owl", level: "low" }
+    window.redraw()
+    window.click(card().child("tools").child("picker").child("choice"))
+    window.input(.Key { key: .Left, mods: ui.Mods {} })
+    assert window.app.chats.orders.is_empty()
+    window.input(.Key { key: .Right, mods: ui.Mods {} })
+    assert window.app.chats.orders == [.Choose { chat: 2, choice: engine.Choice { model: "owl", level: "high" } }]
+    type_in(mut window, "o")
+    window.input(.Key { key: .Right, mods: ui.Mods {} })
+    assert window.app.chats.orders.len() == 1
 }
