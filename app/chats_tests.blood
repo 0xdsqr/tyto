@@ -1,0 +1,66 @@
+namespace tyto
+
+priv fn hear(mut chats: Chats, move news: engine.News) {
+    let cmds = ui.Cmds.new<Msg>()
+    chats.update(.Hear(move news), mut cmds)
+}
+
+priv fn tell(mut chats: Chats, move msg: ChatMsg) {
+    let cmds = ui.Cmds.new<Msg>()
+    chats.update(move msg, mut cmds)
+}
+
+/// Two chats, with the second one open.
+pub fn two_chats(state: engine.ChatState) -> Chats {
+    let chats = Chats {}
+    hear(mut chats, .Chats([engine.Chat { id: 1, name: "Owls" }, engine.Chat { id: 2, name: "Bears", state }]))
+    hear(mut chats, .Opened { chat: 2, messages: [engine.Message { id: 1, author: .You, text: "Hi" }] })
+    chats
+}
+
+test "an answer grows, and another chat's answer doesn't show" {
+    let chats = two_chats(.Answering)
+    hear(mut chats, .Added { chat: 2, message: engine.Message { id: 2, author: .Agent, text: "One" } })
+    hear(mut chats, .More { chat: 2, message: 2, text: " two" })
+    hear(mut chats, .Added { chat: 1, message: engine.Message { id: 3, author: .Agent, text: "Other" } })
+    assert chats.open.messages.len() == 2
+    assert chats.open.messages[1].passages == [Passage { text: "One two" }]
+    hear(mut chats, .Finished { chat: 2, message: 2, text: "One two three" })
+    assert chats.open.messages[1].message.text == "One two three"
+}
+
+test "sending empties the box and tells the engine" {
+    let chats = two_chats(.Quiet)
+    chats.draft.set("Hello")
+    tell(mut chats, .Send)
+    assert chats.orders == [.Say { chat: 2, text: "Hello" }]
+    assert chats.draft.value == ""
+    tell(mut chats, .Send)
+    assert chats.orders.len() == 1
+}
+
+test "a message waits in the box while an answer is coming" {
+    let chats = two_chats(.Answering)
+    chats.draft.set("Hello")
+    tell(mut chats, .Send)
+    assert chats.orders.is_empty()
+    assert chats.draft.value == "Hello"
+}
+
+test "opening another chat keeps the name that is being typed" {
+    let chats = two_chats(.Quiet)
+    tell(mut chats, .Rename(2))
+    chats.name.set("Brown bears")
+    tell(mut chats, .Open(1))
+    assert chats.renaming == .None
+    assert chats.orders == [.Rename { chat: 2, name: "Brown bears" }, .Open(1)]
+}
+
+test "escape leaves the name as it was" {
+    let chats = two_chats(.Quiet)
+    tell(mut chats, .Rename(2))
+    chats.name.set("Oops")
+    tell(mut chats, .CancelName)
+    assert chats.renaming == .None
+    assert chats.orders.is_empty()
+}

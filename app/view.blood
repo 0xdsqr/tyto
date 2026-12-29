@@ -6,6 +6,8 @@ namespace tyto
 priv const TITLEBAR_H: f32 = 52.0
 priv const WINDOW_BUTTONS_W: f32 = 84.0
 
+priv const SIDEBAR_PAD: f32 = 12.0
+
 /// How much of the space around a sidebar's edge can be dragged.
 priv const EDGE_W: f32 = 9.0
 
@@ -14,7 +16,7 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
     let titlebar_h = TITLEBAR_H / app.settings.zoom.factor()
     let (left, right) = (app.sidebars.left, app.sidebars.right)
     let (left_w, right_w): (f32, f32) = match app.page {
-        .Blank => tyto.fit_sidebars(shown_width("left", left, mut v), shown_width("right", right, mut v), v.width())
+        .Chats => tyto.fit_sidebars(shown_width("left", left, mut v), shown_width("right", right, mut v), v.width())
         .Settings(_) => (std.num.min(left.width, v.width() / 2.0), 0.0)
     }
     let look = app.theme().palette()
@@ -24,8 +26,8 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
             if left_w > 0.0 {
                 sidebar("left", left_w, titlebar_h, look, mut v) { mut v =>
                     match app.page {
-                        .Blank => {
-                            v.space()
+                        .Chats => {
+                            tyto.chat_list(mut v, app.chats, left_w - 2.0 * SIDEBAR_PAD, look)
                             tyto.icon_button(mut v, "settings", "Settings", "gearshape", look, .Show(.Settings(.Appearance)))
                         }
                         .Settings(section) => tyto.settings_sections(mut v, section, look)
@@ -35,7 +37,7 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
             }
             v.col("main", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: titlebar_h, right: 0.0, bottom: 0.0 } }) { mut v =>
                 match app.page {
-                    .Blank => {}
+                    .Chats => tyto.chat_page(mut v, app.chats, look)
                     .Settings(section) => tyto.settings_page(mut v, section, app, look)
                 }
             }
@@ -71,7 +73,7 @@ priv fn side_name(side: tyto.Side) -> str {
 
 priv fn sidebar(key: str, width: f32, titlebar_h: f32, look: tyto.Palette, mut v: ui.View<tyto.Msg>, body: |mut ui.View<tyto.Msg>| -> ()) {
     let ground = v.style(ui.Style { bg: .Some(look.side), clip_children: true })
-    v.col(key, ui.Box { style: ground, w: .Fixed(width), h: .Fill, pad: ui.Insets { left: 12.0, top: titlebar_h, right: 12.0, bottom: 12.0 } }) { mut v => body(mut v) }
+    v.col(key, ui.Box { style: ground, w: .Fixed(width), h: .Fill, pad: ui.Insets { left: SIDEBAR_PAD, top: titlebar_h, right: SIDEBAR_PAD, bottom: SIDEBAR_PAD } }) { mut v => body(mut v) }
 }
 
 /// The part of a sidebar's edge that can be dragged, laid over the line.

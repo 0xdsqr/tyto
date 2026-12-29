@@ -1,0 +1,40 @@
+namespace tyto
+
+test "marks go and code keeps its backticks" {
+    assert read_markdown("Some **bold**, *soft* and `code` [here](https://example.com)\nand on") == [Passage { text: "Some bold, soft and `code` here and on" }]
+}
+
+test "lists keep their marks and depth" {
+    assert read_markdown("- one\n- two\n  1. deep\n  2. deeper\n\nafter") == [
+        Passage { text: "one", mark: "•", depth: 1 }
+        Passage { text: "two", mark: "•", depth: 1 }
+        Passage { text: "deep", mark: "1.", depth: 2 }
+        Passage { text: "deeper", mark: "2.", depth: 2 }
+        Passage { text: "after" }
+    ]
+}
+
+test "an item after a nested list is back in its own" {
+    let passages = read_markdown("- one\n  - deep\n- two\n\n  more of two")
+    assert [passage.depth for passage in passages] == [1, 2, 1, 1]
+    assert [passage.mark.clone() for passage in passages] == ["•", "•", "•", ""]
+}
+
+test "headings, quotes, code and lines are passages of their own" {
+    assert read_markdown("# Title\n\n> said\n\n```sh\nls\n\npwd\n```\n\n---") == [
+        Passage { kind: .Heading, text: "Title" }
+        Passage { kind: .Quote, text: "said" }
+        Passage { kind: .Code, text: "ls\n\npwd" }
+        Passage { kind: .Line }
+    ]
+}
+
+test "code that is still being written is already code" {
+    assert read_markdown("```sh\nls") == [Passage { kind: .Code, text: "ls" }]
+}
+
+test "a table stays readable as it was written" {
+    let passages = read_markdown("| a | b |\n|---|---|\n| 1 | 2 |")
+    assert passages.len() == 1 && passages[0].kind == .Code
+    assert passages[0].text.contains("| 1 | 2 |")
+}

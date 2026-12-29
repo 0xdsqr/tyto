@@ -1,0 +1,68 @@
+/// The chats in the left sidebar.
+namespace tyto
+
+priv const LEFT: ui.Id = ui.key("window").child("panes").child("left")
+
+/// The box in which a chat is renamed.
+pub fn name_field(chat: u64) -> ui.Id { LEFT.child("chats").index(chat).child("name") }
+
+/// The parts of a row beside its name.
+priv const ROW_PAD: f32 = 9.0
+priv const ICON_W: f32 = 16.0
+
+/// `width` is that of a row.
+pub fn chat_list(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, look: tyto.Palette) {
+    tyto.sidebar_row(mut v, "new", "New chat", "square.and.pencil", false, look, .Chat(.New))
+    v.spacer("gap", .Fill, .Fixed(12.0))
+    v.scroll("chats", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+        for i in 0..chats.all.len() {
+            let chat = chats.all[chats.all.len() - 1 - i]
+            if chats.renaming == .Some(chat.id) { rename_row(mut v, chat.id, chats.name, look) }
+            else { chat_row(mut v, chat, chat.id == chats.open.id, width - ICON_W - 3.0 * ROW_PAD, look) }
+        }
+    }
+}
+
+/// A click opens the chat, and a second one right after renames it.
+priv fn chat_row(mut v: ui.View<tyto.Msg>, chat: engine.Chat, open: bool, name_w: f32, look: tyto.Palette) {
+    v.stack_ix(chat.id, ui.Box { h: .Fixed(32.0) }) { mut v =>
+        let button = v.style(ui.Style {
+            radius: 7.0
+            bg: .Some(if open { look.on } else { ui.Color.clear() })
+            hover_bg: .Some(if open { look.on } else { look.hover })
+            pressed_bg: .Some(look.on)
+            focus_for: v.scope_id().child("button")
+        })
+        let name = tyto.chat_name(chat)
+        v.button_box("button", "", .Fill, .Fill, button, .Chat(.Open(chat.id)))
+        v.describe_label(name)
+        if open { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+        v.on_input_masked(ui.InputMask.of(.Down)) { move event =>
+            if event.kind is .Down { button: .Left, clicks: 2 } { .Send(.Chat(.Rename(chat.id))) } else { .Pass }
+        }
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: ROW_PAD, pad: ui.Insets.xy(ROW_PAD, 0.0) }) { mut v =>
+            v.decorative()
+            chat_icon(mut v, chat.state, if open { look.text } else { look.quiet }, look)
+            tyto.one_line(mut v, "name", name, 13.0, ui.FACE_MEDIUM, if open { look.text } else { look.quiet }, name_w)
+        }
+    }
+}
+
+priv fn rename_row(mut v: ui.View<tyto.Msg>, chat: u64, name: ui.TextField, look: tyto.Palette) {
+    let frame = v.style(ui.Style { radius: 7.0, bg: .Some(look.main), border_w: 1.0, border: .Some(look.accent) })
+    v.row_ix(chat, ui.Box { style: frame, h: .Fixed(32.0), align: .Center, gap: ROW_PAD, pad: ui.Insets.xy(ROW_PAD, 0.0) }) { mut v =>
+        chat_icon(mut v, .Quiet, look.quiet, look)
+        let words = tyto.field_words(mut v, 13.0, ui.FACE_MEDIUM, look.text)
+        v.text_field("name", "Name", name, ui.FieldSpec { h: .Fill, style: words }, |move change| .Chat(.EditName(move change)))
+        v.on_key(.Enter, ui.Mods {}, .Chat(.SaveName))
+        v.on_key(.Escape, ui.Mods {}, .Chat(.CancelName))
+    }
+}
+
+priv fn chat_icon(mut v: ui.View<tyto.Msg>, state: engine.ChatState, color: ui.Color, look: tyto.Palette) {
+    let (symbol, ink) = match state {
+        .Quiet => ("bubble.left", color)
+        .Answering => ("ellipsis.bubble", look.accent)
+    }
+    v.system_symbol("icon", symbol, ICON_W, 13.0, ui.FACE_MEDIUM, .Color { color: ink })
+}

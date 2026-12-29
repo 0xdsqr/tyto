@@ -1,12 +1,12 @@
 /// What the app knows, what can happen to it, and the window it asks for.
 namespace tyto
 
-@derive(Eq, Show)
 pub struct App {
     pub sidebars: tyto.Sidebars = tyto.Sidebars {}
     /// The sidebar whose edge the pointer is on.
     pub edge: Option<tyto.Side> = .None
-    pub page: tyto.Page = .Blank
+    pub page: tyto.Page = .Chats
+    pub chats: tyto.Chats = tyto.Chats {}
     pub settings: tyto.Settings = tyto.Settings {}
     pub problem: Option<tyto.SettingsProblem> = .None
     pub recorder: tyto.Recorder = tyto.Recorder {}
@@ -17,19 +17,19 @@ pub struct App {
 /// What the window shows. The settings take all of it, with their sections in the left sidebar.
 @derive(Copy, Eq, Show)
 pub enum Page {
-    Blank
+    Chats
     Settings(tyto.SettingsSection)
 }
 
 @derive(Copy, Eq, Show, ui.Choice)
 pub enum SettingsSection { Appearance, Keyboard }
 
-@derive(Copy, Eq, Show)
 pub enum Msg {
     ToggleSidebar(tyto.Side)
     ResizeSidebar { side: tyto.Side, width: f32 }
     PointAtEdge(Option<tyto.Side>)
     Show(tyto.Page)
+    Chat(tyto.ChatMsg)
     ZoomIn
     ZoomOut
     ChooseTheme(tyto.ThemeChoice)
@@ -46,11 +46,11 @@ pub enum Msg {
 /// The theme to draw with.
 pub fn App.theme(app: tyto.App) -> tyto.Theme { app.settings.theme.theme(app.system) }
 
-pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut _cmds: ui.Cmds<tyto.Msg>) {
+pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut cmds: ui.Cmds<tyto.Msg>) {
     match msg {
-        // The settings have no right sidebar, and keep the left one for their sections.
-        .ToggleSidebar(_) if app.page is .Settings(_) => {}
         .ToggleSidebar(side) => {
+            // The settings have no right sidebar, and keep the left one for their sections.
+            if app.page is .Settings(_) { return }
             match side {
                 .Left => app.sidebars.left.toggle()
                 .Right => app.sidebars.right.toggle()
@@ -67,6 +67,7 @@ pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut _cmds: ui.Cmds<tyto.Msg
             app.edge = .None
             app.recorder = tyto.Recorder {}
         }
+        .Chat(chat) => app.chats.update(chat.clone(), mut cmds)
         .ZoomIn => app.settings.zoom = app.settings.zoom.larger()
         .ZoomOut => app.settings.zoom = app.settings.zoom.smaller()
         .ChooseTheme(theme) => app.settings.theme = theme

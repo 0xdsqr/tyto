@@ -1,15 +1,26 @@
 namespace tyto
 
-/// How often to look whether macOS has become light or dark. It doesn't tell the window.
+/// How often to look for what nothing tells the window: whether macOS became light or dark, and what
+/// the agent wrote. A chat that is being answered moves with every frame or two.
 priv const IDLE_WAIT_MS: u64 = 1000
+priv const ANSWER_WAIT_MS: u64 = 30
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, tyto.SystemSettings, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio } {
-        let runner = ui.app.Runner.open<ui.app.Main, tyto.Msg>()
-        defer runner.close()
-        runner.set_idle_wait_ms(IDLE_WAIT_MS)
+    provide { ui.WindowHost, tyto.SystemSettings, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio } {
         let disk = tyto.Disk.open()
         let app = disk.app(tyto.system_theme())
+        let shell = std.sys.Env.var_non_empty("SHELL") ?? "/bin/zsh"
+        let engine = try { engine.Engine.open(engine.Place { shell, folder: tyto.state_folder() })? } catch {
+            std.sys.IoError { path, .. } => {
+                std.sys.Stdio.eprintln("Can't make ${path}")
+                return 1
+            }
+        }
+        defer engine.close()
+        let runner = ui.app.Runner.open<ui.app.Main, tyto.Msg>()
+        defer runner.close()
+        let reader = tyto.Reader {}
+        engine.send(.OpenLast)
         while runner.next(mut app, tyto.windows, tyto.draw, tyto.update) {
             // The runner would wait forever for a window that macOS did not open.
             if runner.has_open_error(ui.app.MAIN) { return 1 }
@@ -17,6 +28,12 @@ pub fn main() -> u8 {
             let system = tyto.system_theme()
             if system != app.system { let _ = runner.send(mut app, ui.app.MAIN, .SystemTheme(system), tyto.update) }
             if disk.save(app) is .Some(msg) { let _ = runner.send(mut app, ui.app.MAIN, msg, tyto.update) }
+
+            for order in move std.mem.take(mut app.chats.orders) { engine.send(move order) }
+            engine.run()
+            for news in move engine.take_news() { let _ = runner.send(mut app, ui.app.MAIN, .Chat(.Hear(move news)), tyto.update) }
+            runner.set_idle_wait_ms(if engine.is_answering() { ANSWER_WAIT_MS } else { IDLE_WAIT_MS })
+            if tyto.follow(mut reader, app.chats, mut runner) is .Some(msg) { let _ = runner.send(mut app, ui.app.MAIN, msg, tyto.update) }
         }
         disk.close(app)
         0

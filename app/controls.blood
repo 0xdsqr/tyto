@@ -2,7 +2,7 @@
 namespace tyto
 
 /// A square button with one of Apple's symbols.
-pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, look: tyto.Palette, msg: tyto.Msg) {
+pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, look: tyto.Palette, move msg: tyto.Msg) {
     v.stack(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0) }) { mut v =>
         let button = v.style(ui.Style {
             radius: 7.0
@@ -11,7 +11,7 @@ pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, 
             pressed_bg: .Some(look.on)
             focus_for: v.scope_id().child("button")
         })
-        v.button_box("button", "", .Fill, .Fill, button, msg)
+        v.button_box("button", "", .Fill, .Fill, button, move msg)
         v.describe_label(label)
         let middle = v.style(ui.Style { pad: ui.Insets.all(6.0) })
         v.col("symbol", ui.Box { style: middle, h: .Fill }) { mut v =>
@@ -22,7 +22,7 @@ pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, 
 }
 
 /// A row of a sidebar, with a symbol and a name. `on` marks the one that is open.
-pub fn sidebar_row(mut v: ui.View<tyto.Msg>, key: str, name: str, symbol: str, on: bool, look: tyto.Palette, msg: tyto.Msg) {
+pub fn sidebar_row(mut v: ui.View<tyto.Msg>, key: str, name: str, symbol: str, on: bool, look: tyto.Palette, move msg: tyto.Msg) {
     v.stack(key, ui.Box { h: .Fixed(32.0) }) { mut v =>
         let button = v.style(ui.Style {
             radius: 7.0
@@ -31,7 +31,7 @@ pub fn sidebar_row(mut v: ui.View<tyto.Msg>, key: str, name: str, symbol: str, o
             pressed_bg: .Some(look.on)
             focus_for: v.scope_id().child("button")
         })
-        v.button_box("button", "", .Fill, .Fill, button, msg)
+        v.button_box("button", "", .Fill, .Fill, button, move msg)
         v.describe_label(name)
         if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
         v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 9.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
@@ -57,4 +57,25 @@ pub fn line_h(mut v: ui.View<tyto.Msg>, key: str, look: tyto.Palette) {
 pub fn words(mut v: ui.View<tyto.Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
     let style = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
     v.text_box(key, text, .Fill, .Hug, style)
+}
+
+/// Text on one line. What doesn't fit in `room` is cut, with "…" at the end.
+pub fn one_line(mut v: ui.View<tyto.Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color, room: f32) {
+    let font = ui.Font.sized(size, face)
+    let shown = text.clone()
+    if v.measure_text(text, font) > room {
+        // The longest start that fits is between these.
+        let (low, high) = (0u64, text.len())
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if v.measure_text("${text[..std.text.floor_char_boundary(text, middle)]}…", font) > room { high = middle - 1 } else { low = middle }
+        }
+        shown = "${text[..std.text.floor_char_boundary(text, low)].trim_end()}…"
+    }
+    v.text_box(key, shown, .Fill, .Hug, v.style(ui.Style { font, color: .Some(color) }))
+}
+
+/// The style of a text field inside a box that has its own ground and padding.
+pub fn field_words(mut v: ui.View<tyto.Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color), bg: .Some(ui.Color.clear()), pad: ui.Insets.all(0.0) })
 }

@@ -40,7 +40,7 @@ pub const SHORTCUTS: [tyto.ShortcutLine; 4] = [
     },
 ]
 
-pub fn Shortcut.line(shortcut: tyto.Shortcut) -> tyto.ShortcutLine { SHORTCUTS[ui.Choice.index(shortcut)] }
+pub fn Shortcut.line(shortcut: tyto.Shortcut) -> tyto.ShortcutLine { SHORTCUTS[ui.Choice.index(shortcut)].clone() }
 
 /// The keys that people chose. A shortcut that nobody changed has its usual ones.
 @derive(Eq, Show)
@@ -81,11 +81,11 @@ pub fn Shortcuts.bind(shortcuts: tyto.Shortcuts, mut v: ui.View<tyto.Msg>) {
         if key is .Char { ch: '+' } {
             // `Keys.pressed` tells why these are the same.
             for shift in [false, true] {
-                v.key(.Char { ch: '+' }, ui.Mods { shift, ..mods }, line.msg)
-                v.key(.Char { ch: '=' }, ui.Mods { shift, ..mods }, line.msg)
+                v.key(.Char { ch: '+' }, ui.Mods { shift, ..mods }, line.msg.clone())
+                v.key(.Char { ch: '=' }, ui.Mods { shift, ..mods }, line.msg.clone())
             }
         } else {
-            v.key(key, mods, line.msg)
+            v.key(key, mods, line.msg.clone())
         }
     }
 }

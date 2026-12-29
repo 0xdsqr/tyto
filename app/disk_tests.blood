@@ -8,7 +8,7 @@ test "everything comes back after quitting" {
         app.sidebars.left.toggle()
         app.sidebars.right.toggle()
         app.sidebars.right.resize(320.0)
-        assert disk.save(app) == .Some(.SettingsSaved(.None))
+        assert disk.save(app) is .Some(.SettingsSaved(.None))
         let again = tyto.Disk.open().app(.Dark)
         assert again.settings == app.settings
         assert again.sidebars == app.sidebars
@@ -49,11 +49,11 @@ test "what couldn't be saved is saved with the next change" {
         std.sys.Fs.make_dir_all(std.path.parent(tyto.settings_path())?)?
         std.sys.write_text(tyto.settings_path(), "[appearance\n")?
         app.settings.theme = .Light
-        assert disk.save(app) == .Some(.SettingsSaved(.Some(.Mistake { line: 1 })))
-        assert disk.save(app) == .None
+        assert disk.save(app) is .Some(.SettingsSaved(.Some(.Mistake { line: 1 })))
+        assert disk.save(app) is .None
         std.sys.write_text(tyto.settings_path(), "")?
         app.settings.zoom = tyto.Zoom { percent: 125 }
-        assert disk.save(app) == .Some(.SettingsSaved(.None))
+        assert disk.save(app) is .Some(.SettingsSaved(.None))
         assert tyto.Disk.open().app(.Dark).settings == app.settings
     }
 }

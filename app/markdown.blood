@@ -1,0 +1,73 @@
+/// Reads what agents write, which is Markdown, into passages to draw. Blood's text has one style per
+/// box, so words in bold or italics are plain, and code in a line keeps its backticks.
+namespace tyto
+
+@derive(Copy, Eq, Show)
+pub enum PassageKind { Words, Heading, Quote, Code, Line }
+
+@derive(Eq, Show)
+pub struct Passage {
+    pub kind: tyto.PassageKind = .Words
+    pub text: str = ""
+    /// What stands before the first passage of a list item: a bullet or a number.
+    pub mark: str = ""
+    /// How many lists it is in.
+    pub depth: u64 = 0
+}
+
+pub fn read_markdown(source: str) -> Vec<tyto.Passage> {
+    let passages: Vec<tyto.Passage> = []
+    let (mark, depth, quotes) = ("", 0u64, 0u64)
+    md.parse_events(source, .Gfm) { batch, mut inlines =>
+        for event in batch.events {
+            match event {
+                .Quote { count } => quotes += count
+                .EndQuote { count } => quotes -= count
+                .Item { kind, position, .. } => {
+                    if position is .First { .. } { depth += 1 }
+                    mark = match kind {
+                        .Bullet { .. } => "•"
+                        .Ordered { start, .. } => "${start}."
+                    }
+                }
+                .EndItem => mark = ""
+                .EndList { count, .. } => {
+                    depth -= count
+                    mark = ""
+                }
+                .Heading { text, .. } => passages.push(tyto.Passage { kind: .Heading, text: plain(text.slice(batch.text), mut inlines) })
+                .Para { text, .. } => passages.push(tyto.Passage {
+                    kind: if quotes > 0 { .Quote } else { .Words }
+                    text: plain(text.slice(batch.text), mut inlines)
+                    mark: std.mem.take(mut mark)
+                    depth
+                })
+                .Code { text, .. } | .Raw { text } | .Table { text, .. } => {
+                    let code = std.text.from_utf8_lossy(text.slice(batch.text))
+                    passages.push(tyto.Passage { kind: .Code, text: code.trim_end().clone(), mark: std.mem.take(mut mark), depth })
+                }
+                .Rule => passages.push(tyto.Passage { kind: .Line })
+            }
+        }
+    }
+    passages
+}
+
+/// Text without its marks.
+priv fn plain(source: [u8], mut inlines: md.Inlines) -> str {
+    let out = std.bytes.Bytes.new()
+    inlines.parse(source) { piece =>
+        match piece {
+            .Text { text } | .Html { text } | .Autolink { text, .. } => out.push_bytes(text)
+            .Code { text } => {
+                out.push_str("`")
+                out.push_bytes(text)
+                out.push_str("`")
+            }
+            .Break { kind: .Hard } => out.push_str("\n")
+            .Break { kind: .Soft } => out.push_str(" ")
+            .Open { .. } | .Close { .. } | .Link { .. } | .EndLink | .Image { .. } | .EndImage => {}
+        }
+    }
+    out.into_str_lossy()
+}

@@ -27,6 +27,7 @@ Read `docs/architecture.md` before you add a part, and `docs/agents.md` before y
 - `app/settings.blood` holds the settings. To add one, add a field, a `Setting` with its name in the file, how to read and write it, a control in `settings_view.blood`, and a line in `docs/settings.md`. Every setting works from the app, the file and Nix.
 - `app/state.blood` holds what Tyto remembers by itself, such as the width of a sidebar. That is not a setting.
 - `app/theme.blood` has every colour, for light and dark. Take colours from the `Palette` there, and draw controls with `controls.blood`: the ones in `ui.kit` can't change their colours.
+- `app/chats.blood` holds the chats that the window shows, and turns clicks into orders. `chats_view.blood` draws the list, `chat_view.blood` the open chat, `markdown.blood` splits an answer into parts to draw, and `reader.blood` scrolls.
 - `libs/engine/` owns the chats: it saves them in SQLite and runs Codex. The window sends it an `Order` and shows its `News`. It can't draw or wait, and `codex.blood` only turns bytes into events, so it is tested without Codex.
 - `libs/` is for code that has to work without the window, or that more than one package needs. Each package lists the `caps` it uses, and no more. Everything else goes in `app/`.
 - `docs/assets/icon.svg` is the logo. Nix makes the Mac icon from it.

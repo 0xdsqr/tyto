@@ -2,13 +2,16 @@
 /// what Tyto remembers for them, and only Tyto writes it.
 namespace tyto
 
-pub fn settings_path() -> str needs { std.sys.Env } { home_path("XDG_CONFIG_HOME", ".config", "settings.toml") }
+pub fn settings_path() -> str needs { std.sys.Env } { "${home_folder("XDG_CONFIG_HOME", ".config")}/settings.toml" }
 
-pub fn state_path() -> str needs { std.sys.Env } { home_path("XDG_STATE_HOME", ".local/state", "window.toml") }
+pub fn state_path() -> str needs { std.sys.Env } { "${state_folder()}/window.toml" }
 
-priv fn home_path(variable: str, usual: str, name: str) -> str needs { std.sys.Env } {
+/// Where the engine keeps the chats, too.
+pub fn state_folder() -> str needs { std.sys.Env } { home_folder("XDG_STATE_HOME", ".local/state") }
+
+priv fn home_folder(variable: str, usual: str) -> str needs { std.sys.Env } {
     let folder = std.sys.Env.var_non_empty(variable) ?? "${std.sys.Env.var("HOME") ?? ""}/${usual}"
-    "${folder}/tyto/${name}"
+    "${folder}/tyto"
 }
 
 /// Writes the whole file at once, after making its folder. A link stays a link.

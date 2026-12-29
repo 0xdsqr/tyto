@@ -103,7 +103,7 @@ The loop itself is small: pi's is under 1,000 lines. The work is in what goes ar
 | **A model on your own machine** | Yes |
 | **A Claude plan** | No. Only through your own `claude` |
 
-So it would be one more agent in `libs/agent`, and Claude stays wrapped whatever we do. With a loop of our own we would also decide what goes in the context, when to compact, and how to use the provider's prompt cache. With a wrapped agent, those are the agent's to decide.
+So it would be one more agent in `libs/engine`, and Claude stays wrapped whatever we do. With a loop of our own we would also decide what goes in the context, when to compact, and how to use the provider's prompt cache. With a wrapped agent, those are the agent's to decide.
 
 Others with a Claude plan: opencode starts your `claude` with its tools and compaction turned off, and gives it opencode's own tools. pi signs in by itself and says that this is billed as extra use, not against the plan.
 

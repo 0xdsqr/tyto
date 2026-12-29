@@ -1,0 +1,144 @@
+/// The chats as the window knows them. The engine owns them: the window sends it `orders`, and changes
+/// what it shows when the news comes back.
+namespace tyto
+
+pub struct Chats {
+    /// The newest last.
+    pub all: Vec<engine.Chat> = []
+    pub open: tyto.OpenChat = tyto.OpenChat {}
+    pub draft: ui.TextField = ui.TextField {}
+    /// The chat whose name is being changed, and the new name.
+    pub renaming: Option<u64> = .None
+    pub name: ui.TextField = ui.TextField {}
+    /// Why chats aren't being saved.
+    pub unsaved: Option<str> = .None
+    /// What the engine is to do, which `main` hands over.
+    pub orders: Vec<engine.Order> = []
+}
+
+pub struct OpenChat {
+    /// Engine ids start at 1, so 0 is no chat.
+    pub id: u64 = 0
+    pub messages: Vec<tyto.ShownMessage> = []
+    /// The message of yours that is being read, which the rail marks.
+    pub reading: Option<u64> = .None
+    /// The message to scroll to.
+    pub jump: Option<u64> = .None
+}
+
+/// A message with its Markdown read, so that drawing doesn't have to.
+pub struct ShownMessage {
+    pub message: engine.Message
+    pub passages: Vec<tyto.Passage> = []
+}
+
+pub enum ChatMsg {
+    New
+    Open(u64)
+    Rename(u64)
+    EditName(ui.FieldChange)
+    SaveName
+    CancelName
+    EditDraft(ui.FieldChange)
+    Send
+    Stop
+    Hear(engine.News)
+    JumpTo(u64)
+    Reading(Option<u64>)
+}
+
+/// What a chat is called. Its first message names it.
+pub fn chat_name(chat: engine.Chat) -> str { if chat.name == "" { "Untitled" } else { chat.name.clone() } }
+
+pub fn Chats.find(chats: tyto.Chats, id: u64) -> Option<engine.Chat> { chats.all.find({ chat => chat.id == id }) }
+
+pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.Cmds<tyto.Msg>) {
+    match move msg {
+        .New => {
+            chats.save_name()
+            chats.orders.push(.New)
+        }
+        .Open(id) => {
+            chats.save_name()
+            if chats.open.id != id { chats.orders.push(.Open(id)) }
+        }
+        .Rename(id) => {
+            let .Some(chat) = chats.find(id) else { return }
+            chats.renaming = .Some(id)
+            chats.name.set(tyto.chat_name(chat))
+            chats.name.select_all()
+            cmds.focus(tyto.name_field(id))
+        }
+        .EditName(change) => { let _ = chats.name.apply_change(change) }
+        .SaveName => {
+            chats.save_name()
+            cmds.focus(tyto.message_field())
+        }
+        .CancelName => {
+            chats.renaming = .None
+            cmds.focus(tyto.message_field())
+        }
+        .EditDraft(change) => {
+            chats.save_name()
+            let _ = chats.draft.apply_change(change)
+        }
+        .Send => {
+            let (chat, text) = (chats.open.id, chats.draft.value.clone())
+            // The message stays in the box while an answer is coming.
+            if chat == 0 || chats.is_answering(chat) || text.trim() == "" { return }
+            chats.orders.push(.Say { chat, text })
+            chats.draft.set("")
+        }
+        .Stop => chats.orders.push(.Stop(chats.open.id))
+        .Hear(news) => chats.hear(move news, mut cmds)
+        .JumpTo(message) => chats.open.jump = .Some(message)
+        .Reading(message) => {
+            chats.open.reading = message
+            chats.open.jump = .None
+        }
+    }
+}
+
+pub fn Chats.is_answering(chats: tyto.Chats, id: u64) -> bool {
+    if chats.find(id) is .Some(chat) { chat.state == .Answering } else { false }
+}
+
+/// Keeps the name that is being typed, if there is one.
+priv fn Chats.save_name(mut chats: tyto.Chats) {
+    if chats.renaming is .Some(chat) { chats.orders.push(.Rename { chat, name: chats.name.value.clone() }) }
+    chats.renaming = .None
+}
+
+priv fn Chats.hear(mut chats: tyto.Chats, move news: engine.News, mut cmds: ui.Cmds<tyto.Msg>) {
+    match move news {
+        .Chats(all) => chats.all = all
+        .Opened { chat, messages } => {
+            chats.open = tyto.OpenChat { id: chat, messages: [tyto.show_message(message) for message in messages] }
+            cmds.focus(tyto.message_field())
+        }
+        // Another chat reads its messages when it is opened.
+        .Added { chat, message } => if chat == chats.open.id { chats.open.messages.push(tyto.show_message(message)) }
+        .More { chat, message, text } => if chats.open.find(chat, message) is .Some(at) {
+            chats.open.messages[at].write("${chats.open.messages[at].message.text}${text}")
+        }
+        .Finished { chat, message, text } => if chats.open.find(chat, message) is .Some(at) { chats.open.messages[at].write(text) }
+        .Unsaved(why) => chats.unsaved = .Some(why)
+    }
+}
+
+priv fn OpenChat.find(open: tyto.OpenChat, chat: u64, message: u64) -> Option<u64> {
+    if chat != open.id { return .None }
+    open.messages.find_index({ shown => shown.message.id == message })
+}
+
+/// Only agents write Markdown.
+pub fn show_message(message: engine.Message) -> tyto.ShownMessage {
+    let shown = tyto.ShownMessage { message: message.clone() }
+    shown.write(message.text)
+    shown
+}
+
+priv fn ShownMessage.write(mut shown: tyto.ShownMessage, text: str) {
+    shown.message.text = text.clone()
+    if shown.message.author == .Agent { shown.passages = tyto.read_markdown(text) }
+}

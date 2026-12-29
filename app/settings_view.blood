@@ -2,7 +2,7 @@
 namespace tyto
 
 pub fn settings_sections(mut v: ui.View<tyto.Msg>, open: tyto.SettingsSection, look: tyto.Palette) {
-    tyto.sidebar_row(mut v, "back", "Back", "chevron.left", false, look, .Show(.Blank))
+    tyto.sidebar_row(mut v, "back", "Back", "chevron.left", false, look, .Show(.Chats))
     v.spacer("gap", .Fill, .Fixed(12.0))
     for i in 0..ui.Choice.count<tyto.SettingsSection>() {
         if ui.Choice.from_index<tyto.SettingsSection>(i) is .Some(section) {

@@ -1,0 +1,85 @@
+namespace tyto
+
+priv fn window(state: engine.ChatState) -> Window {
+    let window = Window.open(1200.0)
+    window.app.chats = two_chats(state)
+    window.redraw()
+    window
+}
+
+/// Adds long talk to the open chat: messages 11, 13, … are yours.
+priv fn talk(mut w: Window, count: u64) {
+    for i in 0..count {
+        let author: engine.Author = if i % 2 == 0 { .You } else { .Agent }
+        w.app.chats.open.messages.push(show_message(engine.Message { id: 10 + w.app.chats.open.messages.len(), author, text: "line\n\n".repeat(if i % 2 == 0 { 1 } else { 12 }) }))
+    }
+    w.redraw()
+}
+
+/// What `main` does after each frame.
+priv fn settle(mut w: Window, mut reader: Reader) {
+    for _ in 0..3 {
+        if reader.follow(w.app.chats, mut w.scene) is .Some(msg) {
+            let cmds = ui.Cmds.new<Msg>()
+            update(mut w.app, msg, mut cmds)
+        }
+        w.redraw()
+    }
+}
+
+priv fn row(chat: u64) -> ui.Id { ui.key("window").child("panes").child("left").child("chats").index(chat) }
+
+test "a click opens a chat, and a double click renames it" {
+    let window = window(.Quiet)
+    window.click(row(1))
+    assert window.app.chats.orders == [.Open(1)]
+    assert window.app.chats.renaming == .None
+    window.click(row(1))
+    assert window.app.chats.renaming == .Some(1)
+    assert window.app.chats.name.value == "Owls"
+    window.input(.Commit { text: "Snowy" })
+    window.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert window.app.chats.renaming == .None
+    assert window.app.chats.orders[window.app.chats.orders.len() - 1] == .Rename { chat: 1, name: "Snowy" }
+}
+
+test "return sends what was typed" {
+    let window = window(.Quiet)
+    window.click(message_field())
+    window.input(.Commit { text: "Hello" })
+    window.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert window.app.chats.orders == [.Say { chat: 2, text: "Hello" }]
+}
+
+test "the button stops an answer" {
+    let window = window(.Answering)
+    window.click(ui.key("window").child("panes").child("main").child("chat").child("write").child("box").child("stop"))
+    assert window.app.chats.orders == [.Stop(2)]
+}
+
+test "a chat opens at its end and stays there while it grows" {
+    let window = window(.Quiet)
+    let reader = Reader {}
+    talk(mut window, 6)
+    settle(mut window, mut reader)
+    let pane = conversation(2)
+    let first = window.scene.scroll_of(pane)
+    assert first > 0.0
+    talk(mut window, 2)
+    settle(mut window, mut reader)
+    assert window.scene.scroll_of(pane) > first
+    assert window.app.chats.open.reading == .Some(17)
+}
+
+test "a tick goes to its message" {
+    let window = window(.Quiet)
+    let reader = Reader {}
+    talk(mut window, 8)
+    settle(mut window, mut reader)
+    assert window.app.chats.open.reading == .Some(17)
+    window.click(ui.key("window").child("panes").child("main").child("chat").child("said").child("rail").index(13))
+    settle(mut window, mut reader)
+    assert window.app.chats.open.reading == .Some(13)
+    let (pane, message) = (window.scene.rect_of(conversation(2)), window.scene.rect_of(message_row(2, 13)))
+    assert pane is .Some(pane) && message is .Some(message) && (message.y - pane.y - 12.0).abs() < 1.0
+}

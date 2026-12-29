@@ -2,7 +2,30 @@
 
 Tyto is one window for terminals and coding agents. It runs the agents you already have, such as Codex, and doesn't replace them. [Agents](agents.md) explains what that means and how other projects do it.
 
-**This is the plan.** Today only the window exists, with its sidebars and [settings](settings.md). Each step at the end adds a part, and this page changes with it.
+**Most of this page is the plan.** [What works today](#what-works-today) says how far it is. Each step at the end adds a part, and this page changes with it.
+
+## What works today
+
+You can chat with Codex, keep several chats, rename them, and come back to them after you quit.
+
+```mermaid
+flowchart LR
+  subgraph app[Tyto]
+    window["<b>Window</b><br><code>app/</code>"]
+    engine["<b>Engine</b><br><code>libs/engine</code>"]
+    window -- "Open, New, Rename,<br>Say, Stop" --> engine
+    engine -- "Chats, Opened, Added,<br>More, Finished" --> window
+  end
+  engine --- db[("tyto.db")]
+  engine -- "JSON lines" --- codex["codex app-server"]
+```
+
+- **The engine runs inside the app**, on the same loop as the window. Each time round it takes what Codex has written so far, and never waits for more. While Codex answers, the loop looks every 30 ms.
+- **One Codex for all chats.** It starts with your first message, through your login shell, so it is the Codex you have in a terminal.
+- **Codex can only read.** It works in an empty folder of its own, and can't change a file or ask you a question yet.
+- **Two tables**, `chat` and `message`. The larger ones in [What is kept](#what-is-kept) come with the things they hold.
+- **One Tyto at a time saves.** A second one says so, and its new chats are gone when it quits.
+- **The view only draws.** `app/reader.blood` keeps a chat at its end while an answer grows, and knows which message you are reading, for the ticks beside it. Those ticks are an idea from [T3 Code](https://github.com/pingdotgg/t3code).
 
 ## Three parts
 
@@ -167,11 +190,11 @@ Anything beyond that becomes a question in the chat. Codex holds to it with macO
 | Folder | What it is | May it touch the system? |
 |---|---|---|
 | `app/` | The window | Only its own two files |
-| `libs/protocol` | Orders and news | No |
-| `libs/engine` | The engine | Yes |
-| `libs/agent` | Turns each agent's own words into news | No |
+| `libs/engine` | The engine, with its orders and news | Yes |
 
-Blood checks the last column: a package that didn't declare a permission doesn't compile when it uses it. A new agent is one more file in `libs/agent`. The window and the database don't change.
+Blood checks what a package may do: one that didn't declare a permission doesn't compile when it uses it. While the engine is inside the app, the app has to declare the engine's permissions too. That ends when the engine runs by itself.
+
+An agent is one file in `libs/engine`, such as `codex.blood`, that turns the agent's words into events and touches nothing else. Orders and news get a package of their own when the engine does, because then two programs need them.
 
 ## Later: more machines, and Discord
 
@@ -193,8 +216,8 @@ flowchart LR
 
 ## The steps
 
-1. **A terminal.** The first real thing in the window, with orders and news in place. The engine is a thread in the app for now.
-2. **Codex.** Chats, commands, edits, questions, stop, and the database.
+1. **Codex.** Chats that are kept, answers and stop work. Projects, edits and questions come next, one by one.
+2. **A terminal**, in the same window.
 3. **The engine by itself**, in the background, on a private socket. Now everything goes on when you quit the window.
 4. **Claude**, through your own `claude`.
 5. **Other machines**, over Tailscale.

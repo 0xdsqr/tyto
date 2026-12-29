@@ -2,13 +2,15 @@
 Package {
     name: "tyto"
     entry: "tyto.main"
-    caps: [.Env, .Fs, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "motion", source: .Blood }
         Dep { name: "toml", source: .Blood }
         Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "md", source: .Blood }
+        Dep { name: "engine", caps: [.Clock, .Fs, .Process, .Stdio] }
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
     ]
     ffi: Ffi {
