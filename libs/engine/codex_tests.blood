@@ -1,0 +1,152 @@
+namespace engine
+
+priv fn reply(mut c: Codex, id: u64, result: str) { c.feed("{\"id\":${id},\"result\":${result}}\n") }
+
+/// Notifies about the thread `t1`.
+priv fn notify(mut c: Codex, method: str, params: str) {
+    c.feed("{\"method\":\"${method}\",\"params\":{\"threadId\":\"t1\",${params}}}\n")
+}
+
+/// The lines written since the last time.
+priv fn written(mut c: Codex) -> Vec<str> {
+    let text = std.text.from_utf8_lossy(c.output.view_of())
+    c.output.clear()
+    [line.clone() for line in text.split("\n") if line != ""]
+}
+
+priv fn happened(mut c: Codex) -> Vec<CodexEvent> { std.mem.take(mut c.events) }
+
+/// Codex in the turn `u1` of chat 7.
+priv fn in_turn() -> Codex {
+    let c = Codex.new("/work")
+    reply(mut c, 1, "{}")
+    c.say(7, "", "hello")
+    reply(mut c, 2, "{\"thread\":{\"id\":\"t1\"}}")
+    reply(mut c, 3, "{\"turn\":{\"id\":\"u1\"}}")
+    let _ = written(mut c)
+    let _ = happened(mut c)
+    c
+}
+
+test "what is said waits until Codex is ready and has a thread" {
+    let c = Codex.new("/work")
+    c.say(7, "", "hello")
+    let first = written(mut c)
+    assert first.len() == 1 && first[0].contains("\"method\":\"initialize\"")
+    reply(mut c, 1, "{}")
+    let second = written(mut c)
+    assert second.len() == 2
+    assert second[0] == "{\"method\":\"initialized\"}"
+    assert second[1].contains("thread/start") && second[1].contains("\"cwd\":\"/work\"")
+    reply(mut c, 2, "{\"thread\":{\"id\":\"t1\"}}")
+    let third = written(mut c)
+    assert third.len() == 1
+    assert third[0].contains("turn/start") && third[0].contains("\"text\":\"hello\"")
+    assert third[0].contains("\"approvalPolicy\":\"never\"") && third[0].contains("readOnly")
+    assert happened(mut c) == [.Opened { chat: 7, thread: "t1" }]
+}
+
+test "an answer comes in parts and then whole" {
+    let c = in_turn()
+    notify(mut c, "item/agentMessage/delta", "\"itemId\":\"m\",\"delta\":\"Hi \"")
+    notify(mut c, "item/agentMessage/delta", "\"itemId\":\"m\",\"delta\":\"you\"")
+    notify(mut c, "item/completed", "\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"text\":\"Hi you\"}")
+    notify(mut c, "turn/completed", "\"turn\":{\"id\":\"u1\",\"status\":\"completed\"}")
+    assert happened(mut c) == [
+        .More { chat: 7, item: "m", text: "Hi " }
+        .More { chat: 7, item: "m", text: "you" }
+        .Said { chat: 7, item: "m", text: "Hi you" }
+        .Ended { chat: 7, how: .Done }
+    ]
+}
+
+test "lines may be cut anywhere" {
+    let c = in_turn()
+    let line = "{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"t1\",\"itemId\":\"m\",\"delta\":\"Hé\"}}\n"
+    let bytes: [u8] = line
+    for at in 0..bytes.len() { c.feed(bytes[at..at + 1]) }
+    assert happened(mut c) == [.More { chat: 7, item: "m", text: "Hé" }]
+}
+
+test "commands show without the shell around them" {
+    let c = in_turn()
+    notify(mut c, "item/started", "\"item\":{\"type\":\"commandExecution\",\"id\":\"r\",\"command\":\"/bin/zsh -lc 'ls -a'\"}")
+    assert happened(mut c) == [.Ran { chat: 7, command: "ls -a" }]
+}
+
+test "stopping interrupts the turn" {
+    let c = in_turn()
+    c.stop(7)
+    let lines = written(mut c)
+    assert lines.len() == 1 && lines[0].contains("turn/interrupt") && lines[0].contains("\"turnId\":\"u1\"")
+    notify(mut c, "turn/completed", "\"turn\":{\"id\":\"u1\",\"status\":\"interrupted\"}")
+    assert happened(mut c) == [.Ended { chat: 7, how: .Stopped }]
+}
+
+test "stopping a turn without an id waits for it" {
+    let c = Codex.new("/work")
+    reply(mut c, 1, "{}")
+    c.say(7, "", "hello")
+    reply(mut c, 2, "{\"thread\":{\"id\":\"t1\"}}")
+    let _ = written(mut c)
+    c.stop(7)
+    assert written(mut c).is_empty()
+    notify(mut c, "turn/started", "\"turn\":{\"id\":\"u1\"}")
+    let lines = written(mut c)
+    assert lines.len() == 1 && lines[0].contains("turn/interrupt")
+}
+
+test "stopping before Codex was told says nothing to it" {
+    let c = Codex.new("/work")
+    c.say(7, "", "hello")
+    c.stop(7)
+    let _ = written(mut c)
+    reply(mut c, 1, "{}")
+    assert written(mut c) == ["{\"method\":\"initialized\"}"]
+    assert happened(mut c) == [.Ended { chat: 7, how: .Stopped }]
+}
+
+test "a kept chat goes on in its thread" {
+    let c = Codex.new("/work")
+    reply(mut c, 1, "{}")
+    c.say(7, "t0", "hello")
+    let lines = written(mut c)
+    assert lines[2].contains("thread/resume") && lines[2].contains("\"threadId\":\"t0\"")
+}
+
+test "a thread that Codex forgot is started anew" {
+    let c = Codex.new("/work")
+    reply(mut c, 1, "{}")
+    c.say(7, "t0", "hello")
+    let _ = written(mut c)
+    c.feed("{\"id\":2,\"error\":{\"code\":1,\"message\":\"no such thread\"}}\n")
+    let lines = written(mut c)
+    assert lines.len() == 1 && lines[0].contains("thread/start")
+    assert happened(mut c) == [.Forgot { chat: 7 }]
+}
+
+test "a request that Tyto doesn't know is refused with the same id" {
+    let c = in_turn()
+    c.feed("{\"id\":\"a\",\"method\":\"item/tool/call\",\"params\":{}}\n")
+    let lines = written(mut c)
+    assert lines.len() == 1 && lines[0].starts_with("{\"id\":\"a\",\"error\":{\"code\":-32601")
+}
+
+test "a turn fails with the reason, or with how to sign in" {
+    let c = in_turn()
+    notify(mut c, "turn/completed", "\"turn\":{\"id\":\"u1\",\"status\":\"failed\",\"error\":{\"message\":\"No luck\"}}")
+    assert happened(mut c) == [.Ended { chat: 7, how: .Failed("No luck") }]
+    let d = in_turn()
+    notify(mut d, "turn/completed", "\"turn\":{\"id\":\"u1\",\"status\":\"failed\",\"error\":{\"message\":\"401\",\"codexErrorInfo\":\"unauthorized\"}}")
+    assert happened(mut d) == [.Ended { chat: 7, how: .Failed(SIGN_IN.clone()) }]
+}
+
+test "when Codex dies its turns fail, and the next message starts over in the same thread" {
+    let c = in_turn()
+    c.gone("It broke")
+    assert happened(mut c) == [.Ended { chat: 7, how: .Failed("It broke") }]
+    c.say(7, "t1", "again")
+    reply(mut c, 4, "{}")
+    let lines = written(mut c)
+    assert lines.len() == 3 && lines[2].contains("thread/resume") && lines[2].contains("\"threadId\":\"t1\"")
+}

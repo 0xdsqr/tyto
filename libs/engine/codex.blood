@@ -1,0 +1,345 @@
+/// Speaks with `codex app-server`, which has all chats in one process. Each line is a JSON object: a
+/// request, which has an id, the reply to one, or a notification. Both sides make requests.
+///
+/// Only bytes go in and out here, so the tests need no Codex. The names are the ones in its app-server's
+/// README.
+namespace engine
+
+/// The longest line that is read. A longer one is skipped.
+priv const LINE_MAX: u64 = 32 << 20
+
+/// JSON-RPC's code for a method that isn't there.
+priv const METHOD_NOT_FOUND: i64 = -32601
+
+pub const SIGN_IN: str = "Codex isn't signed in. Run `codex login` in a terminal, then try again."
+
+pub struct Codex {
+    /// What Codex is to be given.
+    pub output: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// What happened, in order.
+    pub events: Vec<CodexEvent> = []
+    /// Where it works.
+    priv folder: str
+    /// The start of a line that isn't whole yet, and whether that line is being skipped.
+    priv line: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv skipping: bool = false
+    priv requests: Vec<(u64, Request)> = []
+    priv last_request: u64 = 0
+    priv ready: bool = false
+    priv talks: Vec<Talk> = []
+}
+
+@derive(Eq, Show)
+pub enum CodexEvent {
+    /// Codex's own id for a chat. With it the chat can go on in another process.
+    Opened { chat: u64, thread: str }
+    /// More of a text that is still being written.
+    More { chat: u64, item: str, text: str }
+    /// A text that is finished.
+    Said { chat: u64, item: str, text: str }
+    Ran { chat: u64, command: str }
+    /// Codex no longer has the thread, and goes on in a new one.
+    Forgot { chat: u64 }
+    Ended { chat: u64, how: Ending }
+}
+
+@derive(Eq, Show)
+pub enum Ending { Done, Stopped, Failed(str) }
+
+/// What was asked of Codex.
+@derive(Copy, Eq)
+priv enum Request {
+    Initialize
+    OpenThread { chat: u64 }
+    StartTurn { chat: u64 }
+    StopTurn
+}
+
+priv struct Talk {
+    chat: u64
+    thread: str
+    link: Link = .Closed
+    turn: Turn = .None
+    /// What to say as soon as the thread is open.
+    waiting: Option<str> = .None
+}
+
+/// Whether this process knows the thread of a chat.
+@derive(Copy, Eq)
+priv enum Link { Closed, Opening, Open }
+
+@derive(Eq)
+priv enum Turn {
+    None
+    /// Codex hasn't said the id yet. `stop` is whether to stop the turn once it does.
+    Starting { stop: bool }
+    Running(str)
+}
+
+/// For a process that is about to start in `folder`.
+pub fn Codex.new(folder: str) -> Codex {
+    let codex = Codex { folder: folder.clone() }
+    codex.initialize()
+    codex
+}
+
+priv fn Codex.initialize(mut c: Codex) {
+    c.request(.Initialize, "initialize") { mut w =>
+        w.field_object("clientInfo") { mut w =>
+            w.field_str("name", "tyto")
+            w.field_str("title", "Tyto")
+            w.field_str("version", "0.1.0")
+        }
+    }
+}
+
+/// Says something in a chat that is not busy. `thread` is Codex's id for it, or "" for a new one.
+pub fn Codex.say(mut c: Codex, chat: u64, thread: str, text: str) {
+    let at = c.find(chat) ?? {
+        c.talks.push(Talk { chat, thread: thread.clone() })
+        c.talks.len() - 1
+    }
+    c.talks[at].waiting = .Some(text.clone())
+    c.talks[at].turn = .Starting { stop: false }
+    c.advance(at)
+}
+
+/// Stops what runs in a chat. It has ended when `CodexEvent.Ended` says so.
+pub fn Codex.stop(mut c: Codex, chat: u64) {
+    let at = c.find(chat) ?? return
+    match c.talks[at].turn {
+        .None => {}
+        // Codex wasn't told yet.
+        .Starting { .. } if c.talks[at].waiting is .Some(_) => c.end(at, .Stopped)
+        .Starting { .. } => c.talks[at].turn = .Starting { stop: true }
+        .Running(turn) => c.interrupt(at, turn.clone())
+    }
+}
+
+/// Takes what Codex wrote, wherever it is cut.
+pub fn Codex.feed(mut c: Codex, bytes: [u8]) {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.bytes.find_byte(bytes, at, bytes.len(), '\n')
+        if c.line.len() + end - at > LINE_MAX {
+            c.line.clear()
+            c.skipping = true
+        }
+        if !c.skipping { c.line.push_bytes(bytes[at..end]) }
+        if end == bytes.len() { return }
+        at = end + 1
+        let line = std.mem.replace(mut c.line, std.bytes.Bytes.new())
+        if !std.mem.take(mut c.skipping) { c.read(line.view_of()) }
+    }
+}
+
+/// Codex's process is gone. What is said after this goes to a new one.
+pub fn Codex.gone(mut c: Codex, why: str) {
+    c.output.clear()
+    c.line.clear()
+    c.skipping = false
+    c.requests.clear()
+    c.ready = false
+    for at in 0..c.talks.len() {
+        c.talks[at].link = .Closed
+        if c.talks[at].turn != .None { c.end(at, .Failed(why.clone())) }
+    }
+    c.initialize()
+}
+
+priv fn Codex.find(c: Codex, chat: u64) -> Option<u64> { c.talks.find_index({ talk => talk.chat == chat }) }
+
+/// The chat that a notification is about.
+priv fn Codex.find_thread(c: Codex, params: std.json.DocNode) -> Option<u64> {
+    let thread = text_at(params, "threadId")
+    c.talks.find_index({ talk => talk.link == .Open && talk.thread == thread })
+}
+
+/// Takes the next step to say what is waiting.
+priv fn Codex.advance(mut c: Codex, at: u64) {
+    if !c.ready || c.talks[at].waiting is .None { return }
+    let (chat, thread, folder) = (c.talks[at].chat, c.talks[at].thread.clone(), c.folder.clone())
+    match c.talks[at].link {
+        .Opening => {}
+        .Closed => {
+            c.talks[at].link = .Opening
+            c.request(.OpenThread { chat }, if thread == "" { "thread/start" } else { "thread/resume" }) { mut w =>
+                if thread != "" {
+                    w.field_str("threadId", thread)
+                    // Tyto has them.
+                    w.field_bool("excludeTurns", true)
+                }
+                w.field_str("cwd", folder)
+            }
+        }
+        .Open => {
+            let .Some(text) = std.mem.take(mut c.talks[at].waiting) else { return }
+            c.request(.StartTurn { chat }, "turn/start") { mut w =>
+                w.field_str("threadId", thread)
+                w.field_array("input") { mut w =>
+                    w.begin_object()
+                    w.field_str("type", "text")
+                    w.field_str("text", text)
+                    w.end_object()
+                }
+                // Tyto can't ask for permission yet, so Codex only gets what needs none.
+                w.field_str("approvalPolicy", "never")
+                w.field_object("sandboxPolicy") { mut w => w.field_str("type", "readOnly") }
+            }
+        }
+    }
+}
+
+priv fn Codex.interrupt(mut c: Codex, at: u64, turn: str) {
+    let thread = c.talks[at].thread.clone()
+    c.request(.StopTurn, "turn/interrupt") { mut w =>
+        w.field_str("threadId", thread)
+        w.field_str("turnId", turn)
+    }
+}
+
+priv fn Codex.end(mut c: Codex, at: u64, move how: Ending) {
+    c.talks[at].turn = .None
+    c.talks[at].waiting = .None
+    c.events.push(.Ended { chat: c.talks[at].chat, how })
+}
+
+priv fn Codex.request(mut c: Codex, about: Request, method: str, params: |mut std.json.Writer| -> ()) {
+    c.last_request += 1
+    let id = c.last_request
+    c.requests.push((id, about))
+    c.write() { mut w =>
+        w.field_u64("id", id)
+        w.field_str("method", method)
+        w.field_object("params") { mut w => params(mut w) }
+    }
+}
+
+/// Codex waits forever for a request that nobody answers.
+priv fn Codex.refuse(mut c: Codex, id: std.json.DocNode, method: str) {
+    let raw = std.text.from_utf8_lossy(id.raw_bytes())
+    c.write() { mut w =>
+        // The id goes back as it came: a number or a text.
+        try { w.field_raw("id", raw)? } catch { std.json.Bad { .. } => w.field_null("id") }
+        w.field_object("error") { mut w =>
+            w.field_i64("code", METHOD_NOT_FOUND)
+            w.field_str("message", "Tyto doesn't support ${method}")
+        }
+    }
+}
+
+/// Writes a line.
+priv fn Codex.write(mut c: Codex, body: |mut std.json.Writer| -> ()) {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    body(mut w)
+    w.end_object()
+    c.output.push_bytes(w.view_of())
+    c.output.push_byte('\n')
+}
+
+/// Reads a line. What Tyto doesn't know is skipped, as Codex says more with each version.
+priv fn Codex.read(mut c: Codex, line: [u8]) {
+    // The shell that starts Codex may print something of its own.
+    let .Ok(doc) = try std.json.Doc.parse_bytes(line) else { return }
+    let message = doc.root()
+    let method = text_at(message, "method")
+    let (id, params) = (message.get("id"), message.get("params"))
+    if method == "" {
+        // The first request is 1.
+        let number = if id is .Some(node) { node.as_u64() ?? 0 } else { 0 }
+        let at = c.requests.find_index({ request => request.0 == number }) ?? return
+        let .Ok(request) = try c.requests.remove(at) else { return }
+        if message.get("error") is .Some(error) { c.refused(request.1, text_at(error, "message")) }
+        else if message.get("result") is .Some(result) { c.answered(request.1, result) }
+    } else if id is .Some(node) { c.refuse(node, method) }
+    else if params is .Some(node) { c.notified(method, node) }
+}
+
+priv fn Codex.answered(mut c: Codex, about: Request, result: std.json.DocNode) {
+    match about {
+        .Initialize => {
+            c.write() { mut w => w.field_str("method", "initialized") }
+            c.ready = true
+            for at in 0..c.talks.len() { c.advance(at) }
+        }
+        .OpenThread { chat } => {
+            let at = c.find(chat) ?? return
+            c.talks[at].link = .Open
+            if result.get("thread") is .Some(thread) { c.talks[at].thread = text_at(thread, "id") }
+            c.events.push(.Opened { chat, thread: c.talks[at].thread.clone() })
+            c.advance(at)
+        }
+        .StartTurn { chat } => {
+            let at = c.find(chat) ?? return
+            if result.get("turn") is .Some(turn) { c.started(at, text_at(turn, "id")) }
+        }
+        .StopTurn => {}
+    }
+}
+
+priv fn Codex.refused(mut c: Codex, about: Request, why: str) {
+    match about {
+        .Initialize => for at in 0..c.talks.len() {
+            if c.talks[at].turn != .None { c.end(at, .Failed(why.clone())) }
+        }
+        .OpenThread { chat } => {
+            let at = c.find(chat) ?? return
+            c.talks[at].link = .Closed
+            if c.talks[at].thread == "" { return c.end(at, .Failed(why.clone())) }
+            c.talks[at].thread = ""
+            c.events.push(.Forgot { chat })
+            c.advance(at)
+        }
+        .StartTurn { chat } => if c.find(chat) is .Some(at) { c.end(at, .Failed(why.clone())) }
+        // It was over already.
+        .StopTurn => {}
+    }
+}
+
+/// A turn has its id. Both the reply and a notification say so, in either order.
+priv fn Codex.started(mut c: Codex, at: u64, turn: str) {
+    let .Starting { stop } = c.talks[at].turn else { return }
+    c.talks[at].turn = .Running(turn.clone())
+    if stop { c.interrupt(at, turn) }
+}
+
+priv fn Codex.notified(mut c: Codex, method: str, params: std.json.DocNode) {
+    let at = c.find_thread(params) ?? return
+    let chat = c.talks[at].chat
+    if c.talks[at].turn == .None { return }
+    match method {
+        "turn/started" => if params.get("turn") is .Some(turn) { c.started(at, text_at(turn, "id")) }
+        "item/agentMessage/delta" => c.events.push(.More { chat, item: text_at(params, "itemId"), text: text_at(params, "delta") })
+        "item/started" => if params.get("item") is .Some(item) {
+            if text_at(item, "type") == "commandExecution" { c.events.push(.Ran { chat, command: bare_command(text_at(item, "command")) }) }
+        }
+        "item/completed" => if params.get("item") is .Some(item) {
+            if text_at(item, "type") == "agentMessage" { c.events.push(.Said { chat, item: text_at(item, "id"), text: text_at(item, "text") }) }
+        }
+        "turn/completed" => if params.get("turn") is .Some(turn) {
+            c.end(at, match text_at(turn, "status") {
+                "failed" => .Failed(if turn.get("error") is .Some(error) { failure(error) } else { "Codex failed without saying why." })
+                "interrupted" => .Stopped
+                _ => .Done
+            })
+        }
+        _ => {}
+    }
+}
+
+priv fn failure(error: std.json.DocNode) -> str {
+    if text_at(error, "codexErrorInfo") == "unauthorized" { SIGN_IN.clone() } else { text_at(error, "message") }
+}
+
+priv fn text_at(node: std.json.DocNode, key: str) -> str {
+    if node.get(key) is .Some(value) { value.as_str() ?? "" } else { "" }
+}
+
+/// A command without the shell that Codex runs it in, as in `/bin/zsh -lc 'ls -a'`.
+priv fn bare_command(command: str) -> str {
+    let .Ok(parts) = try command.split_once(" -lc ") else { return command.clone() }
+    let inner = parts.after
+    let quoted = inner.len() >= 2 && (inner.starts_with("'") && inner.ends_with("'") || inner.starts_with("\"") && inner.ends_with("\""))
+    if quoted { inner[1..inner.len() - 1].clone() } else { inner.clone() }
+}

@@ -1,0 +1,86 @@
+/// The file with the chats, which is an SQLite database. Only the engine opens it.
+namespace engine
+
+pub linear struct Store { priv db: bsqlite.Database }
+
+/// To change the tables later, count `user_version` up and bring older files up to date.
+priv const TABLES: str = "
+CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY, name TEXT NOT NULL, thread TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS message (id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS message_chat ON message (chat, id);
+PRAGMA user_version = 1;
+"
+
+/// Opens the file at `path`, or makes it. Only one Tyto can have it open.
+pub fn Store.open(path: str) -> engine.Store needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw_trusted(path)?
+    errdefer bsqlite.Database.close(move db)
+    let _ = db.query("PRAGMA locking_mode = EXCLUSIVE")?
+    let _ = db.query("PRAGMA journal_mode = WAL")?
+    // A power cut can lose the last messages, but it can't damage the file.
+    let _ = db.exec("PRAGMA synchronous = NORMAL")?
+    let _ = db.exec(TABLES)?
+    engine.Store { db }
+}
+
+/// A store that keeps nothing once it is closed.
+pub fn Store.in_memory() -> engine.Store needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_memory_rw()?
+    errdefer bsqlite.Database.close(move db)
+    let _ = db.exec(TABLES)?
+    engine.Store { db }
+}
+
+pub fn Store.close(move s: engine.Store) needs { std.sys.Fs } {
+    let engine.Store { db } = move s
+    bsqlite.Database.close(move db)
+}
+
+/// All chats, the newest last.
+pub fn Store.chats(mut s: engine.Store) -> Vec<engine.Chat> needs { std.sys.Fs } fails { bsqlite.Error } {
+    [engine.Chat { id: number(row, 0), name: text(row, 1), thread: text(row, 2) } for row in s.db.query("SELECT id, name, thread FROM chat ORDER BY id")?.rows]
+}
+
+pub fn Store.save_chat(mut s: engine.Store, chat: engine.Chat) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = s.db.exec_params("INSERT OR REPLACE INTO chat VALUES (?, ?, ?)", [.Int(chat.id.to_i64()), .text(chat.name), .text(chat.thread)])?
+}
+
+/// What was said in a chat, in order.
+pub fn Store.messages(mut s: engine.Store, chat: u64) -> Vec<engine.Message> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let found = s.db.query_params("SELECT id, author, text FROM message WHERE chat = ? ORDER BY id", [.Int(chat.to_i64())])?
+    [engine.Message { id: number(row, 0), author: author(text(row, 1)), text: text(row, 2) } for row in found.rows]
+}
+
+/// `at` is in seconds since 1970.
+pub fn Store.add_message(mut s: engine.Store, chat: u64, message: engine.Message, at: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let row: [bsqlite.OwnedVal] = [.Int(message.id.to_i64()), .Int(chat.to_i64()), .text(author_name(message.author)), .text(message.text), .Int(at)]
+    let _ = s.db.exec_params("INSERT INTO message VALUES (?, ?, ?, ?, ?)", row)?
+}
+
+/// The highest id of any message, or 0.
+pub fn Store.last_message(mut s: engine.Store) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let found = s.db.query("SELECT max(id) FROM message")?
+    if found.rows.is_empty() { 0 } else { number(found.rows[0], 0) }
+}
+
+priv fn author_name(author: engine.Author) -> str {
+    match author {
+        .You => "you"
+        .Agent => "agent"
+        .Command => "command"
+        .Tyto => "tyto"
+    }
+}
+
+priv fn author(name: str) -> engine.Author {
+    match name {
+        "you" => .You
+        "agent" => .Agent
+        "command" => .Command
+        _ => .Tyto
+    }
+}
+
+priv fn text(row: bsqlite.OutRow, at: u64) -> str { row.vals[at].as_str() ?? "" }
+
+priv fn number(row: bsqlite.OutRow, at: u64) -> u64 { (row.vals[at].as_i64() ?? 0).to_u64() }

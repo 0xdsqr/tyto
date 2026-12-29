@@ -1,0 +1,293 @@
+/// The engine owns the chats and the agent that answers in them. The window sends it orders and shows
+/// its news:
+///
+/// ```blood
+/// engine.send(.Say { chat, text })
+/// for news in engine.take_news() { show(news) }
+/// ```
+///
+/// Nothing here waits, so the window can call it on its own thread.
+namespace engine
+
+@derive(Eq, Show)
+pub struct Chat {
+    pub id: u64
+    /// Empty until something was said or the user named it.
+    pub name: str = ""
+    /// Codex's own id for it, or "".
+    pub thread: str = ""
+    pub state: engine.ChatState = .Quiet
+}
+
+@derive(Copy, Eq, Show)
+pub enum ChatState { Quiet, Answering }
+
+@derive(Eq, Show)
+pub struct Message {
+    /// Later messages have higher ones.
+    pub id: u64
+    pub author: engine.Author
+    pub text: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Author {
+    You
+    Agent
+    /// A command that the agent ran.
+    Command
+    /// Tyto itself, when something went wrong.
+    Tyto
+}
+
+@derive(Eq, Show)
+pub enum Order {
+    New
+    Open(u64)
+    Rename { chat: u64, name: str }
+    /// Does nothing while the chat is answering.
+    Say { chat: u64, text: str }
+    Stop(u64)
+}
+
+@derive(Eq, Show)
+pub enum News {
+    /// All chats, the newest last.
+    Chats(Vec<engine.Chat>)
+    /// The chat to show, with everything said in it.
+    Opened { chat: u64, messages: Vec<engine.Message> }
+    Added { chat: u64, message: engine.Message }
+    /// More text for a message.
+    More { chat: u64, message: u64, text: str }
+    /// The whole text of a message.
+    Finished { chat: u64, message: u64, text: str }
+    /// Chats aren't being saved, and why.
+    Unsaved(str)
+}
+
+/// Where the engine finds things.
+@derive(Eq, Show)
+pub struct Place {
+    /// The user's shell, which knows where programs are.
+    pub shell: str
+    /// The folder for the chats.
+    pub folder: str
+}
+
+pub linear struct Engine {
+    priv place: engine.Place
+    priv store: engine.Store
+    priv codex: engine.Codex
+    /// None or one.
+    priv running: Vec<engine.Process>
+    priv chats: Vec<engine.Chat>
+    priv writing: Vec<Writing> = []
+    priv last_message: u64
+    priv news: Vec<engine.News> = []
+}
+
+/// A message that the agent is still writing. It is saved when it is finished.
+priv struct Writing {
+    chat: u64
+    item: str
+    message: engine.Message
+}
+
+/// How many letters of the first message name a chat.
+priv const NAME_LETTERS: u64 = 48
+
+pub fn Engine.open(move place: engine.Place) -> engine.Engine needs { std.sys.Fs } fails { std.sys.IoError, bsqlite.Error } {
+    // Codex works in an empty folder, until chats can have a project.
+    let work = "${place.folder}/work"
+    std.sys.Fs.make_dir_all(work)?
+    let news: Vec<engine.News> = []
+    let store = match move try engine.Store.open("${place.folder}/tyto.db") {
+        .Ok(store) => move store
+        .Err(error) => {
+            news.push(.Unsaved(if error is .Busy { "Another Tyto has your chats open." } else { "Your chats can't be opened: ${error}" }))
+            engine.Store.in_memory()?
+        }
+    }
+    errdefer store.close()
+    let chats = store.chats()?
+    let last_message = store.last_message()?
+    news.push(.Chats(chats.clone()))
+    engine.Engine { codex: engine.Codex.new(work), place, store: move store, running: Vec.new_linear(), chats, last_message, news }
+}
+
+pub fn Engine.close(move e: engine.Engine) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    // Keeps what the agent has written so far.
+    for chat in e.chats.clone() { e.finish_all(chat.id) }
+    let engine.Engine { store, running, .. } = move e
+    running.drain_with { move process => let _ = process.close() }
+    store.close()
+}
+
+/// Whether to call `run` often.
+pub fn Engine.is_answering(e: engine.Engine) -> bool { e.chats.any({ chat => chat.state == .Answering }) }
+
+pub fn Engine.take_news(mut e: engine.Engine) -> Vec<engine.News> { std.mem.take(mut e.news) }
+
+pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.sys.Clock, std.sys.Fs } {
+    match order {
+        .New => {
+            // One chat that nothing was said in is enough.
+            let count = e.chats.len()
+            if count > 0 && e.chats[count - 1].name == "" { return e.open_chat(e.chats[count - 1].id) }
+            let id = if count == 0 { 1 } else { e.chats[count - 1].id + 1 }
+            e.chats.push(engine.Chat { id })
+            e.save_chat(count)
+            e.open_chat(id)
+        }
+        .Open(chat) => e.open_chat(chat)
+        .Rename { chat, name } => {
+            let at = e.find(chat) ?? return
+            if name.trim() == "" { return }
+            e.chats[at].name = name.trim().clone()
+            e.save_chat(at)
+        }
+        .Say { chat, text } => {
+            let at = e.find(chat) ?? return
+            if e.chats[at].state == .Answering || text.trim() == "" { return }
+            if e.chats[at].name == "" { e.chats[at].name = first_line(text) }
+            e.chats[at].state = .Answering
+            e.save_chat(at)
+            e.add(chat, .You, text)
+            e.codex.say(chat, e.chats[at].thread, text)
+        }
+        .Stop(chat) => e.codex.stop(chat)
+    }
+}
+
+/// Does what there is to do now: gives the agent its orders, and hears what it did.
+pub fn Engine.run(mut e: engine.Engine) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if e.running.is_empty() && e.is_answering() {
+        match move try engine.Process.start(e.place.shell, "${e.place.folder}/work") {
+            .Ok(process) => e.running.push(move process)
+            .Err(error) => e.codex.gone("${e.place.shell} can't be started: ${error.kind.message()}")
+        }
+    }
+    if !e.running.is_empty() {
+        let output = std.mem.replace(mut e.codex.output, std.bytes.Bytes.new())
+        e.running[0].write(output.view_of())
+        let read = std.bytes.Bytes.new()
+        let reading = e.running[0].read(mut read)
+        e.codex.feed(read.view_of())
+        if reading == .Ended {
+            let .Ok(process) = move try e.running.pop_linear() else { return }
+            e.codex.gone(process.close())
+        }
+    }
+    for event in std.mem.take(mut e.codex.events) { e.hear(event) }
+}
+
+priv fn Engine.hear(mut e: engine.Engine, event: engine.CodexEvent) needs { std.sys.Clock, std.sys.Fs } {
+    match event {
+        .Opened { chat, thread } => {
+            let at = e.find(chat) ?? return
+            e.chats[at].thread = thread.clone()
+            e.save_chat(at)
+        }
+        .More { chat, item, text } => {
+            if e.find_writing(chat, item) is .Some(at) {
+                e.writing[at].message.text.push(text)
+                e.news.push(.More { chat, message: e.writing[at].message.id, text: text.clone() })
+            } else {
+                let message = e.next_message(.Agent, text)
+                e.news.push(.Added { chat, message: message.clone() })
+                e.writing.push(Writing { chat, item: item.clone(), message })
+            }
+        }
+        .Said { chat, item, text } => {
+            if e.find_writing(chat, item) is .Some(at) {
+                e.writing[at].message.text = text.clone()
+                e.finish(at)
+            } else if text != "" { e.add(chat, .Agent, text) }
+        }
+        .Ran { chat, command } => e.add(chat, .Command, command)
+        .Forgot { chat } => e.add(chat, .Tyto, "Codex no longer has this chat, so it doesn't know what was said before.")
+        .Ended { chat, how } => {
+            e.finish_all(chat)
+            match how {
+                .Done => {}
+                .Stopped => e.add(chat, .Tyto, "Stopped.")
+                .Failed(why) => e.add(chat, .Tyto, why)
+            }
+            let at = e.find(chat) ?? return
+            e.chats[at].state = .Quiet
+            e.news.push(.Chats(e.chats.clone()))
+        }
+    }
+}
+
+priv fn Engine.find(e: engine.Engine, chat: u64) -> Option<u64> { e.chats.find_index({ other => other.id == chat }) }
+
+priv fn Engine.find_writing(e: engine.Engine, chat: u64, item: str) -> Option<u64> {
+    e.writing.find_index({ writing => writing.chat == chat && writing.item == item })
+}
+
+priv fn Engine.open_chat(mut e: engine.Engine, chat: u64) needs { std.sys.Fs } {
+    if e.find(chat) is .None { return }
+    let messages = match try e.store.messages(chat) {
+        .Ok(messages) => messages
+        .Err(error) => {
+            e.news.push(.Unsaved("This chat can't be read: ${error}"))
+            []
+        }
+    }
+    for writing in e.writing { if writing.chat == chat { messages.push(writing.message.clone()) } }
+    messages.sort_by_key({ message => message.id })
+    e.news.push(.Opened { chat, messages })
+}
+
+/// Saves a chat, and tells that it changed.
+priv fn Engine.save_chat(mut e: engine.Engine, at: u64) needs { std.sys.Fs } {
+    let saved = try e.store.save_chat(e.chats[at])
+    e.check(saved)
+    e.news.push(.Chats(e.chats.clone()))
+}
+
+priv fn Engine.next_message(mut e: engine.Engine, author: engine.Author, text: str) -> engine.Message {
+    e.last_message += 1
+    engine.Message { id: e.last_message, author, text: text.clone() }
+}
+
+/// Adds a message that is already whole.
+priv fn Engine.add(mut e: engine.Engine, chat: u64, author: engine.Author, text: str) needs { std.sys.Clock, std.sys.Fs } {
+    let message = e.next_message(author, text)
+    e.save_message(chat, message)
+    e.news.push(.Added { chat, message })
+}
+
+priv fn Engine.finish(mut e: engine.Engine, at: u64) needs { std.sys.Clock, std.sys.Fs } {
+    let .Ok(writing) = try e.writing.remove(at) else { return }
+    e.save_message(writing.chat, writing.message)
+    e.news.push(.Finished { chat: writing.chat, message: writing.message.id, text: writing.message.text })
+}
+
+/// Finishes what the agent was writing in a chat, as it is.
+priv fn Engine.finish_all(mut e: engine.Engine, chat: u64) needs { std.sys.Clock, std.sys.Fs } {
+    while e.writing.find_index({ writing => writing.chat == chat }) is .Some(at) { e.finish(at) }
+}
+
+priv fn Engine.save_message(mut e: engine.Engine, chat: u64, message: engine.Message) needs { std.sys.Clock, std.sys.Fs } {
+    let saved = try e.store.add_message(chat, message, std.sys.Clock.wall().ns / 1_000_000_000)
+    e.check(saved)
+}
+
+priv fn Engine.check(mut e: engine.Engine, saved: Result<(), bsqlite.Error>) {
+    if saved is .Err(error) { e.news.push(.Unsaved("Your chats aren't being saved: ${error}")) }
+}
+
+/// The start of a message, to name its chat.
+priv fn first_line(text: str) -> str {
+    let line = text.trim().split("\n")[0]
+    let letters: u64 = 0
+    let end: u64 = 0
+    for letter in line.chars() {
+        if letters == NAME_LETTERS { return "${line[..end].trim_end()}…" }
+        letters += 1
+        end += std.text.from_scalar(letter).len()
+    }
+    line.clone()
+}

@@ -1,0 +1,8 @@
+/// Owns the chats: keeps them, and runs the agent that answers. It can't draw, so it also works
+/// without a window.
+Package {
+    name: "engine"
+    caps: [.Clock, .Fs, .Process, .Stdio]
+    test_caps: [.Env]
+    deps: [Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}

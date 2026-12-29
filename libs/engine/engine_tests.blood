@@ -1,0 +1,123 @@
+namespace engine
+
+/// Speaks like Codex for one turn, and then ends when its input does.
+priv const STAND_IN: str = "#!/bin/sh
+echo 'Welcome to your shell'
+read -r line; echo '{\"id\":1,\"result\":{}}'
+read -r line; read -r line; echo '{\"id\":2,\"result\":{\"thread\":{\"id\":\"t1\"}}}'
+read -r line; echo '{\"id\":3,\"result\":{\"turn\":{\"id\":\"u1\"}}}'
+echo '{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"t1\",\"itemId\":\"m\",\"delta\":\"Hi \"}}'
+echo '{\"method\":\"item/completed\",\"params\":{\"threadId\":\"t1\",\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"text\":\"Hi you\"}}}'
+echo '{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t1\",\"turn\":{\"id\":\"u1\",\"status\":\"completed\"}}}'
+cat > /dev/null
+"
+
+/// The engine in `folder`, with a shell that runs `script`.
+priv fn open_with(folder: str, script: str) -> Engine needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, bsqlite.Error } {
+    let shell = "${folder}/shell"
+    std.sys.write_text(shell, script)?
+    let chmod = std.sys.command("/bin/chmod")
+    chmod.args = ["755", shell.clone()]
+    let _ = std.sys.Process.run(chmod)?
+    Engine.open(Place { shell, folder: folder.clone() })?
+}
+
+/// Runs the engine until no chat is answering, for ten seconds at most.
+priv fn finish(mut e: Engine) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    for _ in 0..1000 {
+        e.run()
+        if !e.is_answering() { return }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+}
+
+priv fn messages(mut e: Engine, chat: u64) -> Vec<(Author, str)> needs { std.sys.Clock, std.sys.Fs } {
+    let _ = e.take_news()
+    e.send(.Open(chat))
+    for news in e.take_news() {
+        if news is .Opened { messages, .. } { return [(message.author, message.text.clone()) for message in messages] }
+    }
+    []
+}
+
+test "a chat is answered, and still there the next time" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let folder = std.r#test.TempDir.path(temp).clone()
+        let first = open_with(folder, STAND_IN)?
+        first.send(.New)
+        first.send(.Say { chat: 1, text: "Hello there\nand more" })
+        assert first.is_answering()
+        finish(mut first)
+        assert messages(mut first, 1) == [(.You, "Hello there\nand more"), (.Agent, "Hi you")]
+        first.close()
+
+        let second = open_with(folder, STAND_IN)?
+        assert second.take_news() == [.Chats([Chat { id: 1, name: "Hello there", thread: "t1" }])]
+        assert messages(mut second, 1) == [(.You, "Hello there\nand more"), (.Agent, "Hi you")]
+        second.close()
+    }
+}
+
+test "a shell without Codex says that it isn't installed" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\nexit 127\n")?
+        e.send(.New)
+        e.send(.Say { chat: 1, text: "Hello" })
+        finish(mut e)
+        assert messages(mut e, 1) == [(.You, "Hello"), (.Tyto, "Codex isn't installed, or your shell can't find it.")]
+        e.close()
+    }
+}
+
+test "Codex that breaks says why" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\necho 'bad config' >&2\nexit 1\n")?
+        e.send(.New)
+        e.send(.Say { chat: 1, text: "Hello" })
+        finish(mut e)
+        assert messages(mut e, 1) == [(.You, "Hello"), (.Tyto, "Codex stopped by itself: bad config")]
+        e.close()
+    }
+}
+
+test "new chats don't pile up, and names are kept" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), STAND_IN)?
+        e.send(.New)
+        e.send(.New)
+        assert e.chats.len() == 1
+        e.send(.Rename { chat: 1, name: "  Plans " })
+        e.send(.Rename { chat: 1, name: " " })
+        e.send(.New)
+        let kept = try e.store.chats()
+        assert kept is .Ok(chats) && chats == [Chat { id: 1, name: "Plans" }, Chat { id: 2 }]
+        e.close()
+    }
+}
+
+test "a second Tyto can't change the chats of the first" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let folder = std.r#test.TempDir.path(temp).clone()
+        let first = open_with(folder, STAND_IN)?
+        errdefer first.close()
+        let second = open_with(folder, STAND_IN)?
+        assert second.take_news()[0] == .Unsaved("Another Tyto has your chats open.")
+        second.close()
+        first.close()
+    }
+}
+
+test "a long first message is cut to name its chat" {
+    assert first_line("  Hello\nyou ") == "Hello"
+    assert first_line("é".repeat(60)) == "${"é".repeat(48)}…"
+}

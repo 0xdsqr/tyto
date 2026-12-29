@@ -40,7 +40,7 @@ let
     dontInstall = true;
     dontFixup = true;
     outputHashMode = "recursive";
-    outputHash = "sha256-Jk8guf9391keL8o55TXPaBlbK0K7t0Woyq783o291Ms=";
+    outputHash = "sha256-drTjPNp/3qFqxsqknAbV20YTY1lvU9HTCOuGrR5hdFo=";
   };
 
   infoPlist = builtins.toFile "Info.plist" (
@@ -67,6 +67,7 @@ stdenv.mkDerivation {
       ../../app
       ../../blood-lint.json
       ../../docs/assets/icon.svg
+      ../../libs
       ../../package.lock
       ../../workspace.blood
     ];
