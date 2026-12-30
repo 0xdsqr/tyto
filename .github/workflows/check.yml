@@ -65,7 +65,9 @@ jobs:
       - run: nix flake check --print-build-logs
       - name: Keep what was built for the next run
         if: matrix.system == 'aarch64-darwin'
+        # What didn't change is still only in the old cache, so that one goes last.
         run: |
+          nix copy --to "file://$RUNNER_TEMP/kept?compression=zstd" .#archive .#tyto .#tyto.packages .#tyto.tests.{lint,test}
           rm -rf "$RUNNER_TEMP/built"
-          nix copy --to "file://$RUNNER_TEMP/built?compression=zstd" .#archive .#tyto .#tyto.packages .#tyto.tests.{lint,test}
+          mv "$RUNNER_TEMP/kept" "$RUNNER_TEMP/built"
           du -sh "$RUNNER_TEMP/built"
