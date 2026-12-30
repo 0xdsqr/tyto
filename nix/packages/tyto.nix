@@ -79,6 +79,7 @@ stdenv.mkDerivation {
       (lib.fileset.difference code tests)
       ../../docs/assets/icon.svg
       ../../docs/credits.md
+      ../../LICENSE
     ]
   );
 
@@ -110,6 +111,7 @@ stdenv.mkDerivation {
     install -Dm644 ${infoPlist} "$contents/Info.plist"
     install -Dm644 Tyto.icns "$contents/Resources/Tyto.icns"
     install -Dm644 -t "$contents/Resources/Licenses/blood" ${blood}/share/licenses/blood/*
+    install -Dm644 LICENSE "$contents/Resources/Licenses/LICENSE"
     install -Dm644 docs/credits.md "$contents/Resources/Licenses/credits.md"
     # Not a link: macOS only sees the app around the program when it is run from inside it.
     makeWrapper "$contents/MacOS/tyto" "$out/bin/tyto"
@@ -135,6 +137,7 @@ stdenv.mkDerivation {
     description = "Native window for terminals and coding agents";
     homepage = "https://github.com/0xdsqr/tyto";
     changelog = "https://github.com/0xdsqr/tyto/releases/tag/v${version}";
+    license = lib.licenses.mit;
     mainProgram = "tyto";
     platforms = [ "aarch64-darwin" ];
   };

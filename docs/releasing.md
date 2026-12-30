@@ -57,6 +57,6 @@ Start the workflow by hand to try it. Then it does everything but publish.
 
 ## Not yet
 
-- **Registered with Apple.** The app is signed, but not with a certificate of Apple's, so macOS asks once before it opens a download. That needs an Apple Developer account. `rcodesign`, which signs it now, can also do that part, on any machine.
+- **Registered with Apple.** The app is signed, but not with a certificate of Apple's, so macOS asks once before it opens what a browser downloaded. It doesn't with Nix or `curl`, so this can wait. It needs an Apple Developer account, and `rcodesign`, which signs the app now, can do it on any machine.
 - **A script to install it** with `curl`. The name of the download never changes, so that a script can always find the latest.
 - **A cache for people with Nix**, so that they don't have to build Tyto.

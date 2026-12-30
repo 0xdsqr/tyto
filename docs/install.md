@@ -27,7 +27,7 @@ Until the first release, there is only the way with Nix.
 
 1. Download [Tyto-macos-arm64.zip](https://github.com/0xdsqr/tyto/releases/latest/download/Tyto-macos-arm64.zip) and open it.
 2. Move Tyto to your Applications folder, and open it there.
-3. macOS says that it can't check Tyto, because Tyto isn't registered with Apple yet. Open System Settings, then Privacy & Security, and click Open Anyway. It only asks once for each version.
+3. If a browser downloaded it, macOS says that it can't check Tyto. Open System Settings, then Privacy & Security, and click Open Anyway. It only asks once for each version. Browsers mark what they download, and macOS checks marked apps with Apple. `curl` and Nix don't mark anything, so it doesn't ask there.
 
 A newer version replaces the app. Your chats and settings are somewhere else, and stay.
 
