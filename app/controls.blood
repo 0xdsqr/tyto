@@ -29,7 +29,10 @@ priv const TIP_H: f32 = 26.0
 priv const TIP_PAD: f32 = 9.0
 
 /// Says what a button does when the pointer rests on it. It goes into the button's own stack.
-pub fn tip(mut v: ui.View<tyto.Msg>, text: str, place: tyto.TipPlace, look: tyto.Palette) {
+pub fn tip(mut v: ui.View<tyto.Msg>, text: str, place: tyto.TipPlace, look: tyto.Palette) { tip_with_keys(mut v, text, "", place, look) }
+
+/// `keys` do the same as the button, or are "".
+priv fn tip_with_keys(mut v: ui.View<tyto.Msg>, text: str, keys: str, place: tyto.TipPlace, look: tyto.Palette) {
     let pointed = v.hover_within(v.scope_id())
     // The way to 1 takes a moment, so nothing pops up while the pointer only passes.
     let waited = v.spring("tip", if pointed { 1.0 } else { 0.0 }, motion.DRIFT)
@@ -53,9 +56,11 @@ pub fn tip(mut v: ui.View<tyto.Msg>, text: str, place: tyto.TipPlace, look: tyto
             })
             // A box as wide as what is in it would get no wider than the holder around it, which is nothing.
             let font = ui.Font.sized(12.0, ui.FACE_MEDIUM)
-            let width = std.f32.ceil(v.measure_text(text, font)) + 2.0 * TIP_PAD
-            v.row("box", ui.Box { style: ground, w: .Fixed(width), h: .Fixed(TIP_H), align: .Center, justify: .Center }) { mut v =>
+            let keys_w = if keys == "" { 0.0 } else { std.f32.ceil(v.measure_text(keys, font)) + TIP_PAD }
+            let width = std.f32.ceil(v.measure_text(text, font)) + keys_w + 2.0 * TIP_PAD
+            v.row("box", ui.Box { style: ground, w: .Fixed(width), h: .Fixed(TIP_H), align: .Center, justify: .Center, gap: TIP_PAD }) { mut v =>
                 v.text_box("text", text, .Hug, .Hug, v.style(ui.Style { font, color: .Some(look.text) }))
+                if keys != "" { v.text_box("keys", keys, .Hug, .Hug, v.style(ui.Style { font, color: .Some(look.quiet) })) }
             }
             if over { v.spacer("gap", .Fixed(1.0), .Fixed(TIP_GAP)) }
         }
@@ -64,23 +69,42 @@ pub fn tip(mut v: ui.View<tyto.Msg>, text: str, place: tyto.TipPlace, look: tyto
 
 /// A square button with one of Apple's symbols, which gets darker when it is pointed at.
 pub fn icon_button(mut v: ui.View<tyto.Msg>, key: str, label: str, symbol: str, place: tyto.TipPlace, look: tyto.Palette, move msg: tyto.Msg) {
+    square_button(mut v, key, SquareFace { label: label.clone(), symbol: symbol.clone() }, place, look, move msg)
+}
+
+/// A button that does what a shortcut does, and says so. `on` is whether what it shows and hides can be seen.
+pub fn shortcut_button(mut v: ui.View<tyto.Msg>, shortcut: tyto.Shortcut, label: str, symbol: str, on: bool, place: tyto.TipPlace, shortcuts: tyto.Shortcuts, look: tyto.Palette) {
+    let keys = shortcuts.keys(shortcut)
+    square_button(mut v, shortcut.line().name, SquareFace { label: label.clone(), keys: if keys == .Off { "" } else { keys.signs() }, symbol: symbol.clone(), on }, place, look, shortcut.line().msg.clone())
+}
+
+/// What a square button shows and says.
+priv struct SquareFace {
+    label: str
+    /// The keys that do the same, or "".
+    keys: str = ""
+    symbol: str
+    on: bool = false
+}
+
+priv fn square_button(mut v: ui.View<tyto.Msg>, key: str, face: SquareFace, place: tyto.TipPlace, look: tyto.Palette, move msg: tyto.Msg) {
     v.stack(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0) }) { mut v =>
         let pointed = v.hover_within(v.scope_id())
         let button = v.style(ui.Style {
             radius: 7.0
-            bg: .Some(ui.Color.clear())
-            hover_bg: .Some(look.hover)
+            bg: .Some(if face.on { look.on } else { ui.Color.clear() })
+            hover_bg: .Some(if face.on { look.on } else { look.hover })
             pressed_bg: .Some(look.on)
             focus_for: v.scope_id().child("button")
         })
         v.button_box("button", "", .Fill, .Fill, button, move msg)
-        v.describe_label(label)
+        v.describe_label(face.label)
         let middle = v.style(ui.Style { pad: ui.Insets.all((28.0 - ICON) / 2.0) })
         v.col("symbol", ui.Box { style: middle, h: .Fill }) { mut v =>
             v.decorative()
-            icon(mut v, "icon", symbol, if pointed { look.text } else { look.quiet })
+            icon(mut v, "icon", face.symbol, if pointed || face.on { look.text } else { look.quiet })
         }
-        tip(mut v, label, place, look)
+        tip_with_keys(mut v, face.label, face.keys, place, look)
     }
 }
 

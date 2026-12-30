@@ -30,7 +30,7 @@ pub fn main() -> u8 {
             // The runner would wait forever for a window that macOS did not open.
             if runner.has_open_error(ui.app.MAIN) { return 1 }
             let _ = runner.with_window(ui.app.MAIN) { mut window =>
-                app.codex_mark.upload(mut window)
+                app.marks.upload(mut window)
                 tyto.sync_window(app, mut window)
             }
             let system = tyto.system_theme()

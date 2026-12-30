@@ -115,12 +115,12 @@ test "command with plus or minus zooms" {
 
 test "each titlebar button opens and closes its sidebar" {
     let window = Window.open(1200.0)
-    window.click(in_titlebar("right"))
+    window.click(in_titlebar(Shortcut.RightSidebar.line().name))
     assert window.width_of("right") == 248.0
     assert window.width_of("left") == 248.0
-    window.click(in_titlebar("chats").child("left"))
+    window.click(in_titlebar("chats").child(Shortcut.LeftSidebar.line().name))
     assert window.width_of("left") == 0.0
-    window.click(in_titlebar("right"))
+    window.click(in_titlebar(Shortcut.RightSidebar.line().name))
     assert window.width_of("right") == 0.0
 }
 
@@ -134,7 +134,7 @@ test "dragging its edge resizes the left sidebar" {
 
 test "dragging its edge resizes the right sidebar" {
     let window = Window.open(1200.0)
-    window.click(in_titlebar("right"))
+    window.click(in_titlebar(Shortcut.RightSidebar.line().name))
     window.drag(1200.0 - 248.0, 1200.0 - 400.0)
     assert window.width_of("right") == 400.0
     assert window.width_of("left") == 248.0
@@ -164,7 +164,7 @@ test "the pointer stays on the edge for the whole drag" {
 
 test "the settings take the whole window until Back" {
     let window = Window.open(1200.0)
-    window.click(in_titlebar("right"))
+    window.click(in_titlebar(Shortcut.RightSidebar.line().name))
     window.click(in_panes("left").child("bottom").child("settings"))
     assert window.app.page == .Settings(.Appearance)
     assert window.width_of("right") == 0.0

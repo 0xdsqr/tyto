@@ -11,9 +11,14 @@ pub struct Terminals {
     pub open: u64 = 0
     /// The chat that was open before it.
     pub back: u64 = 0
-    /// The chats that show their terminals, each with the terminal that is in front.
-    pub shown: Vec<(u64, u64)> = []
+    /// The panels that show, each with the terminal that is in front.
+    pub shown: Vec<tyto.Front> = []
+    /// Which side of its chat a terminal is on, and the sides for those that are being opened.
+    pub sides: Vec<(u64, tyto.PanelSide)> = []
+    pub asked: Vec<tyto.PanelSide> = []
     pub panel: tyto.Panel = tyto.Panel {}
+    /// Whether the main area has no room beside a chat.
+    pub narrow: bool = false
     /// The one that has the keys, or 0.
     pub focused: u64 = 0
     /// Whether the pointer is on a terminal, and on a link in it.
@@ -44,7 +49,15 @@ pub struct Pane {
 @derive(Copy, Eq, Show)
 pub enum TerminalPointer { Away, OnText, OnLink }
 
-/// Where the terminals of a chat are, and how much of the main area they take.
+/// The terminals on one side of a chat share a panel, as tabs.
+@derive(Copy, Eq, Show)
+pub struct Front {
+    pub chat: u64
+    pub side: tyto.PanelSide
+    pub terminal: u64
+}
+
+/// How much of the main area the panels take, and the side that a terminal was opened on last.
 @derive(Copy, Eq, Show)
 pub struct Panel {
     pub side: tyto.PanelSide = .Below
@@ -59,13 +72,13 @@ pub enum PanelSide { Below, Beside }
 @derive(Copy, Eq, Show)
 pub struct PanelPlace {
     pub side: tyto.PanelSide
+    /// Whether it lies below the chat, which one for beside it does too when there is no room there.
+    pub lies: tyto.PanelSide
     /// How high or wide it is, and how much of that is there yet while it opens.
     pub size: f32
     pub shown: f32
     /// Where in the window it ends.
     pub end: f32
-    /// Whether there is room beside the chat.
-    pub can_flip: bool
 }
 
 priv const PANEL_MIN: f32 = 120.0
@@ -74,12 +87,14 @@ priv const CHAT_MIN_H: f32 = 200.0
 priv const CHAT_MIN_W: f32 = 320.0
 
 pub enum TerminalMsg {
-    /// Opens one of its own, or one in the open chat.
+    /// Opens one of its own, or one on a side of the open chat.
     New
-    NewInChat
+    NewInChat(tyto.PanelSide)
     /// Shows the terminals of the open chat, or puts them out of sight.
-    TogglePanel
-    FlipPanel
+    TogglePanels
+    HidePanel(tyto.PanelSide)
+    /// Moves a terminal to the other side of the open chat.
+    Move { terminal: u64, side: tyto.PanelSide }
     ResizePanel { side: tyto.PanelSide, size: f32 }
     /// Brings one in the open chat to the front.
     Show(u64)
@@ -104,10 +119,30 @@ pub fn Terminals.pane(t: tyto.Terminals, id: u64) -> Option<u64> { t.panes.find_
 /// The terminals in a chat, or those on their own for 0, in the order in which they were opened.
 pub fn Terminals.in_chat(t: tyto.Terminals, chat: u64) -> Vec<u64> { [terminal.id for terminal in t.all if terminal.chat == chat] }
 
-/// The terminal in front in a chat, if the chat shows its terminals.
-pub fn Terminals.front(t: tyto.Terminals, chat: u64) -> Option<u64> {
-    let (_, terminal) = t.shown.find({ shown => shown.0 == chat })?
-    .Some(terminal)
+/// The side of its chat that a terminal is on.
+pub fn Terminals.side(t: tyto.Terminals, terminal: u64) -> tyto.PanelSide {
+    if t.sides.find({ placed => placed.0 == terminal }) is .Some((_, side)) { side } else { .Below }
+}
+
+pub fn Terminals.on_side(t: tyto.Terminals, chat: u64, side: tyto.PanelSide) -> Vec<u64> { [id for id in t.in_chat(chat) if t.side(id) == side] }
+
+/// The terminal in front on a side of a chat, if that panel shows.
+pub fn Terminals.front(t: tyto.Terminals, chat: u64, side: tyto.PanelSide) -> Option<u64> {
+    let front = t.shown.find({ front => front.chat == chat && front.side == side })?
+    .Some(front.terminal)
+}
+
+/// The terminals of a chat that show.
+pub fn Terminals.fronts(t: tyto.Terminals, chat: u64) -> Vec<u64> { [front.terminal for front in t.shown if front.chat == chat] }
+
+/// Which panel lies on a side of a chat in a main area of this width. Without room beside the chat, the one for
+/// there lies below, unless another does already.
+pub fn Terminals.lying(t: tyto.Terminals, chat: u64, lies: tyto.PanelSide, width: f32) -> Option<tyto.PanelSide> {
+    let room = Panel.has_room(width)
+    match lies {
+        .Beside => if room && t.front(chat, .Beside) is .Some(_) { .Some(.Beside) } else { .None }
+        .Below => if t.front(chat, .Below) is .Some(_) { .Some(.Below) } else if !room && t.front(chat, .Beside) is .Some(_) { .Some(.Beside) } else { .None }
+    }
 }
 
 /// What a terminal is called: the name you gave it, or else what runs in it.
@@ -149,12 +184,9 @@ pub fn short_title(title: str) -> str {
 /// Whether a main area of this width has room for a terminal beside the chat.
 pub fn Panel.has_room(width: f32) -> bool { width >= CHAT_MIN_W + PANEL_MIN }
 
-/// The side it is on in a main area of this width: below the chat when there is no room beside it.
-pub fn Panel.side_in(panel: tyto.Panel, width: f32) -> tyto.PanelSide { if Panel.has_room(width) { panel.side } else { .Below } }
-
-/// How large the panel is in a main area of this size, along the side it is on.
-pub fn Panel.fit(panel: tyto.Panel, width: f32, height: f32) -> f32 {
-    match panel.side_in(width) {
+/// How large a panel is that lies on this side, in a main area of this size.
+pub fn Panel.fit(panel: tyto.Panel, lies: tyto.PanelSide, width: f32, height: f32) -> f32 {
+    match lies {
         .Below => std.num.max(std.num.min(panel.height, height - CHAT_MIN_H), std.num.min(PANEL_MIN, height))
         .Beside => std.num.min(panel.width, width - CHAT_MIN_W)
     }
@@ -171,20 +203,21 @@ pub fn App.update_terminals(mut app: tyto.App, move msg: tyto.TerminalMsg, mut c
     let chat = app.chats.open.id
     match move msg {
         .New => app.terminals.orders.push(.New { chat: 0 })
-        .NewInChat => if chat != 0 { app.terminals.orders.push(.New { chat }) }
-        .TogglePanel => {
-            if chat == 0 { return }
-            if app.terminals.front(chat) is .Some(_) {
-                app.terminals.shown.retain({ shown => shown.0 != chat })
-                app.edge = .None
-                cmds.focus(tyto.message_field())
-                return
-            }
-            let inside = app.terminals.in_chat(chat)
-            if inside.is_empty() { app.terminals.orders.push(.New { chat }) } else { app.show_in_chat(chat, inside[inside.len() - 1], mut cmds) }
+        .NewInChat(side) => app.new_in_chat(side)
+        .TogglePanels => {
+            let usual = app.terminals.panel.side
+            if app.terminals.in_chat(chat).is_empty() { app.new_in_chat(usual) }
+            else if app.terminals.fronts(chat).is_empty() { app.show_panels(chat, mut cmds) }
+            else { for side in [tyto.PanelSide.Below, .Beside] { app.hide_panel(chat, side, mut cmds) } }
         }
-        .FlipPanel => {
-            app.terminals.panel.side = if app.terminals.panel.side == .Below { .Beside } else { .Below }
+        .HidePanel(side) => app.hide_panel(chat, side, mut cmds)
+        .Move { terminal, side } => {
+            let from = app.terminals.side(terminal)
+            if from == side { return }
+            app.terminals.place(terminal, side)
+            app.terminals.panel.side = side
+            app.terminals.leave_front(chat, from)
+            app.show_in_chat(chat, terminal, mut cmds)
             app.edge = .None
         }
         .ResizePanel { side, size } => app.terminals.panel.resize(side, size)
@@ -214,7 +247,11 @@ pub fn App.update_terminals(mut app: tyto.App, move msg: tyto.TerminalMsg, mut c
             .All(all) => app.keep_terminals(move all, mut cmds)
             .Opened(terminal) => {
                 let .Some(opened) = app.terminals.find(terminal) else { return }
-                if opened.chat == 0 { app.open_terminal(terminal, mut cmds) } else { app.show_in_chat(opened.chat, terminal, mut cmds) }
+                if opened.chat == 0 { return app.open_terminal(terminal, mut cmds) }
+                let asked = try app.terminals.asked.remove(0)
+                let side = if asked is .Ok(side) { side } else { app.terminals.panel.side }
+                app.terminals.place(terminal, side)
+                app.show_in_chat(opened.chat, terminal, mut cmds)
             }
             .Printed { terminal, bytes } => app.terminals.print(terminal, bytes, now)
         }
@@ -240,15 +277,54 @@ pub fn App.leave_terminal(mut app: tyto.App) {
     app.chats.orders.push(if app.chats.find(back) is .Some(_) && !app.chats.is_settled(back) { .Open(back) } else { .OpenLast })
 }
 
-/// Shows the terminals of a chat, with this one in front.
+priv fn App.new_in_chat(mut app: tyto.App, side: tyto.PanelSide) {
+    let chat = app.chats.open.id
+    if chat == 0 { return }
+    app.terminals.asked.push(side)
+    app.terminals.panel.side = side
+    app.terminals.orders.push(.New { chat })
+}
+
+/// Shows a terminal of a chat in front of the others on its side.
 pub fn App.show_in_chat(mut app: tyto.App, chat: u64, terminal: u64, mut cmds: ui.Cmds<tyto.Msg>) {
     app.terminals.bring_to_front(chat, terminal)
-    if chat == app.chats.open.id { cmds.focus(tyto.panel_screen(terminal)) }
+    if chat == app.chats.open.id { cmds.focus(app.terminals.screen(terminal)) }
+}
+
+/// Shows all terminals of a chat. The newest one gets the keys.
+pub fn App.show_panels(mut app: tyto.App, chat: u64, mut cmds: ui.Cmds<tyto.Msg>) {
+    let inside = app.terminals.in_chat(chat)
+    for terminal in inside {
+        let side = app.terminals.side(terminal)
+        if app.terminals.front(chat, side) is .None { app.terminals.leave_front(chat, side) }
+    }
+    if !inside.is_empty() && chat == app.chats.open.id {
+        let fronts = app.terminals.fronts(chat)
+        cmds.focus(app.terminals.screen(fronts[fronts.len() - 1]))
+    }
+}
+
+priv fn App.hide_panel(mut app: tyto.App, chat: u64, side: tyto.PanelSide, mut cmds: ui.Cmds<tyto.Msg>) {
+    app.terminals.shown.retain({ front => front.chat != chat || front.side != side })
+    app.edge = .None
+    cmds.focus(tyto.message_field())
+}
+
+priv fn Terminals.place(mut t: tyto.Terminals, terminal: u64, side: tyto.PanelSide) {
+    t.sides.retain({ placed => placed.0 != terminal })
+    t.sides.push((terminal, side))
 }
 
 priv fn Terminals.bring_to_front(mut t: tyto.Terminals, chat: u64, terminal: u64) {
-    t.shown.retain({ shown => shown.0 != chat })
-    t.shown.push((chat, terminal))
+    let side = t.side(terminal)
+    t.shown.retain({ front => front.chat != chat || front.side != side })
+    t.shown.push(tyto.Front { chat, side, terminal })
+}
+
+/// Brings the newest terminal on a side to the front, or hides the panel when there is none.
+priv fn Terminals.leave_front(mut t: tyto.Terminals, chat: u64, side: tyto.PanelSide) {
+    let there = t.on_side(chat, side)
+    if there.is_empty() { t.shown.retain({ front => front.chat != chat || front.side != side }) } else { t.bring_to_front(chat, there[there.len() - 1]) }
 }
 
 /// Takes the new list of terminals, and leaves those that are gone. The keys only move on from one that had them,
@@ -262,17 +338,22 @@ priv fn App.keep_terminals(mut app: tyto.App, move all: Vec<engine.Terminal>, mu
     let gone = app.terminals.open != 0 && !there.contains(app.terminals.open)
     app.terminals.all = all
     if gone { app.leave_terminal() }
-    for (chat, terminal) in app.terminals.shown.clone() {
-        if app.terminals.find(terminal) is .Some(_) { continue }
+    app.terminals.sides.retain({ placed => there.contains(placed.0) })
+    for front in app.terminals.shown.clone() {
+        if there.contains(front.terminal) { continue }
         app.terminals.pointer = .Away
-        let left = app.terminals.in_chat(chat)
-        if left.is_empty() { app.terminals.shown.retain({ shown => shown.0 != chat }) } else { app.terminals.bring_to_front(chat, left[left.len() - 1]) }
-        if lost_keys && chat == app.chats.open.id { cmds.focus(app.next_field(chat)) }
+        app.terminals.leave_front(front.chat, front.side)
+        if lost_keys && front.chat == app.chats.open.id { cmds.focus(app.next_field(front.chat, front.side)) }
     }
 }
 
-/// What gets the keys in a chat when a terminal in it is gone: the one that is in front now, or the box.
-priv fn App.next_field(app: tyto.App, chat: u64) -> ui.Id { if app.terminals.front(chat) is .Some(front) { tyto.panel_screen(front) } else { tyto.message_field() } }
+/// What gets the keys in a chat when a terminal in it is gone: the one that is in front on the same
+/// side now, or on the other one, or the box.
+priv fn App.next_field(app: tyto.App, chat: u64, side: tyto.PanelSide) -> ui.Id {
+    if app.terminals.front(chat, side) is .Some(front) { return app.terminals.screen(front) }
+    let others = app.terminals.fronts(chat)
+    if others.is_empty() { tyto.message_field() } else { app.terminals.screen(others[0]) }
+}
 
 /// Gives a terminal what its shell printed. The pane draws it once it is on the screen.
 pub fn Terminals.print(mut t: tyto.Terminals, terminal: u64, bytes: [u8], now: u64) {

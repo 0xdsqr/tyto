@@ -229,7 +229,7 @@ sequenceDiagram
   W->>W: the emulator changes a cell, and the window draws
 ```
 
-- **On its own or in a chat.** One on its own has a row in the sidebar, as a chat has, and can be renamed and settled. A settled one goes on running. The ones in a chat are tabs below or beside it. Under the chat's name in the sidebar stand their symbols, stacked, and a click there brings them back.
+- **On its own or in a chat.** One on its own has a row in the sidebar, as a chat has, and can be renamed and settled. A settled one goes on running. The ones in a chat are tabs in two panels, one below it and one to its right, and each can have as many as you like. After the chat's name in the sidebar stand their marks, stacked, and a click there shows or hides them all.
 - **The shell starts with the first Resize**, when the window knows how large the terminal is. So nothing is ever printed for the wrong size. It is a login shell in your home folder.
 - **A lot of output stays smooth.** macOS hands it over 1 KB at a time, and drawing after each piece would take minutes for a large file. So once a whole piece came, the engine reads on for up to 8 ms, and then the window draws. A key you type arrives alone and never waits for that. The idea is from Blood's own terminal app, `bterm`.
 - **A terminal that nobody sees** still takes in what its shell prints, but nothing is drawn for it.

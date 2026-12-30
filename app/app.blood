@@ -16,7 +16,7 @@ pub struct App {
     pub font_field: ui.TextField = ui.TextField {}
     /// The theme of macOS.
     pub system: tyto.Theme = .Dark
-    pub codex_mark: tyto.CodexMark = tyto.CodexMark {}
+    pub marks: tyto.Marks = tyto.Marks {}
 }
 
 /// An edge that can be dragged.
@@ -67,9 +67,11 @@ pub fn App.palette(app: tyto.App) -> tyto.Palette {
     let theme = app.theme()
     tyto.Palette {
         codex: match theme {
-            .Light => app.codex_mark.light
-            .Dark => app.codex_mark.dark
+            .Light => app.marks.on_light
+            .Dark => app.marks.on_dark
         }
+        terminal: app.marks.terminal
+        behind: app.marks.behind
         ..theme.palette()
     }
 }

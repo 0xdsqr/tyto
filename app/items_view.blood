@@ -8,17 +8,12 @@ priv const SHELF: ui.Id = LEFT.child("shelf")
 
 priv const ROW_H: f32 = 36.0
 priv const ROW_GAP: f32 = 2.0
-/// The line below a chat with what belongs to it.
-priv const INSIDE_H: f32 = 26.0
-/// Where it starts, a little into the line above, and where the row ends.
-priv const INSIDE_Y: f32 = ROW_H - 4.0
-priv const ROW_WITH_H: f32 = INSIDE_Y + INSIDE_H + 6.0
-/// The tiles that stand for its terminals lie over each other like cards.
-priv const TILE: f32 = 20.0
-priv const TILE_STEP: f32 = 8.0
-priv const TILES_MAX: u64 = 3
-/// How far the line's own ground reaches out to the left of them.
-priv const TILE_IN: f32 = 4.0
+/// The marks of a chat's terminals lie over each other like cards.
+priv const CARD_STEP: f32 = 5.0
+priv const CARDS_MAX: u64 = 3
+/// How far the button that they are in reaches out around them.
+priv const CARDS_PAD: f32 = 2.0
+priv const CARDS_H: f32 = 24.0
 /// Before and after what is in a row. A small button is as far from the end as from the top.
 priv const SIDE: f32 = 8.0
 priv const END: f32 = 7.0
@@ -54,22 +49,19 @@ pub fn item_list(mut v: ui.View<tyto.Msg>, app: tyto.App, width: f32, look: tyto
 }
 
 /// A click opens the item, and a second one right after renames it. At its end is what the agent is up to, or
-/// the check that settles it when it is pointed at. What belongs to it stands below, in the same box.
+/// the check that settles it when it is pointed at. The terminals of a chat stand right after its name.
 priv fn item_row(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, width: f32, look: tyto.Palette) {
     let renaming = app.items.renaming == .Some(item)
     let pointed = v.hover_within(ROWS.child(item.key())) && !renaming
     let name = app.name_of(item)
-    let terminals = if item is .Chat(id) { app.terminals.in_chat(id).len() } else { 0 }
-    v.stack(item.key(), ui.Box { h: .Fixed(if terminals > 0 { ROW_WITH_H } else { ROW_H }) }) { mut v =>
+    let cards = if item is .Chat(id) { std.num.min(app.terminals.in_chat(id).len(), CARDS_MAX) } else { 0 }
+    v.stack(item.key(), ui.Box { h: .Fixed(ROW_H) }) { mut v =>
         if renaming { v.rect("frame", ui.Box { style: v.style(ui.Style { radius: 9.0, bg: .Some(look.main), border_w: 1.0, border: .Some(look.accent) }), h: .Fill }) }
         else {
             open_button(mut v, item, name, app.open_item() == .Some(item), pointed, look)
             v.on_input_masked(ui.InputMask.of(.Down)) { move event =>
                 if event.kind is .Down { button: .Left, clicks: 2 } { .Send(.Item(.Rename(item))) } else { .Pass }
             }
-        }
-        if item is .Chat(id) && terminals > 0 {
-            v.col("below", ui.Box { h: .Fill, pad: ui.Insets { left: SIDE + tyto.ICON + NAME_GAP - TILE_IN, top: INSIDE_Y, right: END, bottom: 0.0 } }) { mut v => terminals_line(mut v, app, id, terminals, width - tyto.ICON - NAME_GAP + TILE_IN, look) }
         }
         v.row("inside", ui.Box { h: .Fixed(ROW_H), align: .Center, gap: NAME_GAP, pad: ui.Insets { left: SIDE, top: 0.0, right: END, bottom: 0.0 } }) { mut v =>
             item_mark(mut v, app, item, look.text, look)
@@ -82,8 +74,15 @@ priv fn item_row(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, width
                 return
             }
             let state = item_state(app.chats, item)
-            let end_w = if pointed || state != .Quiet { SMALL_W + NAME_GAP } else { 0.0 }
-            tyto.one_line(mut v, "words", name, 13.0, ui.FACE_MEDIUM, look.text, width - tyto.ICON - NAME_GAP - end_w)
+            // Terminals would move when the end gets something, so with them its room is always there.
+            let end_w = if pointed || state != .Quiet || cards > 0 { SMALL_W + NAME_GAP } else { 0.0 }
+            let room = width - tyto.ICON - NAME_GAP - end_w
+            if item is .Chat(id) && cards > 0 {
+                let name_room = room - cards_width(cards) - NAME_GAP
+                let name_w = std.num.min(std.f32.ceil(v.measure_text(name, ui.Font.sized(13.0, ui.FACE_MEDIUM))), name_room)
+                v.row("named", ui.Box { w: .Fixed(name_w), align: .Center }) { mut v => tyto.one_line(mut v, "words", name, 13.0, ui.FACE_MEDIUM, look.text, name_w) }
+                v.row("after", ui.Box { align: .Center }) { mut v => terminal_cards(mut v, app, id, cards, look) }
+            } else { tyto.one_line(mut v, "words", name, 13.0, ui.FACE_MEDIUM, look.text, room) }
             if pointed { settle_button(mut v, item, look) } else { state_mark(mut v, state, look) }
         }
     }
@@ -93,39 +92,31 @@ priv fn item_row(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, width
 priv fn item_mark(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, ink: ui.Color, look: tyto.Palette) {
     match item {
         .Chat(id) => tyto.agent_mark(mut v, app.chats.agent(id), ink, look)
-        .Terminal(_) => tyto.icon(mut v, "terminal", "terminal", ink)
+        .Terminal(_) => tyto.terminal_mark(mut v, tyto.TERMINAL_MARK, ink, look)
     }
 }
 
-/// The terminals of a chat: a tile for each, and what they are called. A click shows them.
-priv fn terminals_line(mut v: ui.View<tyto.Msg>, app: tyto.App, chat: u64, count: u64, width: f32, look: tyto.Palette) {
-    v.stack("terminals", ui.Box { h: .Fixed(INSIDE_H) }) { mut v =>
-        let pointed = v.hover_within(v.scope_id())
+priv fn cards_width(count: u64) -> f32 { tyto.TERMINAL_MARK + CARD_STEP * (count - 1).to_f32() + 2.0 * CARDS_PAD }
+
+/// The terminals of a chat, as a stack with the newest in front. A click shows or hides them, and the tip says
+/// what they are.
+priv fn terminal_cards(mut v: ui.View<tyto.Msg>, app: tyto.App, chat: u64, count: u64, look: tyto.Palette) {
+    v.stack("terminals", ui.Box { w: .Fixed(cards_width(count)), h: .Fixed(CARDS_H) }) { mut v =>
+        let button = v.style(ui.Style { radius: 7.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(look.line), focus_for: v.scope_id().child("button") })
+        v.button_box("button", "", .Fill, .Fill, button, .Item(.ToggleTerminals(chat)))
         let words = app.terminals.summary(chat)
-        let button = v.style(ui.Style { radius: 7.0, bg: .Some(if pointed { look.line } else { ui.Color.clear() }), focus_for: v.scope_id().child("button") })
-        v.button_box("button", "", .Fill, .Fill, button, .Item(.OpenTerminals(chat)))
-        v.describe_label("Show the terminals: ${words}")
-        v.row("line", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: TILE_IN, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.decorative()
-            let ink = if pointed { look.text } else { look.quiet }
-            let tiles_w = tiles(mut v, std.num.min(count, TILES_MAX), ink, look)
-            tyto.one_line(mut v, "words", words, 12.0, ui.FACE_REGULAR, ink, width - TILE_IN - tiles_w - 2.0 * NAME_GAP)
-        }
-    }
-}
-
-/// A stack of cards, the last one in front, and how wide that is.
-priv fn tiles(mut v: ui.View<tyto.Msg>, count: u64, ink: ui.Color, look: tyto.Palette) -> f32 {
-    let width = TILE + TILE_STEP * (count - 1).to_f32()
-    v.stack("tiles", ui.Box { w: .Fixed(width), h: .Fixed(TILE) }) { mut v =>
-        let card = v.style(ui.Style { radius: 6.0, bg: .Some(look.main), border_w: 1.0, border: .Some(ui.Color.mix_srgb(look.main, look.quiet, 0.35)) })
+        v.describe_label("Show or hide: ${words}")
         for i in 0..count {
-            v.row("place ${i}", ui.Box { h: .Fill, pad: ui.Insets { left: TILE_STEP * i.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                v.stack("card", ui.Box { style: card, w: .Fixed(TILE), h: .Fixed(TILE) }) { mut v => if i + 1 == count { tyto.small_icon(mut v, "icon", "terminal", ink) } }
+            // The mark stands in the square of an icon, which is a little larger.
+            let left = CARDS_PAD + CARD_STEP * i.to_f32() - (tyto.ICON - tyto.TERMINAL_MARK) / 2.0
+            v.row("card ${i}", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                v.decorative()
+                v.spacer("before", .Fixed(left), .Fixed(1.0))
+                if i + 1 == count { tyto.terminal_mark(mut v, tyto.TERMINAL_MARK, look.text, look) } else { tyto.terminal_behind(mut v, look) }
             }
         }
+        tyto.tip(mut v, words, .UnderLeft, look)
     }
-    width
 }
 
 /// What the end of a row says.

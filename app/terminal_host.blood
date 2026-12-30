@@ -1,6 +1,8 @@
 /// What the terminals need of the window after each frame. The view only draws, so `main` calls this.
 namespace tyto
 
+priv const MAIN: ui.Id = ui.key("window").child("panes").child("main")
+
 /// Gives the terminals on the screen their font, size and time, and draws again when one changed.
 pub fn tend_terminals(mut app: tyto.App, mut runner: ui.app.Runner<ui.app.Main, tyto.Msg>) needs { ui.WindowHost } {
     let at = runner.find_slot(ui.app.MAIN) ?? return
@@ -27,17 +29,20 @@ pub fn App.tend(mut app: tyto.App, scene: ui.Scene<tyto.Msg>, new_face: bool, no
             changed = true
         }
     }
+    if scene.rect_of(MAIN) is .Some(main) {
+        let beside_w = if scene.rect_of(tyto.panel_at(.Beside)) is .Some(beside) { beside.w } else { 0.0 }
+        app.terminals.narrow = !Panel.has_room(main.w + beside_w)
+    }
     let on_screen = app.terminals_on_screen()
     // One that went out of sight doesn't hear that it lost the keys.
     let focused = app.terminals.focused
-    if focused != 0 && !on_screen.contains(focused) {
+    if focused != 0 && (!on_screen.contains(focused) || scene.rect_of(app.terminals.screen(focused)) is .None) {
         app.terminals.focused = 0
         app.terminals.input(focused, .Focus(false), now)
     }
     app.terminals.due = .None
     for id in on_screen {
-        let .Some(terminal) = app.terminals.find(id) else { continue }
-        let .Some(rect) = scene.rect_of(tyto.screen_of(terminal)) else { continue }
+        let .Some(rect) = scene.rect_of(app.terminals.screen(id)) else { continue }
         app.terminals.fit(id, rect.w, rect.h, theme, now)
         app.terminals.tick(id, now)
         let pane = app.terminals.pane(id) ?? continue
@@ -45,14 +50,14 @@ pub fn App.tend(mut app: tyto.App, scene: ui.Scene<tyto.Msg>, new_face: bool, no
         if app.terminals.panes[pane].state.dirty { changed = true }
         app.terminals.panes[pane].state.dirty = false
         app.terminals.panes[pane].state.mark_presented()
-        app.terminals.due = app.terminals.panes[pane].state.next_tick_deadline_ns(now)
+        if app.terminals.panes[pane].state.next_tick_deadline_ns(now) is .Some(due) { app.terminals.due = .Some(std.num.min(due, app.terminals.due ?? due)) }
     }
     changed
 }
 
-/// The terminals that can be seen: the one that is open, or the one in front in the open chat.
+/// The terminals that can be seen: the one that is open, or those in front in the open chat.
 pub fn App.terminals_on_screen(app: tyto.App) -> Vec<u64> {
     if app.page is .Settings(_) { return [] }
     if app.terminals.open != 0 { return [app.terminals.open] }
-    if app.terminals.front(app.chats.open.id) is .Some(front) { [front] } else { [] }
+    app.terminals.fronts(app.chats.open.id)
 }

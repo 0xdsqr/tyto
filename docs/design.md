@@ -16,7 +16,8 @@ block-beta
 - **An empty chat** has its box in the upper part of the window. It moves to the bottom with the first message.
 - **A sidebar** is 196 to 480 points wide. Its edge can be dragged, and Tyto remembers it.
 - **Settings take the whole window**, with their sections where the chats were.
-- **Terminals of a chat** are below it or beside it, on the same ground with one line between. That line can be dragged, and Tyto remembers where it was.
+- **Terminals of a chat** are below it, to its right, or both, on the same ground with a line between. The one to the right is as high as the main area. The lines can be dragged, and Tyto remembers where they were. Without room at the right, those terminals go below too.
+- **At the right of the titlebar** a terminal shows and hides the terminals of the chat, and is lit while they show. After it, two split windows add one to the right or below. A line keeps them apart from the button for the right sidebar.
 
 ## Colours
 
@@ -48,7 +49,7 @@ All of them are in `app/theme.blood`, and nowhere else.
 | Sidebars, steps and buttons | 13 | Medium, or regular for what matters less |
 | Times and tips | 12 | Regular or medium |
 
-Every symbol is one of Apple's, 13 points in a square of 20. Checks and chevrons are 10 points, as they look too big otherwise. The squares are why symbols stand in columns.
+Every symbol is one of Apple's, except OpenAI's mark and the little screen of a terminal. The symbols are 13 points in a square of 20. Checks and chevrons are 10 points, as they look too big otherwise. The squares are why symbols stand in columns.
 
 ## A chat
 
@@ -78,23 +79,22 @@ flowchart TB
 - **It has no frame.** Its ground is that of the main area, so it is a page and not a box in one.
 - **The sixteen colours are warm** and made for each ground, in `Theme.for_terminal`. Text that a program colours stays readable in dark and in light.
 - **The cursor has the colour of the text**, full where you type and hollow elsewhere.
-- **A tab is named by what runs in it**, and one in the sidebar too, until you name it. The cross to close a tab takes the place of its symbol when you point at it, so tabs don't change their width.
+- **A tab is named by what runs in it**, and one in the sidebar too, until you name it. The cross to close a tab is at its right end, on the tab in front and on the one you point at. Its room is always there, so tabs don't change their width.
 
 ## A row in the sidebar
 
 ```mermaid
-flowchart TB
-  subgraph row[One box, for a chat and all that belongs to it]
-    direction TB
-    top["the agent's mark, the name, and at the end what it is doing"]
-    below["stacked cards for its terminals, and what runs in them"]
-    top --- below
+flowchart LR
+  subgraph row[One line, for a chat and what belongs to it]
+    direction LR
+    mark["whose it is"] --- name["its name"] --- cards["its terminals,<br>as stacked marks"] --- state["what it is doing,<br>or the check"]
   end
 ```
 
-- **The mark says whose it is:** OpenAI's for Codex, Apple's sparkle for Claude, and a terminal for one on its own. Settled ones have it too, in the quiet grey.
-- **What belongs to a chat stands below its name**, in the same box, and only when there is something. One terminal is named by what runs in it, more are counted, and at most three cards show. A click on that line opens them, and one above it opens the chat.
-- **Names get shorter before anything moves.** Marks, cards and the end of a row keep their place at every width of the sidebar.
+- **The mark says whose it is:** OpenAI's for Codex, Apple's sparkle for Claude, and a little dark screen for a terminal on its own. Settled ones have it too, but fainter.
+- **A terminal is the same little screen everywhere:** in the sidebar, after a chat's name and in tabs. It is dark in both themes, as a screen is. The buttons that make or show terminals have Apple's plain symbol, because they are buttons.
+- **The terminals of a chat have no words.** At most three marks show, only the front one with a prompt, and the tip says what runs or how many there are.
+- **Names get shorter before anything moves.** Marks, terminals and the end of a row keep their place at every width, and when you point at them.
 
 ## How a chat in the sidebar changes
 
@@ -116,7 +116,7 @@ stateDiagram-v2
 ## Rules
 
 1. **Nothing fake.** A button is there when it does something.
-2. **Icons for what is used often**, with a tip that says what it does. Words for the rest.
+2. **Icons for what is used often**, with a tip that says what it does and which keys do the same. Words for the rest.
 3. **Pointing changes something.** A button stands out more, and its tip comes after a moment, not at once.
 4. **Ask in place.** There are no dialogs.
 5. **Say what happened**, plainly: "Codex isn't installed, or your shell can't find it."

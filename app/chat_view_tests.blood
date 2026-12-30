@@ -508,16 +508,17 @@ test "what an agent looked up shows in words, with the rest of it when it is cli
     assert window.scene.rect_of(in_column("details 9")) is .Some(_)
 }
 
-test "a chat with terminals has them below its name, in the same box" {
+test "the terminals of a chat stand after its name, and stay there when it is pointed at" {
     let window = window(.Quiet)
-    let assert .Some(alone) = window.scene.rect_of(row(1))
     window.app.terminals.all = [engine.Terminal { id: 1, chat: 1 }, engine.Terminal { id: 2, chat: 1 }]
     window.redraw()
-    let line = row(1).child("below").child("terminals")
-    let assert .Some(all) = window.scene.rect_of(row(1))
-    let assert .Some(inside) = window.scene.rect_of(line)
-    assert inside.y > all.y + alone.h / 2.0 && inside.y + inside.h < all.y + all.h
-    window.click(line)
+    let cards = row(1).child("inside").child("after").child("terminals")
+    let assert .Some(name) = window.scene.rect_of(row(1).child("inside").child("named"))
+    let assert .Some(before) = window.scene.rect_of(cards)
+    assert before.x == name.x + name.w + 6.0
+    window.point_at(row(1))
+    assert window.scene.rect_of(cards) == .Some(before)
+    window.click(cards)
     assert window.app.chats.orders == [.Open(1)]
-    assert window.app.terminals.front(1) == .Some(2)
+    assert window.app.terminals.fronts(1) == [2]
 }

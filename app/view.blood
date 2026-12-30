@@ -42,9 +42,10 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
             }
             let main = ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: titlebar_h, right: 0.0, bottom: 0.0 } }
             let main_h = v.height() - titlebar_h
-            let main_x: f32 = if left_w > 0.0 { left_w + 1.0 } else { 0.0 }
-            if app.page == .Chats && app.terminals.panel.side_in(main_w) == .Beside { v.row("main", main) { mut v => main_area(mut v, app, main_w, main_h, main_x + main_w, look) } }
-            else { v.col("main", main) { mut v => main_area(mut v, app, main_w, main_h, main_x + main_w, look) } }
+            let beside = panel_place(mut v, app, .Beside, main_w, main_h, v.width() - right_w - (if right_w > 0.0 { 1.0 } else { 0.0 }))
+            let beside_w = if beside is .Some(place) { place.shown } else { 0.0 }
+            v.col("main", main) { mut v => main_area(mut v, app, main_w, main_w - beside_w, main_h, look) }
+            if beside is .Some(place) { v.col("beside", ui.Box { w: .Fixed(place.shown), ..main }) { mut v => tyto.terminal_panel(mut v, app, place, look) } }
             if right_w > 0.0 {
                 tyto.line_v(mut v, "right line", look)
                 sidebar("right", right_w, titlebar_h, look, mut v) { _v => }
@@ -59,21 +60,28 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
     }
 }
 
-/// What stands between the sidebars: the settings, a terminal, or a chat with its terminals. `right` is where it
-/// ends in the window.
-priv fn main_area(mut v: ui.View<tyto.Msg>, app: tyto.App, width: f32, height: f32, right: f32, look: tyto.Palette) {
+/// What stands between the sidebars: the settings, a terminal, or a chat with a panel below it. `all` is how wide
+/// it is together with the panel beside it.
+priv fn main_area(mut v: ui.View<tyto.Msg>, app: tyto.App, all: f32, width: f32, height: f32, look: tyto.Palette) {
     if app.page is .Settings(section) { return tyto.settings_page(mut v, section, app, look) }
     if app.terminals.open != 0 { return tyto.terminal_screen(mut v, app.terminals, app.terminals.open) }
+    let below = panel_place(mut v, app, .Below, all, height, v.height())
+    let below_h = if below is .Some(place) { place.shown } else { 0.0 }
+    tyto.chat_page(mut v, app.chats, app.settings.favorites, width, height - below_h, look)
+    if below is .Some(place) { tyto.terminal_panel(mut v, app, place, look) }
+}
+
+/// The panel that lies on a side of the open chat, if there is one. `width` and `height` are those of the main
+/// area, and `end` is where that ends in the window.
+priv fn panel_place(mut v: ui.View<tyto.Msg>, app: tyto.App, lies: tyto.PanelSide, width: f32, height: f32, end: f32) -> Option<tyto.PanelPlace> {
+    if app.page is .Settings(_) || app.terminals.open != 0 { return .None }
     let chat = app.chats.open.id
-    let front = app.terminals.front(chat)
+    let side = app.terminals.lying(chat, lies, width)
     // It opens smoothly, and is there at once when another chat is opened.
-    let shown = v.spring("panel ${chat}", if front is .Some(_) { 1.0 } else { 0.0 }, motion.SETTLE)
-    let side = app.terminals.panel.side_in(width)
-    let size = app.terminals.panel.fit(width, height)
-    let taken: f32 = if front is .Some(_) { std.f32.round(size * shown) } else { 0.0 }
-    let (chat_w, chat_h) = if side == .Below { (width, height - taken) } else { (width - taken, height) }
-    tyto.chat_page(mut v, app.chats, app.settings.favorites, chat_w, chat_h, look)
-    if front is .Some(front) { tyto.terminal_panel(mut v, app, front, tyto.PanelPlace { side, size, shown: taken, end: if side == .Below { v.height() } else { right }, can_flip: tyto.Panel.has_room(width) }, look) }
+    let shown = v.spring(if lies == .Below { "below ${chat}" } else { "beside ${chat}" }, if side is .Some(_) { 1.0 } else { 0.0 }, motion.SETTLE)
+    let side = side?
+    let size = app.terminals.panel.fit(lies, width, height)
+    .Some(tyto.PanelPlace { side, lies, size, shown: std.f32.round(size * shown), end })
 }
 
 /// The width of a sidebar on its way open or closed. A drag changes it at once.
@@ -135,16 +143,25 @@ priv fn titlebar(height: f32, window_buttons_w: f32, left_w: f32, app: tyto.App,
     }
     v.row("titlebar", bar) { mut v =>
         if app.page is .Settings(_) { return }
+        let shortcuts = app.settings.shortcuts
         // What makes a new item stands at the end of the sidebar, and beside the other button when that is closed.
         v.row("chats", ui.Box { w: .Fixed(std.num.max(left_w - window_buttons_w - SIDEBAR_PAD - BUTTON_IN, 92.0)) }) { mut v =>
-            tyto.icon_button(mut v, "left", "Toggle left sidebar", "sidebar.left", .UnderLeft, look, .ToggleSidebar(.Left))
+            tyto.shortcut_button(mut v, .LeftSidebar, "Left sidebar", "sidebar.left", false, .UnderLeft, shortcuts, look)
             v.space()
-            tyto.icon_button(mut v, "terminal", "New terminal", "terminal", .UnderRight, look, .Terminal(.New))
+            tyto.shortcut_button(mut v, .NewTerminal, "New terminal", "terminal", false, .UnderRight, shortcuts, look)
             tyto.icon_button(mut v, "new", "New chat", "plus", .UnderRight, look, .Chat(.New))
         }
         v.space()
-        if app.terminals.open != 0 { tyto.icon_button(mut v, "close", "Close terminal", "xmark", .UnderRight, look, .Terminal(.CloseThis)) }
-        else if app.chats.open.id != 0 { tyto.icon_button(mut v, "terminals", "Toggle terminals", "square.bottomhalf.filled", .UnderRight, look, .Terminal(.TogglePanel)) }
-        tyto.icon_button(mut v, "right", "Toggle right sidebar", "sidebar.right", .UnderRight, look, .ToggleSidebar(.Right))
+        if app.terminals.open != 0 { tyto.shortcut_button(mut v, .CloseTerminal, "Close terminal", "xmark", false, .UnderRight, shortcuts, look) }
+        else if app.chats.open.id != 0 {
+            // Those for the chat stand apart from the one for the window.
+            v.row("terminals", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+                tyto.shortcut_button(mut v, .ChatTerminals, "Terminals of this chat", "terminal", !app.terminals.fronts(app.chats.open.id).is_empty(), .UnderRight, shortcuts, look)
+                tyto.shortcut_button(mut v, .TerminalRight, "Terminal to the right", "rectangle.split.2x1", false, .UnderRight, shortcuts, look)
+                tyto.shortcut_button(mut v, .TerminalBelow, "Terminal below", "rectangle.split.1x2", false, .UnderRight, shortcuts, look)
+            }
+            v.row("apart", ui.Box { w: .Fixed(17.0), h: .Fixed(16.0), justify: .Center }) { mut v => tyto.line_v(mut v, "line", look) }
+        }
+        tyto.shortcut_button(mut v, .RightSidebar, "Right sidebar", "sidebar.right", false, .UnderRight, shortcuts, look)
     }
 }

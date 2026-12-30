@@ -10,6 +10,9 @@ priv fn open_window(open: u64) -> Window {
     window
 }
 
+/// A terminal in the panel below the chat.
+priv fn in_panel(terminal: u64) -> ui.Id { panel_at(.Below).child("inside").child("screen ${terminal}") }
+
 priv fn Window.hear_terminal(mut w: Window, move news: engine.TerminalNews) {
     w.do_terminal(.Hear { news: move news, now: 0 })
     let _ = w.app.tend(w.scene, false, 0)
@@ -103,9 +106,9 @@ test "command J shows the terminals of a chat and hides them" {
     assert window.app.terminals_on_screen().is_empty()
     window.press('j', CMD)
     assert window.app.terminals_on_screen() == [2]
-    assert window.scene.rect_of(panel_screen(2)) is .Some(screen) && screen.h == 280.0 - 40.0 && screen.y == 600.0 - 240.0
+    assert window.scene.rect_of(in_panel(2)) is .Some(screen) && screen.h == 280.0 - 40.0 && screen.y == 600.0 - 240.0
     window.press('j', CMD)
-    assert window.scene.rect_of(panel_screen(2)) is .None
+    assert window.scene.rect_of(in_panel(2)) is .None
     // The first terminal of a chat is opened for it.
     window.app.chats.open.id = 1
     window.app.terminals.orders.clear()
@@ -113,9 +116,50 @@ test "command J shows the terminals of a chat and hides them" {
     assert window.app.terminals.orders == [.New { chat: 1 }]
 }
 
-test "the panel is dragged larger, and moves beside the chat" {
+test "a chat has terminals below and beside it, each with a key of its own" {
     let window = open_window(2)
-    let edge = ui.key("window").child("panes").child("main").child("panel").child("edge")
+    window.app.terminals.orders.clear()
+    window.press('d', CMD)
+    window.press('d', CMD_SHIFT)
+    assert window.app.terminals.orders == [.New { chat: 2 }, .New { chat: 2 }]
+    window.hear_terminal(.All([engine.Terminal { id: 2, chat: 2 }, engine.Terminal { id: 3, chat: 2 }, engine.Terminal { id: 4, chat: 2 }]))
+    window.hear_terminal(.Opened(3))
+    window.hear_terminal(.Opened(4))
+    // The first went to the right, and the second is a tab below.
+    assert window.app.terminals.front(2, .Beside) == .Some(3) && window.app.terminals.front(2, .Below) == .Some(4)
+    let assert .Some(beside) = window.scene.rect_of(panel_at(.Beside))
+    let assert .Some(below) = window.scene.rect_of(panel_at(.Below))
+    assert beside.x + beside.w == 1200.0 && beside.h == 600.0 - 52.0
+    assert below.x + below.w == beside.x && below.y + below.h == 600.0
+    // Both hide at once, and come back as they were.
+    window.press('j', CMD)
+    assert window.app.terminals_on_screen().is_empty()
+    window.press('j', CMD)
+    assert window.app.terminals_on_screen().len() == 2
+    // The last one on a side takes the panel with it.
+    window.hear_terminal(.All([engine.Terminal { id: 2, chat: 2 }, engine.Terminal { id: 4, chat: 2 }]))
+    assert window.scene.rect_of(panel_at(.Beside)) is .None && window.app.terminals_on_screen() == [4]
+}
+
+test "the buttons for terminals do what their shortcuts do, and name the keys" {
+    let window = open_window(2)
+    let button = ui.key("window").child("titlebar").child("terminals").child(Shortcut.TerminalRight.line().name)
+    window.app.terminals.orders.clear()
+    window.click(button)
+    assert window.app.terminals.orders.contains(.New { chat: 2 }) && window.app.terminals.asked == [.Beside]
+    window.redraw()
+    let box = button.child("tip").child("beside").child("box")
+    let assert .Some(all) = window.scene.rect_of(box)
+    let assert .Some(keys) = window.scene.rect_of(box.child("keys"))
+    assert keys.x + keys.w <= all.x + all.w
+    window.app.settings.shortcuts.choose(.TerminalRight, .Off)
+    window.redraw()
+    assert window.scene.rect_of(box.child("keys")) is .None && window.scene.rect_of(box) is .Some(_)
+}
+
+test "the panel is dragged larger, and its terminal moves beside the chat" {
+    let window = open_window(2)
+    let edge = panel_at(.Below).child("edge")
     assert window.scene.rect_of(edge) is .Some(before) && before.y == 600.0 - 280.0
     let y: f32 = 600.0 - 280.0
     window.input(.Move { x: 700.0, y: y + 3.0 })
@@ -125,8 +169,8 @@ test "the panel is dragged larger, and moves beside the chat" {
     window.input(.Move { x: 700.0, y: y - 37.0 })
     window.input(.Up { x: 700.0, y: y - 37.0 })
     assert window.app.terminals.panel.height == 320.0
-    window.do_terminal(.FlipPanel)
-    assert window.scene.rect_of(panel_screen(2)) is .Some(screen) && screen.w == 420.0 && screen.x == 1200.0 - 420.0 && screen.y == 52.0 + 40.0
+    window.do_terminal(.Move { terminal: 2, side: .Beside })
+    assert window.scene.rect_of(panel_at(.Beside).child("inside").child("screen 2")) is .Some(screen) && screen.w == 420.0 && screen.x == 1200.0 - 420.0 && screen.y == 52.0 + 40.0
 }
 
 test "tabs switch and close the terminals of a chat" {
@@ -134,13 +178,13 @@ test "tabs switch and close the terminals of a chat" {
     window.hear_terminal(.All([engine.Terminal { id: 1 }, engine.Terminal { id: 2, chat: 2 }, engine.Terminal { id: 3, chat: 2, name: "Build" }]))
     window.hear_terminal(.Opened(3))
     assert window.app.terminals_on_screen() == [3]
-    let tabs = ui.key("window").child("panes").child("main").child("panel").child("inside").child("tabs")
+    let tabs = panel_at(.Below).child("inside").child("tabs")
     window.app.terminals.orders.clear()
     let .Some(tab) = window.scene.rect_of(tabs.child("tab 2")) else { return }
     window.click_at(tab.x + 60.0, tab.y + 10.0)
     assert window.app.terminals_on_screen() == [2]
     window.point_at(tabs.child("tab 3"))
-    window.click(tabs.child("tab 3").child("inside").child("mark").child("close"))
+    window.click(tabs.child("tab 3").child("inside").child("close"))
     assert window.app.terminals.orders.contains(.Close(3))
     window.hear_terminal(.All([engine.Terminal { id: 1 }, engine.Terminal { id: 3, chat: 2, name: "Build" }]))
     assert window.app.terminals_on_screen() == [3]
@@ -170,16 +214,16 @@ test "a terminal that ends gives its keys to the next one, and never takes those
     assert window.app.terminals.focused == 0
     window.hear_terminal(.All(all.clone()))
     window.hear_terminal(.Opened(3))
-    window.click(panel_screen(3))
+    window.click(in_panel(3))
     assert window.app.terminals.focused == 3
     window.hear_terminal(.All([all[0].clone(), all[1].clone()]))
-    window.click(panel_screen(2))
+    window.click(in_panel(2))
     assert window.app.terminals.focused == 2
 }
 
 test "a terminal out of sight has no keys and can't be closed with them" {
     let window = open_window(2)
-    window.click(panel_screen(2))
+    window.click(in_panel(2))
     assert window.app.terminals.focused == 2
     window.app.page = .Settings(.Appearance)
     window.redraw()
@@ -203,10 +247,13 @@ test "what is pasted goes to the terminal that asked, also when another has the 
     assert window.typed(1) == "ls"
 }
 
-test "terminals move below the chat when there is no room beside it" {
-    let panel = Panel { side: .Beside }
-    assert panel.side_in(440.0) == .Beside && panel.fit(440.0, 600.0) == 120.0
-    assert panel.side_in(439.0) == .Below && panel.fit(439.0, 600.0) == 280.0
+test "without room beside the chat, a panel for there lies below" {
+    let t = Terminals { sides: [(3, .Beside)], shown: [Front { chat: 2, side: .Beside, terminal: 3 }] }
+    assert t.lying(2, .Beside, 440.0) == .Some(.Beside) && t.lying(2, .Below, 440.0) is .None
+    assert t.lying(2, .Beside, 439.0) is .None && t.lying(2, .Below, 439.0) == .Some(.Beside)
+    t.shown.push(Front { chat: 2, side: .Below, terminal: 4 })
+    assert t.lying(2, .Below, 439.0) == .Some(.Below)
+    assert t.panel.fit(.Beside, 440.0, 600.0) == 120.0 && t.panel.fit(.Below, 439.0, 600.0) == 280.0
 }
 
 test "command W leaves a chat alone" {

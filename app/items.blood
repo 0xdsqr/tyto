@@ -22,8 +22,8 @@ pub struct Items {
 
 pub enum ItemMsg {
     Open(tyto.Item)
-    /// Opens a chat with its terminals.
-    OpenTerminals(u64)
+    /// Opens a chat with its terminals, or hides them if they show already.
+    ToggleTerminals(u64)
     Rename(tyto.Item)
     EditName(ui.FieldChange)
     SaveName
@@ -76,12 +76,11 @@ pub fn App.update_items(mut app: tyto.App, move msg: tyto.ItemMsg, mut cmds: ui.
                 .Terminal(id) => app.open_terminal(id, mut cmds)
             }
         }
-        .OpenTerminals(chat) => {
+        .ToggleTerminals(chat) => {
             app.save_name()
-            let inside = app.terminals.in_chat(chat)
-            if inside.is_empty() { return }
-            app.show_in_chat(chat, app.terminals.front(chat) ?? inside[inside.len() - 1], mut cmds)
-            if app.chats.open.id != chat { app.chats.orders.push(.Open(chat)) }
+            if app.chats.open.id == chat { return app.update_terminals(.TogglePanels, mut cmds) }
+            app.show_panels(chat, mut cmds)
+            app.chats.orders.push(.Open(chat))
         }
         .Rename(item) => {
             app.items.renaming = .Some(item)

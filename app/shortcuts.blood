@@ -3,7 +3,7 @@
 namespace tyto
 
 @derive(Copy, Eq, Show, ui.Choice)
-pub enum Shortcut { LeftSidebar, RightSidebar, NewTerminal, ChatTerminals, CloseTerminal, ZoomIn, ZoomOut }
+pub enum Shortcut { LeftSidebar, RightSidebar, NewTerminal, TerminalRight, TerminalBelow, ChatTerminals, CloseTerminal, ZoomIn, ZoomOut }
 
 pub struct ShortcutLine {
     pub shortcut: tyto.Shortcut
@@ -19,9 +19,10 @@ pub struct ShortcutLine {
 /// Command on a Mac, and Control on Linux, where the window host reports it as `cmd`.
 priv const CMD: ui.Mods = ui.Mods { cmd: true }
 priv const CMD_OPT: ui.Mods = ui.Mods { cmd: true, opt: true }
+priv const CMD_SHIFT: ui.Mods = ui.Mods { cmd: true, shift: true }
 
 /// In the order of `Shortcut`.
-pub const SHORTCUTS: [tyto.ShortcutLine; 7] = [
+pub const SHORTCUTS: [tyto.ShortcutLine; 9] = [
     tyto.ShortcutLine {
         shortcut: .LeftSidebar, name: "keyboard.left_sidebar", does: "Show or hide the left sidebar"
         usual: .Press { key: .Char { ch: 'b' }, mods: CMD }, msg: .ToggleSidebar(.Left)
@@ -31,12 +32,20 @@ pub const SHORTCUTS: [tyto.ShortcutLine; 7] = [
         usual: .Press { key: .Char { ch: 'b' }, mods: CMD_OPT }, msg: .ToggleSidebar(.Right)
     },
     tyto.ShortcutLine {
-        shortcut: .NewTerminal, name: "keyboard.new_terminal", does: "Open a terminal"
+        shortcut: .NewTerminal, name: "keyboard.new_terminal", does: "Open a terminal on its own"
         usual: .Press { key: .Char { ch: 't' }, mods: CMD }, msg: .Terminal(.New)
     },
     tyto.ShortcutLine {
+        shortcut: .TerminalRight, name: "keyboard.terminal_right", does: "Open a terminal to the right of the chat"
+        usual: .Press { key: .Char { ch: 'd' }, mods: CMD }, msg: .Terminal(.NewInChat(.Beside))
+    },
+    tyto.ShortcutLine {
+        shortcut: .TerminalBelow, name: "keyboard.terminal_below", does: "Open a terminal below the chat"
+        usual: .Press { key: .Char { ch: 'd' }, mods: CMD_SHIFT }, msg: .Terminal(.NewInChat(.Below))
+    },
+    tyto.ShortcutLine {
         shortcut: .ChatTerminals, name: "keyboard.chat_terminals", does: "Show or hide the terminals of a chat"
-        usual: .Press { key: .Char { ch: 'j' }, mods: CMD }, msg: .Terminal(.TogglePanel)
+        usual: .Press { key: .Char { ch: 'j' }, mods: CMD }, msg: .Terminal(.TogglePanels)
     },
     tyto.ShortcutLine {
         shortcut: .CloseTerminal, name: "keyboard.close_terminal", does: "Close the terminal"
@@ -57,7 +66,7 @@ pub fn Shortcut.line(shortcut: tyto.Shortcut) -> tyto.ShortcutLine { SHORTCUTS[u
 /// The keys that people chose. A shortcut that nobody changed has its usual ones.
 @derive(Eq, Show)
 pub struct Shortcuts {
-    priv chosen: [Option<tyto.Keys>; 7] = [.None, .None, .None, .None, .None, .None, .None]
+    priv chosen: [Option<tyto.Keys>; 9] = [.None, .None, .None, .None, .None, .None, .None, .None, .None]
 }
 
 pub fn Shortcuts.keys(shortcuts: tyto.Shortcuts, shortcut: tyto.Shortcut) -> tyto.Keys {

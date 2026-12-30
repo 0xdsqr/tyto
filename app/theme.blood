@@ -22,8 +22,10 @@ pub struct Palette {
     pub accent: ui.Color
     /// Over text that is selected.
     pub selected: ui.Color
-    /// Codex's mark in the colour of text.
+    /// Codex's mark in the colour of text, the mark of a terminal, and that of one behind it.
     pub codex: ui.ImageId = ui.ImageId.none()
+    pub terminal: ui.ImageId = ui.ImageId.none()
+    pub behind: ui.ImageId = ui.ImageId.none()
 }
 
 /// What terminals share with the rest.
