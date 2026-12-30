@@ -1,0 +1,89 @@
+/// Where the cells of a table in a chat go. Each cell is a text of its own, so that it can be selected.
+namespace tyto
+
+/// Between two columns, and over and under the text of a row.
+priv const COLUMN_GAP: f32 = 24.0
+priv const CELL_Y: f32 = 6.0
+/// Wider than any text, so that it stays on one line.
+priv const UNBROKEN: f32 = 1000000.0
+
+/// A table as large as what is in it, or as wide as there is room.
+pub struct TableBox {
+    /// Its cells in `ChatLayout.blocks`.
+    pub first: u64
+    pub end: u64
+    pub x: f32
+    pub width: f32
+    /// How far down each row ends. The first one says what is in the columns.
+    pub ends: Vec<f32>
+}
+
+pub fn ChatLayout.add_table(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: u64, passage: u64, table: tyto.Table, x: f32, room: f32, mut letters: tyto.LetterWidths) {
+    let count = table.sides.len()
+    if count == 0 { return }
+    let blocks: Vec<tyto.TextBlock> = []
+    let wanted: Vec<f32> = [0.0 for _ in table.sides]
+    for i in 0..table.cells.len() {
+        let block = cell_block(mut v, message, passage, i, table, UNBROKEN, mut letters)
+        wanted[i % count] = std.num.max(wanted[i % count], std.f32.ceil(widest(block)))
+        blocks.push(block)
+    }
+    let widths = column_widths(wanted, room - COLUMN_GAP * (count - 1).to_f32())
+    let shape = tyto.TableBox { first: l.blocks.len(), end: l.blocks.len() + blocks.len(), x, width: -COLUMN_GAP, ends: [] }
+    for width in widths { shape.width += width + COLUMN_GAP }
+    let y: f32 = 0.0
+    for row in 0..blocks.len() / count {
+        let (left, height) = (x, 0.0f32)
+        for column in 0..count {
+            let i = row * count + column
+            if widest(blocks[i]) > widths[column] { blocks[i] = cell_block(mut v, message, passage, i, table, widths[column], mut letters) }
+            blocks[i].align(table.sides[column], widths[column])
+            blocks[i].x = left
+            blocks[i].y = y + CELL_Y
+            blocks[i].before = if i == 0 { "\n\n" } else if column == 0 { "\n" } else { "\t" }
+            height = std.num.max(height, blocks[i].height())
+            left += widths[column] + COLUMN_GAP
+        }
+        y += height + 2.0 * CELL_Y
+        shape.ends.push(y)
+    }
+    l.add(y, .Table(shape))
+    let top = l.rows[l.rows.len() - 1].y
+    for block in move blocks {
+        let y = block.y + top
+        l.blocks.push(tyto.TextBlock { y, ..block })
+    }
+}
+
+priv fn cell_block(mut v: ui.View<tyto.Msg>, message: u64, passage: u64, at: u64, table: tyto.Table, width: f32, mut letters: tyto.LetterWidths) -> tyto.TextBlock {
+    let cell = table.cells[at]
+    tyto.break_text(mut v, message, tyto.text_number(passage, at), cell.text, cell.pieces, if at < table.sides.len() { .Strong } else { .Plain }, width, mut letters)
+}
+
+priv fn widest(block: tyto.TextBlock) -> f32 {
+    let widest: f32 = 0.0
+    for line in block.lines { widest = std.num.max(widest, line.width()) }
+    widest
+}
+
+/// Moves each line of a cell to its side of the column.
+priv fn TextBlock.align(mut block: tyto.TextBlock, side: tyto.ColumnSide, width: f32) {
+    let part: f32 = match side { .Left => return, .Center => 0.5, .Right => 1.0 }
+    for i in 0..block.lines.len() {
+        let move_by = std.f32.floor(std.num.max(width - block.lines[i].width(), 0.0) * part)
+        for j in 0..block.lines[i].runs.len() { block.lines[i].runs[j].x += move_by }
+    }
+}
+
+/// Columns get the width they want. When that is too much, the wide ones share what the narrow ones leave.
+pub fn column_widths(wanted: Vec<f32>, room: f32) -> Vec<f32> {
+    let limit = room / wanted.len().to_f32()
+    // Each time round, what the narrow columns leave lets the limit grow, and more columns fit under it.
+    for _ in wanted {
+        let (left, wide) = (room, 0u64)
+        for width in wanted { if width <= limit { left -= width } else { wide += 1 } }
+        if wide == 0 { return wanted.clone() }
+        limit = left / wide.to_f32()
+    }
+    [std.num.max(std.num.min(width, std.f32.floor(limit)), 1.0) for width in wanted]
+}

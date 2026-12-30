@@ -25,12 +25,15 @@ pub fn main() -> u8 {
         let runner = ui.app.Runner.open<ui.app.Main, tyto.Msg>()
         defer runner.close()
         let reader = tyto.Reader {}
+        let fonts_bound = false
         engine.send(.OpenLast)
         while runner.next(mut app, tyto.windows, tyto.draw, tyto.update) {
             // The runner would wait forever for a window that macOS did not open.
             if runner.has_open_error(ui.app.MAIN) { return 1 }
             let _ = runner.with_window(ui.app.MAIN) { mut window =>
                 app.marks.upload(mut window)
+                if !fonts_bound { tyto.bind_slanted(mut window) }
+                fonts_bound = true
                 tyto.sync_window(app, mut window)
             }
             let system = tyto.system_theme()
@@ -46,7 +49,10 @@ pub fn main() -> u8 {
             if app.chats.is_late(now) { let _ = runner.send(mut app, ui.app.MAIN, .Chat(.Clock(now)), tyto.update) }
             if tyto.use_clipboard(mut app.chats.clipboard, mut runner) is .Some(text) { let _ = runner.send(mut app, ui.app.MAIN, .Chat(.Paste(text)), tyto.update) }
             if tyto.use_clipboard(mut app.terminals.clipboard, mut runner) is .Some(text) { let _ = runner.send(mut app, ui.app.MAIN, .Terminal(.Paste { text, now: runner.now_ns() }), tyto.update) }
-            provide { ui.desktop.Host.Live } { for link in move std.mem.take(mut app.terminals.links) { tyto.open_link(link) } }
+            provide { ui.desktop.Host.Live } {
+                for link in move std.mem.take(mut app.terminals.links) { tyto.open_link(link) }
+                if std.mem.take(mut app.chats.link) is .Some(address) { tyto.open_link(.Url(address)) }
+            }
             runner.set_idle_wait_ms(if engine.is_busy() { ANSWER_WAIT_MS } else { IDLE_WAIT_MS })
             tyto.tend_terminals(mut app, mut runner)
             if tyto.follow(mut reader, app.chats, mut runner) is .Some(msg) { let _ = runner.send(mut app, ui.app.MAIN, msg, tyto.update) }
@@ -80,7 +86,7 @@ priv fn use_clipboard(mut wanted: Option<tyto.ClipboardWish>, mut runner: ui.app
     read
 }
 
-/// Opens a link from a terminal: a page in the browser, or a file in the Finder.
+/// Opens a link from a terminal or a chat: a page in the browser, or a file in the Finder.
 priv fn open_link(link: ui.terminal.LinkTarget) needs { ui.desktop.Host } {
     let opened = match link {
         .Url(url) => try ui.desktop.open_url(url)

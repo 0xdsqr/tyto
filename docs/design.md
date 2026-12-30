@@ -38,6 +38,7 @@ All of them are in `app/theme.blood`, and nowhere else.
 | `selected` | `accent` at 20% | `accent` at 22% | Over selected text |
 
 - **The greys are warm**, never blue. The sidebars are a step darker than the main area, so the chat comes forward.
+- **Code and links have the colours of a terminal** in the same theme, all easy to read on both grounds. A keyword is magenta, a string green, a number yellow, a type cyan, a function blue and a comment quiet. The rest has the colour of text, so there is never more colour than words.
 - **Purple means something.** It is for what you chose or can send, selected text, and a chat that works or has news. It is never decoration, and the caret isn't purple.
 
 ## Text and symbols
@@ -45,7 +46,7 @@ All of them are in `app/theme.blood`, and nowhere else.
 | | Size | Weight |
 |---|---|---|
 | A chat | 14, lines 22 apart | Regular, and semibold for bold words |
-| A heading in a chat | 16 | Semibold |
+| Headings in a chat | 19, 16.5 and 14.5 | Semibold |
 | Code | 12.5, monospaced | Regular |
 | Sidebars, steps and buttons | 13 | Medium, or regular for what matters less |
 | Times and tips | 12 | Regular or medium |
@@ -70,7 +71,7 @@ flowchart TB
 - **What the agent did folds away** when the answer is there, into "Worked for 43s". A click brings it back. If it did nothing else, there is no such line.
 - **One ring turns at a time** in a chat, at what is going on now. Only subagents work side by side, and then each has one.
 - **The time and the copy button show under what you point at**, a message of yours or a whole answer. Their room is always there, so nothing jumps.
-- **What belongs together stands close:** 4 points between steps, 10 between passages, 20 before your next message.
+- **What belongs together stands close:** 4 points between steps, 10 between passages, 20 before your next message, 20 over a heading and 6 under it, 5 between the items of a list.
 - **Text can be selected** wherever there is something to read, across messages too.
 
 - **A step says what it did in words**, such as "Read note.txt", with a magnifying glass. The whole path shows when it is unfolded.
@@ -79,6 +80,22 @@ flowchart TB
 
 - **Where a chat was compacted, a thin line goes from the words to the right edge.** It isn't folded away with the steps, because the agent only has a summary of what is above it. While it runs, the ring turns in the place of its icon.
 - **How full the context is shows as a small ring** beside the model, in the quiet colour, and in the colour of the text from 80%. The number is in its tip. It isn't there until the agent has said how full it is.
+
+### What an answer is made of
+
+| | How it looks |
+|---|---|
+| Code between words | On a ground of its own, with round corners |
+| Code by itself | In a frame, in colour. The language is over it when it has several lines. The button that copies it always shows |
+| A table | Only as wide as what is in it, with thin lines between rows and none between columns. Too wide, the widest columns break their lines |
+| A link | Blue. Under the pointer it has a line and a hand, and its tip says where it leads |
+| A quote | Quiet, beside one bar for all of it |
+| A list | Bullets and numbers end at the same place. What is to do has a box, and what is done a check in it |
+
+- **Long lines of code break**, so nothing has to be scrolled sideways.
+- **Everything is text that can be selected**, and a table is copied with tabs, for a spreadsheet.
+- **A link opens a page or a mail, and nothing else.** An agent can write any address, so one that would open a file or start a program stays text. A picture isn't loaded either, as its server would learn that you read it. Its words lead to it.
+- **What you write stays as you typed it.** Only agents write Markdown.
 
 ## The panel to choose a model
 

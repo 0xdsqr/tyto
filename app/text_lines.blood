@@ -11,23 +11,34 @@ pub const CODE_PAD: f32 = 4.0
 pub enum TextFace {
     Plain
     Strong
+    Slanted
     /// Code between words, on a ground of its own.
     Code
     /// Code by itself.
     Mono
+    /// A heading of the first level, of the second, and of any below.
+    Title
     Heading
+    Subheading
     /// What the agent thought, and what Tyto says.
     Small
 }
 
-const TEXT_FACES: [tyto.TextFace; 6] = [.Plain, .Strong, .Code, .Mono, .Heading, .Small]
+/// Where the window has the slanted font.
+priv const FACE_SLANTED: u8 = ui.FACE_USER + 4
+
+/// Tells the window what macOS calls the slanted letters of its font. Without them, words are upright.
+pub fn bind_slanted(mut window: ui.Window) needs { ui.WindowHost } { let _ = window.font(FACE_SLANTED, ".AppleSystemUIFontItalic", 0) }
 
 pub fn TextFace.font(face: tyto.TextFace) -> ui.Font {
     match face {
         .Plain => ui.Font.sized(14.0, ui.FACE_REGULAR)
         .Strong => ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+        .Slanted => ui.Font.sized(14.0, FACE_SLANTED)
         .Code | .Mono => ui.Font.sized(12.5, ui.FACE_MONO)
-        .Heading => ui.Font.sized(16.0, ui.FACE_SEMIBOLD)
+        .Title => ui.Font.sized(19.0, ui.FACE_SEMIBOLD)
+        .Heading => ui.Font.sized(16.5, ui.FACE_SEMIBOLD)
+        .Subheading => ui.Font.sized(14.5, ui.FACE_SEMIBOLD)
         .Small => ui.Font.sized(13.0, ui.FACE_REGULAR)
     }
 }
@@ -35,8 +46,9 @@ pub fn TextFace.font(face: tyto.TextFace) -> ui.Font {
 /// How high a line is in text that is mostly in this face.
 pub fn TextFace.line_h(face: tyto.TextFace) -> f32 {
     match face {
-        .Plain | .Strong | .Code => 22.0
+        .Plain | .Strong | .Slanted | .Code | .Subheading => 22.0
         .Mono => 19.0
+        .Title => 28.0
         .Heading => 24.0
         .Small => 20.0
     }
@@ -45,10 +57,14 @@ pub fn TextFace.line_h(face: tyto.TextFace) -> f32 {
 /// How much room a run in this face takes on each side.
 pub fn TextFace.pad(face: tyto.TextFace) -> f32 { if face == .Code { CODE_PAD } else { 0.0 } }
 
-/// A part of a text in one face.
+/// A part of a text that looks the same.
 @derive(Copy, Eq, Show)
 pub struct TextRun {
     pub face: tyto.TextFace
+    pub ink: tyto.Ink = .Text
+    pub struck: bool = false
+    /// Which link of its text it is, if any.
+    pub link: Option<u64> = .None
     pub start: u64
     pub end: u64
     /// Where its letters start in its line, and how wide they are together. `measure_runs` fills these in.
@@ -67,29 +83,29 @@ pub struct TextLine {
 /// How wide letters are. A chat is measured letter by letter for every frame, so this is made once for
 /// all of it.
 pub struct LetterWidths {
-    /// Of each ASCII letter in each face.
-    priv ascii: Vec<f32>
+    /// Of each ASCII letter in each face, or nothing for a face that hasn't come up.
+    priv ascii: [Vec<f32>; 9]
     /// Of the other letters that came up.
     priv others: std.Map<u64, f32>
 }
 
-pub fn letter_widths(mut v: ui.View<tyto.Msg>) -> tyto.LetterWidths {
-    let ascii: Vec<f32> = []
-    for face in TEXT_FACES {
-        for letter in 0u32..128 { ascii.push(if letter < ' ' { 0.0 } else { v.measure_text(std.text.from_scalar(letter), face.font()) }) }
-    }
-    tyto.LetterWidths { ascii, others: std.Map.new<u64, f32>() }
+pub fn letter_widths() -> tyto.LetterWidths { tyto.LetterWidths { ascii: [[], [], [], [], [], [], [], [], []], others: std.Map.new<u64, f32>() } }
+
+priv fn LetterWidths.learn(mut l: tyto.LetterWidths, mut v: ui.View<tyto.Msg>, face: tyto.TextFace) {
+    if !l.ascii[face_row(face)].is_empty() { return }
+    l.ascii[face_row(face)] = [if letter < ' ' { 0.0 } else { v.measure_text(std.text.from_scalar(letter), face.font()) } for letter in 0u32..128]
 }
 
 /// The width of a letter that `wrap_letters` had before.
 pub fn LetterWidths.width(l: tyto.LetterWidths, letter: u32, face: tyto.TextFace) -> f32 {
-    if letter < 128 { l.ascii[face_row(face) * 128 + letter.to_u64()] } else { l.others.get(letter_key(letter, face)) ?? 0.0 }
+    if letter < 128 { l.ascii[face_row(face)][letter.to_u64()] } else { l.others.get(letter_key(letter, face)) ?? 0.0 }
 }
 
 priv fn letter_key(letter: u32, face: tyto.TextFace) -> u64 { face_row(face) << 32 | letter.to_u64() }
 
 /// `wrap_runs` for the window.
 pub fn wrap_letters(mut v: ui.View<tyto.Msg>, mut letters: tyto.LetterWidths, text: str, runs: Vec<tyto.TextRun>, width: f32) -> Vec<tyto.TextLine> {
+    for run in runs { letters.learn(mut v, run.face) }
     wrap_runs(text, runs, width) { letter, face =>
         if letter < 128 { return letters.width(letter, face) }
         let key = letter_key(letter, face)
@@ -102,13 +118,15 @@ pub fn wrap_letters(mut v: ui.View<tyto.Msg>, mut letters: tyto.LetterWidths, te
 }
 
 /// Letters next to each other stand a little closer or farther than their widths say, so the runs of the
-/// lines are measured whole.
-pub fn measure_runs(mut v: ui.View<tyto.Msg>, text: str, mut lines: Vec<tyto.TextLine>) {
+/// lines are measured whole. Those of code all have the same width, and code has many runs.
+pub fn measure_runs(mut v: ui.View<tyto.Msg>, text: str, letters: tyto.LetterWidths, mut lines: Vec<tyto.TextLine>) {
     for i in 0..lines.len() {
         let x: f32 = 0.0
         for j in 0..lines[i].runs.len() {
             let run = lines[i].runs[j]
-            let width = v.measure_text(text[run.start..run.end], run.face.font())
+            let words = text[run.start..run.end]
+            let width: f32 = 0.0
+            if run.face == .Mono { for letter in words.chars() { width += letters.width(letter, .Mono) } } else { width = v.measure_text(words, run.face.font()) }
             lines[i].runs[j] = tyto.TextRun { x: x + run.face.pad(), width, ..run }
             x += width + 2.0 * run.face.pad()
         }
@@ -123,6 +141,9 @@ priv fn face_row(face: tyto.TextFace) -> u64 {
         .Mono => 3
         .Heading => 4
         .Small => 5
+        .Slanted => 6
+        .Title => 7
+        .Subheading => 8
     }
 }
 
@@ -157,7 +178,7 @@ pub fn wrap_runs(text: str, runs: Vec<tyto.TextRun>, width: f32, measure: |u32, 
                 }
             }
             if word_w <= width - pad {
-                line.extend(run.face, at, end)
+                line.extend(run, at, end)
                 x += word_w
                 at = end
                 continue
@@ -171,7 +192,7 @@ pub fn wrap_runs(text: str, runs: Vec<tyto.TextRun>, width: f32, measure: |u32, 
                     line.break_at(mut lines, at, at)
                     x = pad
                 }
-                line.extend(run.face, at, next)
+                line.extend(run, at, next)
                 x += letter_w
                 at = next
             }
@@ -188,7 +209,19 @@ priv fn TextLine.break_at(mut line: tyto.TextLine, mut lines: Vec<tyto.TextLine>
     lines.push(std.mem.replace(mut line, tyto.TextLine { start: next, end: next, runs: [] }))
 }
 
-priv fn TextLine.extend(mut line: tyto.TextLine, face: tyto.TextFace, start: u64, end: u64) {
+/// Adds a part of `run`, to the last run of the line if that is the same one.
+priv fn TextLine.extend(mut line: tyto.TextLine, run: tyto.TextRun, start: u64, end: u64) {
     let count = line.runs.len()
-    if count > 0 && line.runs[count - 1].face == face && line.runs[count - 1].end == start { line.runs[count - 1].end = end } else { line.runs.push(tyto.TextRun { face, start, end }) }
+    if count > 0 && line.runs[count - 1] == (tyto.TextRun { start: line.runs[count - 1].start, end: start, ..run }) { line.runs[count - 1].end = end } else { line.runs.push(tyto.TextRun { start, end, ..run }) }
 }
+
+/// How wide a line is with all that is in it.
+pub fn TextLine.width(line: tyto.TextLine) -> f32 {
+    let count = line.runs.len()
+    if count == 0 { return 0.0 }
+    let last = line.runs[count - 1]
+    last.x + last.width + last.face.pad()
+}
+
+/// Where the first letter of a line is.
+pub fn TextLine.left(line: tyto.TextLine) -> f32 { if line.runs.is_empty() { 0.0 } else { line.runs[0].x } }

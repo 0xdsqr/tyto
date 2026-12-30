@@ -1,0 +1,30 @@
+namespace tyto
+
+priv fn inks(code: str, language: str) -> Vec<(str, Ink)> { [(piece.text.clone(), piece.ink) for piece in color_code(code, language)] }
+
+test "code has the colours of its language, and a space goes with what is before it" {
+    assert inks("let owl = 3 // wise", "rust") == [("let ", .Magenta), ("owl = ", .Text), ("3 ", .Yellow), ("// wise", .Quiet)]
+}
+
+test "all of the code is in its pieces, and a comment goes on in the next line" {
+    let code = "/* one\ntwo */\n\nlet a = \"é\";\n"
+    let pieces = color_code(code, "js")
+    let whole = ""
+    for piece in pieces { whole.push(piece.text) }
+    assert whole == code
+    assert pieces[0].ink == .Quiet && pieces[0].text.contains("two */")
+}
+
+test "lines that came and went are green and red" {
+    let pieces = inks("-old\n+new", "diff")
+    assert pieces == [("-old\n", .Red), ("+new", .Green)]
+}
+
+test "a language that nobody knows still has strings and numbers, and text has nothing" {
+    assert inks("owl = \"barn\"", "nix").any({ piece => piece == ("\"barn\"", .Green) })
+    for language in ["", "text", "output"] { assert color_code("let a = 3", language).is_empty() }
+}
+
+test "only the name of the language is read from what follows the marks" {
+    for (info, language) in [("Rust,ignore", "rust"), ("ts title=owl.ts", "ts"), ("js{1,3}", "js"), ("sh:run.sh", "sh"), ("", "")] { assert language_of(info) == language }
+}

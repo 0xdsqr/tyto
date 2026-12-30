@@ -19,6 +19,12 @@ priv const RAIL_FILL: f32 = 0.7
 /// Between the parts of a subagent's line, and how strong the name of its model is.
 priv const SUB_GAP: f32 = 8.0
 priv const FAINT: f32 = 0.75
+/// Between a bullet or a number and its text.
+priv const MARK_GAP: f32 = 8.0
+/// How far down in its line the language of code is.
+priv const LANGUAGE_Y: f32 = 9.0
+/// How much of an address its tip shows, in bytes.
+priv const ADDRESS_MAX: u64 = 72
 
 /// The box in which a message is written.
 pub fn message_field() -> ui.Id { CHAT.child("write").child("composer").child("card").child("words").child("message") }
@@ -56,13 +62,13 @@ pub fn chat_page(mut v: ui.View<tyto.Msg>, app: tyto.App, width: f32, height: f3
 
 priv fn said(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, column_w: f32, look: tyto.Palette) {
     let open = chats.open
-    let letters = tyto.letter_widths(mut v)
+    let letters = tyto.letter_widths()
     let layout = tyto.lay_out(mut v, chats, column_w, mut letters)
     v.stack("said", ui.Box { h: .Fill }) { mut v =>
         v.scroll("conversation ${open.id}", ui.Box { h: .Fill, pad: ui.Insets.xy(SIDE_PAD, 12.0) }) { mut v =>
             v.row("middle", ui.Box { justify: .Center }) { mut v =>
                 v.col("column", ui.Box { w: .Fixed(column_w), h: .Fixed(layout.height) }) { mut v =>
-                    for guide in layout.guides { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: guide.x, y: guide.y, w: 1.0, h: guide.h }, fill: look.line }) }
+                    for guide in layout.guides { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: guide.x, y: guide.y, w: guide.w, h: guide.h }, fill: look.line }) }
                     let end: f32 = 0.0
                     for i in 0..layout.rows.len() {
                         let line = layout.rows[i]
@@ -94,7 +100,13 @@ priv fn selected_by(event: ui.InputEvent, layout: tyto.ChatLayout, open: tyto.Op
             if pointer == open.pointer { .Pass } else { .Send(.Chat(.PointAt(pointer))) }
         }
         .Leave if open.pointer != tyto.ChatPointer {} => .Send(.Chat(.PointAt(tyto.ChatPointer {})))
-        .Up { .. } | .Cancel if held => .Send(.Chat(.Select(.Release)))
+        .Up { .. } if held => {
+            // A click that selected nothing opens the link under it.
+            let clicked = open.selection is .Some(now) && now.anchor == now.caret
+            let address: Option<str> = if clicked && layout.pointer_at(event.x, event.y).link is .Some(link) { layout.address(link) } else { .None }
+            if address is .Some(to) { .Send(.Chat(.OpenLink(to))) } else { .Send(.Chat(.Select(.Release))) }
+        }
+        .Cancel if held => .Send(.Chat(.Select(.Release)))
         .Key { key: .Escape, .. } | .Blur if open.selection is .Some(_) => .Send(.Chat(.Select(.Clear)))
         .Key { key, .. } => match ui.edit_key(key, event.mods) {
             .SelectAll => .Send(.Chat(.Select(layout.select_all())))
@@ -119,29 +131,50 @@ priv fn layout_row(mut v: ui.View<tyto.Msg>, at: u64, line: tyto.ChatRow, layout
             let text = layout.blocks[block]
             v.stack_ix(text.message, box) { mut v =>
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: text.x - tyto.BUBBLE_X, y: 0.0, w: bubble_w, h: line.h }, fill: look.hover, radius: 14.0 })
-                paint_text(mut v, text, line.y, open.selection, look.text, letters, look)
+                paint_text(mut v, text, line.y, open, look.text, letters, look)
             }
             v.describe_label(text.text)
         }
         .Passage { block, kind, mark } => {
             let text = layout.blocks[block]
             v.stack(key, box) { mut v =>
-                match kind {
-                    .Code => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: text.x - (text.y - line.y) - 3.0, y: 0.0, w: width - text.x + (text.y - line.y) + 3.0, h: line.h }, fill: look.side, radius: 10.0, border_w: 1.0, border_color: look.line }) }
-                    .Quote => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: line.left, y: 0.0, w: 2.0, h: line.h }, fill: look.line, radius: 1.0 }) }
-                    .Words | .Heading | .Line => {}
-                }
-                if mark != "" { let _ = v.paint_text(mark, ui.PaintText { at: ui.Rect { x: text.x - 22.0, y: 0.0, w: 22.0, h: text.line_h }, color: look.quiet, font: tyto.TextFace.Plain.font() }) }
-                paint_text(mut v, text, line.y, open.selection, if kind == .Quote { look.quiet } else { look.text }, letters, look)
+                paint_text(mut v, text, line.y, open, if kind == .Quote { look.quiet } else { look.text }, letters, look)
+                if mark != "" { list_mark(mut v, mark, text, look) }
+                link_tip(mut v, "link", text, line.y, open, width, look)
             }
             v.describe_label(text.text)
             if kind == .Heading { v.describe_heading() }
+        }
+        .Code { block, message, passage, language } => {
+            let text = layout.blocks[block]
+            let left = text.x - tyto.CODE_X
+            v.stack(key, box) { mut v =>
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: left, y: 0.0, w: width - left, h: line.h }, fill: look.side, radius: 10.0, border_w: 1.0, border_color: look.line })
+                if language != "" { let _ = v.paint_text(language, ui.PaintText { at: ui.Rect { x: text.x, y: LANGUAGE_Y, w: width - left, h: tyto.CODE_HEAD_H }, color: look.quiet, font: ui.Font.sized(12.0, ui.FACE_REGULAR) }) }
+                paint_text(mut v, text, line.y, open, look.text, letters, look)
+                // In the middle of the name's line, or of the only line of the code.
+                let top = ((if language != "" { tyto.CODE_HEAD_H } else { 2.0 * (text.y - line.y) + text.line_h }) - tyto.CODE_COPY) / 2.0
+                v.row("over", ui.Box { justify: .End, pad: ui.Insets { left: 0.0, top, right: tyto.CODE_X / 2.0, bottom: 0.0 } }) { mut v =>
+                    let what = tyto.Copied.Code { message, passage }
+                    copy_button(mut v, what, tyto.CODE_COPY, "Copy code", 1.0, open.copied == .Some(what), look)
+                }
+            }
+            v.describe_label(text.text)
+        }
+        .Table(table) => {
+            v.stack(key, box) { mut v =>
+                for i in 0..table.ends.len() - 1 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: table.x, y: table.ends[i], w: table.width, h: 1.0 }, fill: if i == 0 { look.on } else { look.line } }) }
+                // Blood paints nothing after the first child of a group.
+                for i in table.first..table.end { paint_text(mut v, layout.blocks[i], line.y, open, look.text, letters, look) }
+                for i in table.first..table.end { link_tip(mut v, "link ${i}", layout.blocks[i], line.y, open, width, look) }
+            }
+            v.describe_label("Table")
         }
         .Rule => tyto.line_h(mut v, key, look)
         .Note { block } => {
             let text = layout.blocks[block]
             v.stack(key, box) { mut v =>
-                paint_text(mut v, text, line.y, open.selection, look.quiet, letters, look)
+                paint_text(mut v, text, line.y, open, look.quiet, letters, look)
                 v.row("inside", ui.Box { h: .Fill, pad: from_left(line.left) }) { mut v => tyto.icon(mut v, "icon", "info.circle", look.quiet) }
             }
             v.describe_label(text.text)
@@ -152,10 +185,10 @@ priv fn layout_row(mut v: ui.View<tyto.Msg>, at: u64, line: tyto.ChatRow, layout
         .Compaction { words, live } => compaction(mut v, key, line, words, live, look)
         .Details { block } => {
             let text = layout.blocks[block]
-            v.stack("details ${text.message}", box) { mut v => paint_text(mut v, text, line.y, open.selection, look.quiet, letters, look) }
+            v.stack("details ${text.message}", box) { mut v => paint_text(mut v, text, line.y, open, look.quiet, letters, look) }
             v.describe_label(text.text)
         }
-        .Foot { message, yours, time } => foot(mut v, message, line.h, yours, time, open.pointer.message == .Some(message), open.copied == .Some(message), look)
+        .Foot { message, yours, time } => foot(mut v, message, line.h, yours, time, open.pointer.message == .Some(message), open.copied == .Some(.Message(message)), look)
         .Thinking => v.row("thinking", ui.Box { h: .Fixed(line.h), align: .Center, gap: tyto.STEP_GAP }) { mut v =>
             tyto.working(mut v, "ring", look.quiet)
             tyto.words(mut v, "text", "Thinking…", 13.0, ui.FACE_REGULAR, look.quiet)
@@ -164,15 +197,18 @@ priv fn layout_row(mut v: ui.View<tyto.Msg>, at: u64, line: tyto.ChatRow, layout
 }
 
 /// Paints a text, and what is selected in it, into the group that is open. `top` is where that starts.
-priv fn paint_text(mut v: ui.View<tyto.Msg>, block: tyto.TextBlock, top: f32, selection: Option<tyto.Selection>, ink: ui.Color, letters: tyto.LetterWidths, look: tyto.Palette) {
-    let chosen: Option<(u64, u64)> = if selection is .Some(all) { all.range_in(block.message, block.part, block.text) } else { .None }
+priv fn paint_text(mut v: ui.View<tyto.Msg>, block: tyto.TextBlock, top: f32, open: tyto.OpenChat, ink: ui.Color, letters: tyto.LetterWidths, look: tyto.Palette) {
+    let chosen: Option<(u64, u64)> = if open.selection is .Some(all) { all.range_in(block.message, block.part, block.text) } else { .None }
     for i in 0..block.lines.len() {
         let line = block.lines[i]
         let y = block.y - top + block.line_h * i.to_f32()
         for run in line.runs {
             let (x, pad) = (block.x + run.x, run.face.pad())
             if run.face == .Code { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x - pad, y: y + 2.0, w: run.width + 2.0 * pad, h: block.line_h - 4.0 }, fill: look.on, radius: 5.0 }) }
-            let _ = v.paint_text(block.text[run.start..run.end], ui.PaintText { at: ui.Rect { x, y, w: run.width + 1.0, h: block.line_h }, color: ink, font: run.face.font() })
+            let _ = v.paint_text(block.text[run.start..run.end], ui.PaintText { at: ui.Rect { x, y, w: run.width + 1.0, h: block.line_h }, color: look.ink(run.ink, ink), font: run.face.font() })
+            if run.struck { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: y + block.line_h / 2.0, w: run.width, h: 1.0 }, fill: ink }) }
+            let is_pointed = run.link is .Some(link) && open.pointer.link == .Some(tyto.LinkPlace { message: block.message, part: block.part, link })
+            if is_pointed { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: y + block.line_h - 4.0, w: run.width, h: 1.0 }, fill: look.blue }) }
         }
         if chosen is .Some((from, to)) && from <= line.end && to >= line.start {
             let left = block.x_of(line, std.num.max(from, line.start), letters)
@@ -182,6 +218,41 @@ priv fn paint_text(mut v: ui.View<tyto.Msg>, block: tyto.TextBlock, top: f32, se
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: block.x + left, y, w: right - left, h: block.line_h }, fill: look.selected, radius: 2.0 })
         }
     }
+}
+
+/// What stands before the text of a list item. Numbers end where bullets do, however long they are.
+priv fn list_mark(mut v: ui.View<tyto.Msg>, mark: str, text: tyto.TextBlock, look: tyto.Palette) {
+    if mark == tyto.TO_DO || mark == tyto.DONE {
+        let place = ui.Insets { left: text.x - tyto.INDENT - 1.0, top: (text.line_h - tyto.ICON) / 2.0, right: 0.0, bottom: 0.0 }
+        v.row("mark", ui.Box { pad: place }) { mut v => tyto.icon(mut v, "icon", if mark == tyto.DONE { "checkmark.square" } else { "square" }, look.quiet) }
+        return v.describe_label(if mark == tyto.DONE { "Done" } else { "To do" })
+    }
+    let font = tyto.TextFace.Plain.font()
+    let width = std.f32.ceil(v.measure_text(mark, font)) + 1.0
+    let _ = v.paint_text(mark, ui.PaintText { at: ui.Rect { x: text.x - MARK_GAP - width, y: 0.0, w: width, h: text.line_h }, color: look.quiet, font })
+}
+
+/// Says where the link that is pointed at leads, as its words can say anything.
+priv fn link_tip(mut v: ui.View<tyto.Msg>, key: str, block: tyto.TextBlock, top: f32, open: tyto.OpenChat, width: f32, look: tyto.Palette) {
+    if block.links.is_empty() { return }
+    let here: Option<u64> = if open.pointer.link is .Some(place) && place.message == block.message && place.part == block.part && place.link < block.links.len() { .Some(place.link) } else { .None }
+    let (x, y) = (block.x, block.y - top)
+    for i in 0..block.lines.len() {
+        let .Some(run) = block.lines[i].runs.find({ run => here is .Some(_) && run.link == here }) else { continue }
+        x = block.x + run.x
+        y = block.y - top + block.line_h * i.to_f32()
+        break
+    }
+    v.row(key, ui.Box { pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("at", ui.Box { w: .Fixed(1.0), h: .Fixed(block.line_h) }) { mut v =>
+            tyto.tip_when(mut v, here is .Some(_), if here is .Some(link) { short_address(block.links[link]) } else { "" }, "", if x < width / 2.0 { .OverLeft } else { .OverRight }, look)
+        }
+    }
+}
+
+/// An address without its end if it is long. Where it leads is at its start.
+priv fn short_address(address: str) -> str {
+    if address.len() <= ADDRESS_MAX { address.clone() } else { "${address[..std.text.floor_char_boundary(address, ADDRESS_MAX)]}…" }
 }
 
 /// How long the agent works, or worked. Then a click shows what it did on the way.
@@ -263,17 +334,17 @@ priv fn foot(mut v: ui.View<tyto.Msg>, message: u64, h: f32, yours: bool, time: 
         let shown = v.spring("shown", if pointed { 1.0 } else { 0.0 }, motion.SWIFT)
         let style = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Color { a: shown, ..look.quiet }) })
         if yours { v.text_box("time", time, .Hug, .Hug, style) }
-        copy_button(mut v, message, h, if yours { "Copy message" } else { "Copy answer" }, shown, copied, look)
+        copy_button(mut v, .Message(message), h, if yours { "Copy message" } else { "Copy answer" }, shown, copied, look)
         if !yours { v.text_box("time", time, .Hug, .Hug, style) }
     }
 }
 
 /// It says that it copied until the pointer leaves.
-priv fn copy_button(mut v: ui.View<tyto.Msg>, message: u64, size: f32, label: str, shown: f32, copied: bool, look: tyto.Palette) {
+priv fn copy_button(mut v: ui.View<tyto.Msg>, what: tyto.Copied, size: f32, label: str, shown: f32, copied: bool, look: tyto.Palette) {
     v.stack("copy", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
         let pointed = v.hover_within(v.scope_id())
         let button = v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(look.hover), pressed_bg: .Some(look.on), focus_for: v.scope_id().child("button") })
-        v.button_box("button", "", .Fill, .Fill, button, .Chat(.CopyMessage(message)))
+        v.button_box("button", "", .Fill, .Fill, button, .Chat(.CopyAll(what)))
         v.describe_label(label)
         v.on_input_masked(ui.InputMask.of(.Leave)) { move event => if event.kind is .Leave && copied { .Send(.Chat(.ForgetCopied)) } else { .Pass } }
         v.col("symbol", ui.Box { h: .Fill, pad: ui.Insets.all((size - tyto.ICON) / 2.0) }) { mut v =>

@@ -184,7 +184,7 @@ pub fn sync_window(app: tyto.App, mut window: ui.Window) needs { ui.WindowHost }
         .None => match app.terminals.pointer {
             .OnLink => .Pointer
             .OnText => .Text
-            .Away => if app.chats.draft.pointed || app.chats.open.pointer.on_text { .Text } else { .Default }
+            .Away => if app.chats.open.pointer.link is .Some(_) { .Pointer } else if app.chats.draft.pointed || app.chats.open.pointer.on_text { .Text } else { .Default }
         }
     })
 }

@@ -11,6 +11,7 @@ test "words are easy to read on every ground in both themes" {
             assert contrast(look.text, ground) >= 7.0
             assert contrast(look.quiet, ground) >= 4.5
             assert contrast(look.accent, ground) >= 3.0
+            for ink in [tyto.Ink.Red, .Green, .Yellow, .Blue, .Magenta, .Cyan] { assert contrast(look.ink(ink, look.text), ground) >= 4.5 }
         }
     }
 }

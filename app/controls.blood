@@ -32,7 +32,7 @@ pub fn gauge(mut v: ui.View<tyto.Msg>, key: str, part: f32, ground: ui.Color, in
 
 /// Where the tip of a button goes: under or over it, and in line with its left or right side.
 @derive(Copy, Eq)
-pub enum TipPlace { UnderLeft, UnderRight, OverLeft }
+pub enum TipPlace { UnderLeft, UnderRight, OverLeft, OverRight }
 
 /// How far a tip is from its button.
 priv const TIP_GAP: f32 = 6.0
@@ -45,11 +45,16 @@ pub fn tip(mut v: ui.View<tyto.Msg>, text: str, place: tyto.TipPlace, look: tyto
 /// `keys` do the same as the button, or are "".
 priv fn tip_with_keys(mut v: ui.View<tyto.Msg>, text: str, keys: str, place: tyto.TipPlace, look: tyto.Palette) {
     let pointed = v.hover_within(v.scope_id())
+    tip_when(mut v, pointed, text, keys, place, look)
+}
+
+/// The same, for what isn't a button and knows itself whether it is pointed at.
+pub fn tip_when(mut v: ui.View<tyto.Msg>, pointed: bool, text: str, keys: str, place: tyto.TipPlace, look: tyto.Palette) {
     // The way to 1 takes a moment, so nothing pops up while the pointer only passes.
     let waited = v.spring("tip", if pointed { 1.0 } else { 0.0 }, motion.DRIFT)
     if !pointed || waited < 0.85 { return }
-    let over = place == .OverLeft
-    let along: ui.Align = if place == .UnderRight { .End } else { .Start }
+    let over = place == .OverLeft || place == .OverRight
+    let along: ui.Align = if place == .UnderRight || place == .OverRight { .End } else { .Start }
     v.col("tip", ui.Box { h: .Fill, align: along, justify: if over { .Start } else { .End } }) { mut v =>
         v.decorative()
         v.col("beside", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0), align: along, justify: if over { .End } else { .Start } }) { mut v =>

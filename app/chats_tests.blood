@@ -88,10 +88,10 @@ test "copying an answer gives all that the agent wrote in it, and nothing else" 
         let id = chats.open.messages.len() + 1
         hear(mut chats, .Added { chat: 2, message: engine.Message { id, author, text: text.clone() } })
     }
-    tell(mut chats, .CopyMessage(5))
+    tell(mut chats, .CopyAll(.Message(5)))
     assert chats.clipboard == .Some(.Write("I'll **look**.\n\nTwo owls."))
-    assert chats.open.copied == .Some(5)
-    tell(mut chats, .CopyMessage(6))
+    assert chats.open.copied == .Some(.Message(5))
+    tell(mut chats, .CopyAll(.Message(6)))
     assert chats.clipboard == .Some(.Write("Thanks"))
     tell(mut chats, .ForgetCopied)
     assert chats.open.copied is .None

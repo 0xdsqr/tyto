@@ -23,6 +23,8 @@ pub struct Chats {
     pub orders: Vec<engine.Order> = []
     /// What to do with the clipboard, which only `main` can reach.
     pub clipboard: Option<tyto.ClipboardWish> = .None
+    /// The address of a link that was clicked, for the browser.
+    pub link: Option<str> = .None
 }
 
 @derive(Eq, Show)
@@ -45,13 +47,29 @@ pub struct OpenChat {
     pub jump: Option<u64> = .None
     pub selection: Option<tyto.Selection> = .None
     pub pointer: tyto.ChatPointer = tyto.ChatPointer {}
-    /// The message that was just copied.
-    pub copied: Option<u64> = .None
+    /// What was just copied with its button.
+    pub copied: Option<tyto.Copied> = .None
     pub scroll: tyto.ScrollPlace = tyto.ScrollPlace {}
     /// How far from its top the thumb of the scroll bar is held.
     pub thumb: Option<f32> = .None
     /// Where the scroll bar was moved to.
     pub scroll_to: Option<f32> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Copied {
+    /// A message of yours, or the whole answer that a message is in.
+    Message(u64)
+    /// The code in a passage of a message.
+    Code { message: u64, passage: u64 }
+}
+
+/// A link in a text of a chat. `link` counts those in it.
+@derive(Copy, Eq, Show)
+pub struct LinkPlace {
+    pub message: u64
+    pub part: u64
+    pub link: u64
 }
 
 /// What the pointer is on in a chat.
@@ -61,6 +79,7 @@ pub struct ChatPointer {
     pub on_text: bool = false
     /// The message whose foot shows: one of yours, or the last one of an answer.
     pub message: Option<u64> = .None
+    pub link: Option<tyto.LinkPlace> = .None
 }
 
 /// A message with its Markdown read, so that drawing doesn't have to.
@@ -89,9 +108,9 @@ pub enum ChatMsg {
     PointAt(tyto.ChatPointer)
     /// Copies what is selected.
     Copy(str)
-    /// Copies a message of yours, or the whole answer that a message is in.
-    CopyMessage(u64)
+    CopyAll(tyto.Copied)
     ForgetCopied
+    OpenLink(str)
     /// Text for the box, typed while something else had the keys.
     Type(str)
     /// Takes the scroll bar at this height, or lets it go.
@@ -174,11 +193,18 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
         .Select(change) => tyto.change_selection(mut chats.open.selection, change)
         .PointAt(pointer) => chats.open.pointer = pointer
         .Copy(text) => chats.clipboard = .Some(.Write(text))
-        .CopyMessage(id) => {
-            chats.clipboard = .Some(.Write(chats.open.whole_text(id)))
-            chats.open.copied = .Some(id)
+        .CopyAll(what) => {
+            chats.clipboard = .Some(.Write(match what {
+                .Message(id) => chats.open.whole_text(id)
+                .Code { message, passage } => chats.open.code_text(message, passage) ?? return
+            }))
+            chats.open.copied = .Some(what)
         }
         .ForgetCopied => chats.open.copied = .None
+        .OpenLink(address) => {
+            chats.open.selection = .None
+            chats.link = .Some(address)
+        }
         .Type(text) => {
             chats.draft.insert(text)
             cmds.focus(tyto.message_field())
@@ -326,7 +352,12 @@ pub fn below_head(text: str) -> str {
     all[(all.find("\n") ?? 0)..].trim().replace("**", "")
 }
 
-/// Only agents write Markdown.
+priv fn OpenChat.code_text(open: tyto.OpenChat, message: u64, passage: u64) -> Option<str> {
+    let shown = open.messages.find({ shown => shown.message.id == message })?
+    if passage < shown.passages.len() { .Some(shown.passages[passage].text.clone()) } else { .None }
+}
+
+/// Only agents write Markdown. A command is code.
 pub fn show_message(message: engine.Message) -> tyto.ShownMessage {
     let shown = tyto.ShownMessage { message: message.clone() }
     shown.write(message.text)
@@ -335,5 +366,9 @@ pub fn show_message(message: engine.Message) -> tyto.ShownMessage {
 
 priv fn ShownMessage.write(mut shown: tyto.ShownMessage, text: str) {
     shown.message.text = text.clone()
-    if shown.message.author == .Agent { shown.passages = tyto.read_markdown(text) }
+    shown.passages = match shown.message.author {
+        .Agent => tyto.read_markdown(text)
+        .Command => [tyto.Passage { kind: .Code, text: text.clone(), pieces: tyto.color_code(text, "sh") }]
+        _ => []
+    }
 }

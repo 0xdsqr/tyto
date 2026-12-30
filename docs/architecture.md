@@ -75,7 +75,8 @@ sequenceDiagram
 - **An agent can start others**, which work for it. Each is one line in the chat, and [Subagents](#subagents) says more.
 - **An agent's context can be compacted**, by itself when it is full, or when you click the ring that shows how full it is. [Compaction](agents.md#compaction) says how.
 - **A chat names itself.** It starts with the first words you said. Tyto asks the same agent for a title too, apart from the chat and with no record of it: Codex with the least thinking the model has, and Claude with Haiku, its smallest model. A name you typed always stays.
-- **Copying.** Point at a message of yours or an answer to see its time and a button that copies all of it, an answer as the Markdown that the agent wrote. You can also select text across messages and copy that.
+- **Copying.** Point at a message of yours or an answer to see its time and a button that copies all of it, an answer as the Markdown that the agent wrote. Code has a button of its own, which copies only that code. You can also select text across messages and copy that.
+- **An answer is Markdown.** Blood's `md` reads it and its `syntax` finds the parts of code, both when text comes in and not when it is drawn. `syntax` knows a dozen languages, and any other gets colours for its words, strings and numbers. [What an answer is made of](design.md#what-an-answer-is-made-of) says how each part looks.
 - **Each chat is quiet, thinking, running a command, writing or compacting.** The engine says so with the list of chats. In the sidebar a ring turns while a chat works, and a dot stays until you have looked at what it did.
 - **A new chat isn't in the sidebar** until its first message, which names it. Tyto keeps one such chat at most.
 - **Chats can't be deleted in the window yet.** The engine can, and the agent would keep its own record of the thread.
@@ -119,8 +120,8 @@ From the chats to the screen, in `app/`:
 ```mermaid
 flowchart LR
   news(["News"]) --> chats["<b>chats</b><br>what the window knows"]
-  chats --> markdown["<b>markdown</b><br>passages"]
-  markdown --> layout["<b>chat_layout</b> and <b>text_lines</b><br>rows, lines, letters"]
+  chats --> markdown["<b>markdown</b> and <b>code_colors</b><br>passages, tables, links"]
+  markdown --> layout["<b>chat_layout</b>, <b>table_layout</b><br>and <b>text_lines</b><br>rows, lines, letters"]
   layout --> view["<b>chat_view</b><br>draws"]
   view -- "clicks, keys, selecting" --> chats
   view --> reader["<b>reader</b><br>scrolls after each frame"]

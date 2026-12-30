@@ -1,29 +1,58 @@
-/// Reads what agents write, which is Markdown, into passages to draw. Words in italics are plain, as
-/// Blood has no face for them.
+/// Reads what agents write, which is Markdown, into passages to draw. Blood's `md` does the reading.
 namespace tyto
 
 @derive(Copy, Eq, Show)
-pub enum PassageKind { Words, Heading, Quote, Code, Line }
+pub enum PassageKind { Words, Heading, Quote, Code, Table, Line }
 
 @derive(Eq, Show)
 pub struct Passage {
     pub kind: tyto.PassageKind = .Words
     pub text: str = ""
-    /// The same text in parts, if some of it is bold or code. A heading has one look.
+    /// The same text in parts, if some of it looks different. A heading has one look.
     pub pieces: Vec<tyto.Piece> = []
-    /// What stands before the first passage of a list item: a bullet or a number.
+    /// What stands before the first passage of a list item: a bullet, a number, or one of the boxes below.
     pub mark: str = ""
     /// How many lists it is in.
     pub depth: u64 = 0
+    /// Of a heading: 1 is the largest.
+    pub level: u64 = 0
+    /// What code is written in, as the agent calls it, or "".
+    pub language: str = ""
+    pub table: tyto.Table = tyto.Table {}
 }
 
+/// What stands before something to do, and before something done.
+pub const TO_DO: str = "☐"
+pub const DONE: str = "☑"
+
 @derive(Copy, Eq, Show)
-pub enum PieceLook { Plain, Strong, Code }
+pub enum PieceLook { Plain, Strong, Slanted, Code }
 
 @derive(Eq, Show)
 pub struct Piece {
     pub text: str
     pub look: tyto.PieceLook = .Plain
+    pub ink: tyto.Ink = .Text
+    pub struck: bool = false
+    /// The address that it leads to, or "".
+    pub link: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum ColumnSide { Left, Center, Right }
+
+/// The cells of all rows, one row after the other. The first row says what is in the columns.
+@derive(Eq, Show)
+pub struct Table {
+    pub sides: Vec<tyto.ColumnSide> = []
+    pub cells: Vec<tyto.Cell> = []
+}
+
+/// A text, and its parts if some of it looks different.
+@derive(Eq, Show)
+pub struct Cell {
+    pub text: str = ""
+    pub pieces: Vec<tyto.Piece> = []
 }
 
 pub fn read_markdown(source: str) -> Vec<tyto.Passage> {
@@ -34,11 +63,13 @@ pub fn read_markdown(source: str) -> Vec<tyto.Passage> {
             match event {
                 .Quote { count } => quotes += count
                 .EndQuote { count } => quotes -= count
-                .Item { kind, position, .. } => {
+                .Item { kind, position, task } => {
                     if position is .First { .. } { depth += 1 }
-                    mark = match kind {
-                        .Bullet { .. } => "•"
-                        .Ordered { start, .. } => "${start}."
+                    mark = match (task, kind) {
+                        (.Unchecked, _) => TO_DO
+                        (.Checked, _) => DONE
+                        (.None, .Bullet { .. }) => "•"
+                        (.None, .Ordered { start, .. }) => "${start}."
                     }
                 }
                 .EndItem => mark = ""
@@ -46,20 +77,14 @@ pub fn read_markdown(source: str) -> Vec<tyto.Passage> {
                     depth -= count
                     mark = ""
                 }
-                .Heading { text, .. } => {
-                    let passage = tyto.Passage { kind: .Heading }
-                    passage.fill(text.slice(batch.text), mut inlines)
-                    passages.push(passage)
-                }
+                .Heading { level, text } => passages.push(tyto.Passage { kind: .Heading, text: read_inside(text.slice(batch.text), mut inlines).text, level: level })
                 .Para { text, .. } => {
-                    let passage = tyto.Passage { kind: if quotes > 0 { .Quote } else { .Words }, mark: std.mem.take(mut mark), depth }
-                    passage.fill(text.slice(batch.text), mut inlines)
-                    passages.push(passage)
+                    let (words, pieces) = match read_inside(text.slice(batch.text), mut inlines) { tyto.Cell { text, pieces } => (text, pieces) }
+                    passages.push(tyto.Passage { kind: if quotes > 0 { .Quote } else { .Words }, text: words, pieces, mark: std.mem.take(mut mark), depth })
                 }
-                .Code { text, .. } | .Raw { text } | .Table { text, .. } => {
-                    let code = std.text.from_utf8_lossy(text.slice(batch.text))
-                    passages.push(tyto.Passage { kind: .Code, text: code.trim_end().clone(), mark: std.mem.take(mut mark), depth })
-                }
+                .Code { info, text, .. } => passages.push(read_code(text.slice(batch.text), tyto.language_of(std.text.from_utf8_lossy(info.slice(batch.text))), std.mem.take(mut mark), depth))
+                .Raw { text } => passages.push(read_code(text.slice(batch.text), "html", std.mem.take(mut mark), depth))
+                .Table { text, layout } => passages.push(tyto.Passage { kind: .Table, depth, table: read_table(text.slice(batch.text), batch.columns[layout.start..layout.end], layout.body, mut inlines) })
                 .Rule => passages.push(tyto.Passage { kind: .Line })
             }
         }
@@ -67,28 +92,101 @@ pub fn read_markdown(source: str) -> Vec<tyto.Passage> {
     passages
 }
 
-/// Reads what is inside a passage into its `text`, and its `pieces` if they don't all look the same.
-priv fn Passage.fill(mut passage: tyto.Passage, source: [u8], mut inlines: md.Inlines) {
-    let pieces: Vec<tyto.Piece> = []
-    let strong: u64 = 0
-    inlines.parse(source) { part =>
-        let look: tyto.PieceLook = if strong > 0 { .Strong } else { .Plain }
-        match part {
-            .Text { text } | .Html { text } | .Autolink { text, .. } => add_piece(mut pieces, std.text.from_utf8_lossy(text), look)
-            .Code { text } => add_piece(mut pieces, std.text.from_utf8_lossy(text), .Code)
-            .Break { kind: .Hard } => add_piece(mut pieces, "\n", look)
-            .Break { kind: .Soft } => add_piece(mut pieces, " ", look)
-            .Open { tag: .Strong } => strong += 1
-            .Close { tag: .Strong } => strong -= 1
-            .Open { .. } | .Close { .. } | .Link { .. } | .EndLink | .Image { .. } | .EndImage => {}
-        }
-    }
-    for piece in pieces { passage.text.push(piece.text) }
-    if pieces.any({ piece => piece.look != .Plain }) { passage.pieces = pieces }
+priv fn read_code(source: [u8], language: str, mark: str, depth: u64) -> tyto.Passage {
+    let text = std.text.from_utf8_lossy(source).trim_end().clone()
+    let pieces = tyto.color_code(text, language)
+    tyto.Passage { kind: .Code, text, pieces, mark: mark.clone(), depth, language: language.clone() }
 }
 
-/// Adds text, to the last piece if that looks the same.
-pub fn add_piece(mut pieces: Vec<tyto.Piece>, text: str, look: tyto.PieceLook) {
+priv fn read_table(source: [u8], columns: [md.TableColumn], body: u64, mut inlines: md.Inlines) -> tyto.Table {
+    let table = tyto.Table {}
+    for column in columns {
+        table.sides.push(match column.align { .Right => .Right, .Center => .Center, .None | .Left => .Left })
+        table.cells.push(read_cell(column.cell.slice(source), mut inlines))
+    }
+    let spans: Vec<md.Span> = []
+    let at = body
+    while at < source.len {
+        let end = std.bytes.find_byte(source, at, source.len, '\n')
+        let row = source[at..end]
+        md.split_table_row(row, mut spans)
+        // A row can have more cells than the table has columns, or fewer.
+        for i in 0..columns.len { table.cells.push(if i < spans.len() { read_cell(spans[i].slice(row), mut inlines) } else { tyto.Cell {} }) }
+        at = end + 1
+    }
+    table
+}
+
+priv fn read_inside(source: [u8], mut inlines: md.Inlines) -> tyto.Cell {
+    let reading = Reading {}
+    inlines.parse(source) { part => reading.take(part) }
+    reading.finish()
+}
+
+priv fn read_cell(source: [u8], mut inlines: md.Inlines) -> tyto.Cell {
+    let reading = Reading {}
+    inlines.parse_cell(source) { part => reading.take(part) }
+    reading.finish()
+}
+
+/// What has been read of a text, and how the next part of it looks.
+priv struct Reading {
+    pieces: Vec<tyto.Piece> = []
+    strong: u64 = 0
+    slanted: u64 = 0
+    struck: u64 = 0
+    link: str = ""
+}
+
+priv fn Reading.take(mut r: Reading, part: md.Inline) {
+    match part {
+        .Text { text } => r.add(std.text.from_utf8_lossy(text))
+        .Html { text } => {
+            let tag = std.text.from_utf8_lossy(text)
+            r.add(if tag == "<br>" || tag == "<br/>" || tag == "<br />" { "\n" } else { tag })
+        }
+        .Autolink { kind, text, .. } => {
+            let words = std.text.from_utf8_lossy(text)
+            r.link = web_address(match kind { .Email | .Address => "mailto:${words}", .Www => "https://${words}", .Uri => words.clone() })
+            r.add(words)
+            r.link = ""
+        }
+        .Code { text } => tyto.add_piece(mut r.pieces, tyto.Piece { text: std.text.from_utf8_lossy(text), look: .Code, struck: r.struck > 0, link: r.link.clone() })
+        .Break { kind: .Hard } => r.add("\n")
+        .Break { kind: .Soft } => r.add(" ")
+        .Open { tag: .Strong } => r.strong += 1
+        .Close { tag: .Strong } => r.strong -= 1
+        .Open { tag: .Em } => r.slanted += 1
+        .Close { tag: .Em } => r.slanted -= 1
+        .Open { tag: .Del } => r.struck += 1
+        .Close { tag: .Del } => r.struck -= 1
+        // A picture isn't fetched, as that would tell its server that you read this. Its words lead to it.
+        .Link { dest, .. } | .Image { dest, .. } => r.link = web_address(std.text.from_utf8_lossy(dest))
+        .EndLink | .EndImage => r.link = ""
+    }
+}
+
+priv fn Reading.add(mut r: Reading, text: str) {
+    let look: tyto.PieceLook = if r.strong > 0 { .Strong } else if r.slanted > 0 { .Slanted } else { .Plain }
+    tyto.add_piece(mut r.pieces, tyto.Piece { text: text.clone(), look, ink: if r.link == "" { .Text } else { .Blue }, struck: r.struck > 0, link: r.link.clone() })
+}
+
+priv fn Reading.finish(move r: Reading) -> tyto.Cell {
+    let text = ""
+    for piece in r.pieces { text.push(piece.text) }
+    let plain = r.pieces.all({ piece => piece == tyto.Piece { text: piece.text.clone() } })
+    tyto.Cell { text, pieces: if plain { [] } else { r.pieces } }
+}
+
+/// An address that a browser or a mail program opens, or "". An agent can write any other, such as one that
+/// starts a program, so those stay text.
+priv fn web_address(address: str) -> str {
+    let start = address.lower()
+    if start.starts_with("https://") || start.starts_with("http://") || start.starts_with("mailto:") { address.clone() } else { "" }
+}
+
+/// Adds a piece, to the last one if that looks the same.
+pub fn add_piece(mut pieces: Vec<tyto.Piece>, move piece: tyto.Piece) {
     let count = pieces.len()
-    if count > 0 && pieces[count - 1].look == look { pieces[count - 1].text.push(text) } else { pieces.push(tyto.Piece { text: text.clone(), look }) }
+    if count > 0 && pieces[count - 1].look == piece.look && pieces[count - 1].ink == piece.ink && pieces[count - 1].struck == piece.struck && pieces[count - 1].link == piece.link { pieces[count - 1].text.push(piece.text) } else { pieces.push(move piece) }
 }

@@ -413,7 +413,7 @@ test "the copy button copies a message, and says so until the pointer leaves" {
     let copy = in_column("foot 4").child("copy")
     window.click(copy)
     assert window.app.chats.clipboard == .Some(.Write("I'll **look**.\n\nTwo owls."))
-    assert window.app.chats.open.copied == .Some(4)
+    assert window.app.chats.open.copied == .Some(.Message(4))
     window.input(.Move { x: 10.0, y: 300.0 })
     assert window.app.chats.open.copied is .None
     window.click(in_column("foot 1").child("copy"))
@@ -481,7 +481,7 @@ test "typing after a click in the chat goes to the box" {
 test "every row is as high as the layout says" {
     let window = window(.Thinking)
     add(mut window, 2, .Thinking, "One\nmore", 0)
-    add(mut window, 3, .Agent, "## Owls\n\nThey **fly** by `night`.\n\n> quiet\n\n---\n\n```\nls\n```\n1. one\n2. two", 0)
+    add(mut window, 3, .Agent, "## Owls\n\nThey **fly** by `night`.\n\n> quiet\n\n---\n\n```\nls\n```\n1. one\n2. two\n\n```sh\nls\npwd\n```\n\n| a | b |\n|---|---|\n| 1 | [2](https://owls.example) |", 0)
     add(mut window, 4, .Tyto, "Stopped.", 0)
     window.app.chats.open.unfolded = [2]
     window.redraw()
@@ -717,4 +717,50 @@ test "the line of a compaction says how much there was, unless nothing came of i
     assert compaction_words(message, false) == "Not compacted"
     assert compaction_words(engine.Message { ended: 9, ..message.clone() }, false) == "Compacted 167k tokens"
     assert compaction_words(engine.Message { ended: 9, text: "", ..message.clone() }, false) == "Compacted"
+}
+
+priv const OWLS: str = "| Owl | Size |\n|---|--:|\n| Elf | small |\n| Snowy | large |"
+
+test "a table is selected cell by cell, and copied with tabs for a spreadsheet" {
+    let window = window(.Quiet)
+    add(mut window, 2, .Agent, OWLS, 100)
+    let assert .Some(table) = window.scene.rect_of(answer_row())
+    // The middle of the first cell in the second row, and what is right of the last cell in it.
+    let y = table.y + table.h / 2.0
+    window.click_at(table.x + 8.0, y)
+    window.click_at(table.x + 8.0, y)
+    window.press('c', ui.Mods { cmd: true })
+    assert window.app.chats.clipboard == .Some(.Write("Elf"))
+    window.press('a', ui.Mods { cmd: true })
+    window.press('c', ui.Mods { cmd: true })
+    assert window.app.chats.clipboard == .Some(.Write("Hi\n\nOwl\tSize\nElf\tsmall\nSnowy\tlarge"))
+}
+
+test "a click on a link opens it, and one that selects text does not" {
+    let window = window(.Quiet)
+    add(mut window, 2, .Agent, "[The barn owl](https://owls.example) sleeps", 100)
+    let assert .Some(row) = window.scene.rect_of(answer_row())
+    let (x, y) = (row.x + 12.0, row.y + 11.0)
+    window.input(.Move { x, y })
+    assert window.app.chats.open.pointer.link is .Some(_)
+    window.input(.Down { x, y })
+    window.input(.Move { x: x + 30.0, y })
+    window.input(.Up { x: x + 30.0, y })
+    assert window.app.chats.link is .None && window.app.chats.open.selection is .Some(_)
+    window.input(.Key { key: .Escape, mods: ui.Mods {} })
+    window.click_at(x + 10.0, y)
+    assert window.app.chats.link == .Some("https://owls.example")
+    assert window.app.chats.open.selection is .None
+    window.input(.Move { x: row.x + row.w - 10.0, y })
+    assert window.app.chats.open.pointer.link is .None
+}
+
+test "the button in code copies only that code" {
+    let window = window(.Quiet)
+    add(mut window, 2, .Agent, "Run\n\n```sh\nls\npwd\n```\n\nor\n\n```\ndate\n```", 100)
+    window.click(in_column("row 3").child("over").child("copy"))
+    assert window.app.chats.clipboard == .Some(.Write("ls\npwd"))
+    assert window.app.chats.open.copied == .Some(.Code { message: 2, passage: 1 })
+    window.click(in_column("row 5").child("over").child("copy"))
+    assert window.app.chats.clipboard == .Some(.Write("date"))
 }

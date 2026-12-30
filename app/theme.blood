@@ -22,6 +22,13 @@ pub struct Palette {
     pub accent: ui.Color
     /// Over text that is selected.
     pub selected: ui.Color
+    /// The colours of code and links, which are those of a terminal.
+    pub red: ui.Color
+    pub green: ui.Color
+    pub yellow: ui.Color
+    pub blue: ui.Color
+    pub magenta: ui.Color
+    pub cyan: ui.Color
     /// Codex's mark in the colour of text and as it is on a card, Claude's, the mark of a terminal, and an
     /// empty card.
     pub codex: ui.ImageId = ui.ImageId.none()
@@ -40,6 +47,14 @@ priv const DARK_ACCENT: u32 = 0xb8a2e3
 priv const LIGHT_MAIN: u32 = 0xfbfaf9
 priv const LIGHT_TEXT: u32 = 0x2b2624
 priv const LIGHT_ACCENT: u32 = 0x7153b8
+priv const DARK_ANSI: [u32; 16] = [
+    0x2a2526, 0xe2697a, 0x8fb573, 0xd9a860, 0x7da3cf, 0xbd8fc4, 0x72b3ab, 0xd3c9c6,
+    0x7b7071, 0xf08493, 0xa8cc8c, 0xeabf7c, 0x9abce2, 0xd1a8d7, 0x8fcbc3, 0xf6f0ee,
+]
+priv const LIGHT_ANSI: [u32; 16] = [
+    0x2c2426, 0xb8324b, 0x48742b, 0x8c5f0c, 0x2f69a8, 0x8a4a96, 0x24766e, 0x7a6f70,
+    0x6d6163, 0xcb3f59, 0x5b8a3b, 0xa87418, 0x3b7abd, 0x9c5aa8, 0x2f877e, 0x4a4042,
+]
 
 pub fn Theme.palette(theme: tyto.Theme) -> tyto.Palette {
     match theme {
@@ -54,6 +69,12 @@ pub fn Theme.palette(theme: tyto.Theme) -> tyto.Palette {
             quiet: rgb(0xa89f98)
             accent: rgb(DARK_ACCENT)
             selected: ui.Color.from_rgb(DARK_ACCENT, 0.2)
+            red: rgb(DARK_ANSI[1])
+            green: rgb(DARK_ANSI[2])
+            yellow: rgb(DARK_ANSI[3])
+            blue: rgb(DARK_ANSI[4])
+            magenta: rgb(DARK_ANSI[5])
+            cyan: rgb(DARK_ANSI[6])
         }
         .Light => tyto.Palette {
             side: rgb(0xf0eeec)
@@ -66,7 +87,27 @@ pub fn Theme.palette(theme: tyto.Theme) -> tyto.Palette {
             quiet: rgb(0x6a625d)
             accent: rgb(LIGHT_ACCENT)
             selected: ui.Color.from_rgb(LIGHT_ACCENT, 0.22)
+            red: rgb(LIGHT_ANSI[1])
+            green: rgb(LIGHT_ANSI[2])
+            yellow: rgb(LIGHT_ANSI[3])
+            blue: rgb(LIGHT_ANSI[4])
+            magenta: rgb(LIGHT_ANSI[5])
+            cyan: rgb(LIGHT_ANSI[6])
         }
+    }
+}
+
+/// The colour of a part of a text whose own colour is `text`.
+pub fn Palette.ink(look: tyto.Palette, ink: tyto.Ink, text: ui.Color) -> ui.Color {
+    match ink {
+        .Text => text
+        .Quiet => look.quiet
+        .Red => look.red
+        .Green => look.green
+        .Yellow => look.yellow
+        .Blue => look.blue
+        .Magenta => look.magenta
+        .Cyan => look.cyan
     }
 }
 
@@ -80,16 +121,7 @@ pub fn Theme.for_window(theme: tyto.Theme) -> ui.tokens.Theme {
 
 /// The same theme for terminals. The sixteen colours that programs ask for by number are Tyto's own.
 pub fn Theme.for_terminal(theme: tyto.Theme) -> ui.terminal.Theme {
-    let ansi: [u32; 16] = match theme {
-        .Dark => [
-            0x2a2526, 0xe2697a, 0x8fb573, 0xd9a860, 0x7da3cf, 0xbd8fc4, 0x72b3ab, 0xd3c9c6,
-            0x7b7071, 0xf08493, 0xa8cc8c, 0xeabf7c, 0x9abce2, 0xd1a8d7, 0x8fcbc3, 0xf6f0ee,
-        ]
-        .Light => [
-            0x2c2426, 0xb8324b, 0x4d7a2f, 0x94650f, 0x2f69a8, 0x8a4a96, 0x24766e, 0x7a6f70,
-            0x6d6163, 0xcb3f59, 0x5b8a3b, 0xa87418, 0x3b7abd, 0x9c5aa8, 0x2f877e, 0x4a4042,
-        ]
-    }
+    let ansi = match theme { .Dark => DARK_ANSI, .Light => LIGHT_ANSI }
     let (ground, text, accent, line): (u32, u32, u32, u32) = match theme {
         .Dark => (DARK_MAIN, DARK_TEXT, DARK_ACCENT, 0x57493f)
         .Light => (LIGHT_MAIN, LIGHT_TEXT, LIGHT_ACCENT, 0xe6dccb)

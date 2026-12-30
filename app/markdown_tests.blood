@@ -1,17 +1,44 @@
 namespace tyto
 
-test "marks go, and bold words and code are pieces of their own" {
-    assert read_markdown("Some **bold**, *soft* and `code` [here](https://example.com)\nand on") == [Passage {
-        text: "Some bold, soft and code here and on"
+test "marks go, and words that look different are pieces of their own" {
+    assert read_markdown("Some **bold**, *soft*, ~~old~~ and `code` [here](https://example.com)\nand<br>on") == [Passage {
+        text: "Some bold, soft, old and code here and\non"
         pieces: [
             Piece { text: "Some " }
             Piece { text: "bold", look: .Strong }
-            Piece { text: ", soft and " }
+            Piece { text: ", " }
+            Piece { text: "soft", look: .Slanted }
+            Piece { text: ", " }
+            Piece { text: "old", struck: true }
+            Piece { text: " and " }
             Piece { text: "code", look: .Code }
-            Piece { text: " here and on" }
+            Piece { text: " " }
+            Piece { text: "here", ink: .Blue, link: "https://example.com" }
+            Piece { text: " and\non" }
         ]
     }]
-    assert read_markdown("Only *soft*")[0].pieces.is_empty()
+    assert read_markdown("Only words")[0].pieces.is_empty()
+}
+
+priv fn links(source: str) -> Vec<str> { [piece.link.clone() for piece in read_markdown(source)[0].pieces if piece.link != ""] }
+
+test "addresses are links even without marks, and a picture leads to where it is" {
+    assert links("See https://a.example, www.b.example and owl@c.example") == ["https://a.example", "https://www.b.example", "mailto:owl@c.example"]
+    assert links("![An owl](https://a.example/owl.png)") == ["https://a.example/owl.png"]
+}
+
+test "only addresses for a browser or for mail are links" {
+    for address in ["file:///etc/hosts", "javascript:alert(1)", "ssh://owl.example", "src/owl.rs", "/Applications/Owl.app"] {
+        let passage = read_markdown("[here](${address})")[0]
+        assert passage.text == "here" && passage.pieces.is_empty()
+    }
+}
+
+test "what is to do and what is done have boxes" {
+    assert read_markdown("- [ ] write\n- [x] read") == [
+        Passage { text: "write", mark: TO_DO, depth: 1 }
+        Passage { text: "read", mark: DONE, depth: 1 }
+    ]
 }
 
 test "lists keep their marks and depth" {
@@ -32,19 +59,22 @@ test "an item after a nested list is back in its own" {
 
 test "headings, quotes, code and lines are passages of their own" {
     assert read_markdown("# Title\n\n> said\n\n```sh\nls\n\npwd\n```\n\n---") == [
-        Passage { kind: .Heading, text: "Title" }
+        Passage { kind: .Heading, text: "Title", level: 1 }
         Passage { kind: .Quote, text: "said" }
-        Passage { kind: .Code, text: "ls\n\npwd" }
+        Passage { kind: .Code, text: "ls\n\npwd", language: "sh" }
         Passage { kind: .Line }
     ]
 }
 
 test "code that is still being written is already code" {
-    assert read_markdown("```sh\nls") == [Passage { kind: .Code, text: "ls" }]
+    assert read_markdown("```sh\nls") == [Passage { kind: .Code, text: "ls", language: "sh" }]
 }
 
-test "a table stays readable as it was written" {
-    let passages = read_markdown("| a | b |\n|---|---|\n| 1 | 2 |")
-    assert passages.len() == 1 && passages[0].kind == .Code
-    assert passages[0].text.contains("| 1 | 2 |")
+test "a table has the cells of all rows, and as many in each" {
+    let passages = read_markdown("| Owl | Size |\n|---|--:|\n| **Elf** | a \\| b |\n| Barn |\n| Snowy | 1 | more |")
+    assert passages.len() == 1 && passages[0].kind == .Table
+    let table = passages[0].table
+    assert table.sides == [.Left, .Right]
+    assert [cell.text.clone() for cell in table.cells] == ["Owl", "Size", "Elf", "a | b", "Barn", "", "Snowy", "1"]
+    assert table.cells[2].pieces == [Piece { text: "Elf", look: .Strong }]
 }

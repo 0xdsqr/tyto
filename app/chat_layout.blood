@@ -15,19 +15,24 @@ pub const BUBBLE_X: f32 = 14.0
 priv const BUBBLE_Y: f32 = 10.0
 priv const BUBBLE_MAX: f32 = 576.0
 
-/// Inside the frame of code.
-priv const CODE_X: f32 = 14.0
+/// Inside the frame of code. With a name over it, that has its own height.
+pub const CODE_X: f32 = 14.0
 priv const CODE_Y: f32 = 11.0
+pub const CODE_HEAD_H: f32 = 32.0
+/// The button that copies code.
+pub const CODE_COPY: f32 = 26.0
 /// From the bar of a quote to its text.
 priv const QUOTE_X: f32 = 13.0
 /// How far each list is indented.
-priv const INDENT: f32 = 22.0
+pub const INDENT: f32 = 24.0
+/// From the bottom of a line to that of what is said below it in the same list.
+priv const ITEM_GAP: f32 = 5.0
 
 pub struct ChatLayout {
     pub rows: Vec<tyto.ChatRow> = []
     pub blocks: Vec<tyto.TextBlock> = []
     pub height: f32 = 0.0
-    /// The lines beside what subagents did.
+    /// The lines beside what subagents did, and beside quotes.
     pub guides: Vec<tyto.Guide> = []
     /// Where rows start now, which is further in for a subagent.
     priv left: f32 = 0.0
@@ -37,6 +42,7 @@ pub struct ChatLayout {
 pub struct Guide {
     pub x: f32
     pub y: f32
+    pub w: f32 = 1.0
     pub h: f32
 }
 
@@ -54,6 +60,9 @@ pub enum RowKind {
     Yours { block: u64, width: f32 }
     /// A passage of an answer. `mark` is what stands before it in a list.
     Passage { block: u64, kind: tyto.PassageKind, mark: str }
+    /// `passage` is which of its message it is, and `language` stands over it, unless that is "".
+    Code { block: u64, message: u64, passage: u64, language: str }
+    Table(tyto.TableBox)
     Rule
     /// What Tyto says itself.
     Note { block: u64 }
@@ -83,10 +92,15 @@ pub struct TextBlock {
     /// Where it starts in the chat.
     pub x: f32
     pub y: f32
-    /// What stands before it when it is copied, and whether it follows the text above without a gap.
+    /// What stands before it when it is copied, and what is between it and the text above then.
     pub mark: str = ""
-    pub close: bool = false
+    pub before: str = "\n\n"
+    /// The addresses of its links.
+    pub links: Vec<str> = []
 }
+
+/// The number of a text in its message. A passage has one text, or a table one for each cell.
+pub fn text_number(passage: u64, cell: u64) -> u64 { passage << 16 | cell }
 
 pub fn lay_out(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, mut letters: tyto.LetterWidths) -> tyto.ChatLayout {
     let messages = chats.open.messages
@@ -156,7 +170,7 @@ priv fn ChatLayout.add_said(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, op
             .You => {}
             .Agent => for part in 0..turn[i].passages.len() { l.add_passage(mut v, message.id, part, turn[i].passages[part], width, mut letters) }
             // The last one is the one that still runs.
-            .Thinking | .Command | .Step | .Task => if steps_open { l.add_step(mut v, message, open.unfolded.contains(message.id), doing == .Running && last == .Some(i) && message.author != .Task, width, mut letters) }
+            .Thinking | .Command | .Step | .Task => if steps_open { l.add_step(mut v, message, open.unfolded.contains(message.id), doing == .Running && last == .Some(i) && message.author != .Task, turn[i].passages, width, mut letters) }
             .Subagent => if steps_open {
                 let live = doing != .Quiet && message.ended == 0
                 let more = turn.any({ shown => shown.message.within == message.id })
@@ -229,7 +243,7 @@ priv fn ChatLayout.add_yours(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, m
     l.add_block(block, BUBBLE_Y, .Yours { block, width: bubble_w })
 }
 
-priv fn ChatLayout.add_step(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: engine.Message, open: bool, live: bool, width: f32, mut letters: tyto.LetterWidths) {
+priv fn ChatLayout.add_step(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: engine.Message, open: bool, live: bool, passages: Vec<tyto.Passage>, width: f32, mut letters: tyto.LetterWidths) {
     let first = tyto.head_line(message.text)
     let command = message.author == .Command
     let line = if !command { first.clone() } else if live { "Running ${first}" } else { "Ran ${first}" }
@@ -238,46 +252,74 @@ priv fn ChatLayout.add_step(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, me
     if !more || !open { return }
     let x = l.left + tyto.ICON + STEP_GAP
     let (text, face): (str, tyto.TextFace) = if command { (message.text.clone(), .Mono) } else { (tyto.below_head(message.text), .Small) }
-    let block = l.add_text(mut v, message.id, 0, text, [], face, x, width - x - STEP_END, mut letters)
+    let pieces: Vec<tyto.Piece> = if passages.is_empty() { [] } else { passages[0].pieces.clone() }
+    let block = l.add_text(mut v, message.id, 0, text, pieces, face, x, width - x - STEP_END, mut letters)
     l.add_block(block, 0.0, .Details { block })
 }
 
-priv fn ChatLayout.add_passage(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: u64, part: u64, passage: tyto.Passage, width: f32, mut letters: tyto.LetterWidths) {
-    if passage.kind == .Line { return l.add(1.0, .Rule) }
+priv fn ChatLayout.add_passage(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: u64, at: u64, passage: tyto.Passage, width: f32, mut letters: tyto.LetterWidths) {
     let left = l.left + INDENT * passage.depth.to_f32()
-    let (face, side): (tyto.TextFace, f32) = match passage.kind {
-        .Heading => (.Heading, 0.0)
-        .Code => (.Mono, CODE_X)
-        .Quote => (.Plain, QUOTE_X)
-        .Words | .Line => (.Plain, 0.0)
+    let part = text_number(at, 0)
+    let face: tyto.TextFace = match passage.kind {
+        .Line => return l.add(1.0, .Rule)
+        .Table => return l.add_table(mut v, message, at, passage.table, left, width - left, mut letters)
+        .Code => {
+            // One line says itself what it is.
+            let named = passage.language != "" && passage.text.contains("\n")
+            let right = if named { CODE_X } else { CODE_COPY + CODE_X / 2.0 }
+            let block = l.add_text(mut v, message, part, passage.text, passage.pieces, .Mono, left + CODE_X, width - left - CODE_X - right, mut letters)
+            let top = if named { CODE_HEAD_H } else { CODE_Y }
+            l.blocks[block].mark = passage.mark.clone()
+            l.add(top + l.blocks[block].height() + CODE_Y, .Code { block, message, passage: at, language: if named { passage.language.clone() } else { "" } })
+            l.blocks[block].y = l.rows[l.rows.len() - 1].y + top
+            return
+        }
+        .Heading => match passage.level { 1 => .Title, 2 => .Heading, _ => .Subheading }
+        .Words | .Quote => .Plain
     }
-    let right = if passage.kind == .Code { CODE_X } else { 0.0 }
-    let pieces: Vec<tyto.Piece> = if passage.kind == .Heading { [] } else { passage.pieces.clone() }
-    let block = l.add_text(mut v, message, part, passage.text, pieces, face, left + side, width - left - side - right, mut letters)
+    let side = if passage.kind == .Quote { QUOTE_X } else { 0.0 }
+    let block = l.add_text(mut v, message, part, passage.text, passage.pieces, face, left + side, width - left - side, mut letters)
     l.blocks[block].mark = passage.mark.clone()
-    l.blocks[block].close = passage.mark != "" && part > 0
-    l.add_block(block, if passage.kind == .Code { CODE_Y } else { 0.0 }, .Passage { block, kind: passage.kind, mark: passage.mark.clone() })
+    if passage.mark != "" && at > 0 { l.blocks[block].before = "\n" }
+    let goes_on = passage.kind == .Quote && !l.rows.is_empty() && l.rows[l.rows.len() - 1].kind is .Passage { kind: .Quote, .. }
+    l.add_block(block, 0.0, .Passage { block, kind: passage.kind, mark: passage.mark.clone() })
+    if passage.kind != .Quote { return }
+    // One bar goes along all of a quote.
+    if !goes_on { l.guides.push(tyto.Guide { x: left, y: l.blocks[block].y, w: 2.0, h: 0.0 }) }
+    let last = l.guides.len() - 1
+    l.guides[last].h = l.height - l.guides[last].y
 }
 
 /// Breaks a text into lines. `add_block` puts it in its place, and `x` can still change until then.
 priv fn ChatLayout.add_text(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: u64, part: u64, text: str, pieces: Vec<tyto.Piece>, face: tyto.TextFace, x: f32, width: f32, mut letters: tyto.LetterWidths) -> u64 {
+    let block = break_text(mut v, message, part, text, pieces, face, width, mut letters)
+    l.blocks.push(tyto.TextBlock { x, ..block })
+    l.blocks.len() - 1
+}
+
+/// A text in lines that hasn't got its place yet.
+pub fn break_text(mut v: ui.View<tyto.Msg>, message: u64, part: u64, text: str, pieces: Vec<tyto.Piece>, face: tyto.TextFace, width: f32, mut letters: tyto.LetterWidths) -> tyto.TextBlock {
     let runs: Vec<tyto.TextRun> = []
-    let at: u64 = 0
+    let links: Vec<str> = []
+    let (at, before) = (0u64, "")
     for piece in pieces {
         let end = at + piece.text.len()
         let own: tyto.TextFace = match piece.look {
             .Plain => face
             .Strong => .Strong
+            .Slanted => .Slanted
             .Code => .Code
         }
-        runs.push(tyto.TextRun { face: own, start: at, end })
+        // A link can have several pieces.
+        if piece.link != "" && piece.link != before { links.push(piece.link.clone()) }
+        before = piece.link.clone()
+        runs.push(tyto.TextRun { face: own, ink: piece.ink, struck: piece.struck, link: if piece.link == "" { .None } else { .Some(links.len() - 1) }, start: at, end })
         at = end
     }
     if runs.is_empty() { runs.push(tyto.TextRun { face, start: 0, end: text.len() }) }
     let lines = tyto.wrap_letters(mut v, mut letters, text, runs, width)
-    tyto.measure_runs(mut v, text, mut lines)
-    l.blocks.push(tyto.TextBlock { message, part, text: text.clone(), lines, line_h: face.line_h(), x, y: 0.0 })
-    l.blocks.len() - 1
+    tyto.measure_runs(mut v, text, letters, mut lines)
+    tyto.TextBlock { message, part, text: text.clone(), lines, line_h: face.line_h(), x: 0.0, y: 0.0, links }
 }
 
 /// Adds the row of a text, with `pad` above and below it.
@@ -287,7 +329,7 @@ priv fn ChatLayout.add_block(mut l: tyto.ChatLayout, block: u64, pad: f32, move 
     l.blocks[block].y = l.height - pad - height
 }
 
-priv fn ChatLayout.add(mut l: tyto.ChatLayout, h: f32, move kind: tyto.RowKind) {
+pub fn ChatLayout.add(mut l: tyto.ChatLayout, h: f32, move kind: tyto.RowKind) {
     let y = if l.rows.is_empty() { 0.0 } else { l.height + gap(l.rows[l.rows.len() - 1].kind, kind) }
     l.rows.push(tyto.ChatRow { y, h, left: l.left, kind })
     l.height = y + h
@@ -301,8 +343,11 @@ priv fn gap(above: tyto.RowKind, below: tyto.RowKind) -> f32 {
         (.Foot { .. }, .Yours { .. }) => 20.0
         (.Foot { .. }, _) => 4.0
         (.Work { .. } | .Step { .. } | .Subagent { .. } | .Details { .. }, .Step { .. } | .Subagent { .. } | .Details { .. } | .Thinking) => 4.0
-        (.Passage { .. }, .Passage { kind: .Heading, .. }) => 18.0
-        (.Passage { .. } | .Rule, .Passage { .. } | .Rule) => 10.0
+        (.Passage { .. } | .Code { .. } | .Table(_) | .Rule, .Passage { kind: .Heading, .. }) => 20.0
+        (.Passage { kind: .Heading, .. }, .Passage { .. }) => 6.0
+        (.Passage { mark: first, .. }, .Passage { mark: second, .. }) => if first != "" && second != "" { ITEM_GAP } else { 10.0 }
+        (.Passage { .. } | .Code { .. } | .Table(_), .Passage { .. } | .Code { .. } | .Table(_)) => 10.0
+        (.Rule, _) | (_, .Rule) => 16.0
         (_, .Yours { .. }) => 20.0
         _ => 12.0
     }
@@ -312,7 +357,7 @@ pub fn TextBlock.height(b: tyto.TextBlock) -> f32 { b.line_h * b.lines.len().to_
 
 /// How far from the start of its line a place in the text is.
 pub fn TextBlock.x_of(b: tyto.TextBlock, line: tyto.TextLine, at: u64, letters: tyto.LetterWidths) -> f32 {
-    let x: f32 = 0.0
+    let x = line.left()
     for run in line.runs {
         if at < run.start { return x }
         if at < run.end { return run.x + run.width_to(b.text, at, letters) }
@@ -323,7 +368,7 @@ pub fn TextBlock.x_of(b: tyto.TextBlock, line: tyto.TextLine, at: u64, letters: 
 
 /// The place in the text nearest to `x` in a line.
 priv fn TextBlock.at_x(b: tyto.TextBlock, line: tyto.TextLine, x: f32, letters: tyto.LetterWidths) -> u64 {
-    let (best, distance) = (line.start, x.abs())
+    let (best, distance) = (line.start, (x - line.left()).abs())
     for run in line.runs {
         // Most runs are far away, and only the nearest one is gone through.
         if x < run.x - distance || x > run.x + run.width + distance { continue }
@@ -355,16 +400,21 @@ priv fn TextRun.width_to(run: tyto.TextRun, text: str, at: u64, letters: tyto.Le
     if all > 0.0 { run.width * before / all } else { 0.0 }
 }
 
-/// The block at a height, or the one above it if there is none.
-priv fn ChatLayout.block_at(l: tyto.ChatLayout, y: f32) -> Option<u64> {
+/// The block at a height, or the one above it if there is none. Of the cells in a row of a table, it is the
+/// one at `x`, or before that.
+priv fn ChatLayout.block_at(l: tyto.ChatLayout, x: f32, y: f32) -> Option<u64> {
     let found: Option<u64> = .None
-    for i in 0..l.blocks.len() { if found is .None || l.blocks[i].y <= y { found = .Some(i) } }
+    for i in 0..l.blocks.len() {
+        let block = l.blocks[i]
+        let is_nearer = if found is .Some(best) { block.y <= y && (block.y != l.blocks[best].y || block.x <= x) } else { true }
+        if is_nearer { found = .Some(i) }
+    }
     found
 }
 
 /// The place in a text nearest to a point.
 pub fn ChatLayout.place_at(l: tyto.ChatLayout, x: f32, y: f32, letters: tyto.LetterWidths) -> Option<tyto.Place> {
-    let block = l.blocks[l.block_at(y)?]
+    let block = l.blocks[l.block_at(x, y)?]
     let at = if y < block.y { 0 } else if y > block.y + block.height() { block.text.len() } else {
         let row = std.num.min(((y - block.y) / block.line_h).to_u64(), block.lines.len() - 1)
         block.at_x(block.lines[row], x - block.x, letters)
@@ -375,7 +425,16 @@ pub fn ChatLayout.place_at(l: tyto.ChatLayout, x: f32, y: f32, letters: tyto.Let
 /// What is at a point.
 pub fn ChatLayout.pointer_at(l: tyto.ChatLayout, x: f32, y: f32) -> tyto.ChatPointer {
     let pointer = tyto.ChatPointer {}
-    if l.block_at(y) is .Some(at) { pointer.on_text = y >= l.blocks[at].y && y <= l.blocks[at].y + l.blocks[at].height() && x >= l.blocks[at].x }
+    if l.block_at(x, y) is .Some(at) {
+        let block = l.blocks[at]
+        pointer.on_text = y >= block.y && y < block.y + block.height() && x >= block.x
+        if pointer.on_text {
+            let line = block.lines[((y - block.y) / block.line_h).to_u64()]
+            for run in line.runs {
+                if run.link is .Some(link) && x >= block.x + run.x && x <= block.x + run.x + run.width { pointer.link = .Some(tyto.LinkPlace { message: block.message, part: block.part, link }) }
+            }
+        }
+    }
     // A message or an answer goes from the foot above it to its own.
     for line in l.rows {
         if y > line.y + line.h { continue }
@@ -390,6 +449,12 @@ pub fn ChatLayout.pointer_at(l: tyto.ChatLayout, x: f32, y: f32) -> tyto.ChatPoi
         }
     }
     pointer
+}
+
+/// The address of a link.
+pub fn ChatLayout.address(l: tyto.ChatLayout, place: tyto.LinkPlace) -> Option<str> {
+    let block = l.blocks.find({ block => block.message == place.message && block.part == place.part })?
+    if place.link < block.links.len() { .Some(block.links[place.link].clone()) } else { .None }
 }
 
 /// What a press selects: nothing yet, then the word, then all of the text around it.
@@ -417,7 +482,7 @@ pub fn ChatLayout.selected_text(l: tyto.ChatLayout, selection: tyto.Selection) -
     let out: str = ""
     for block in l.blocks {
         let .Some((from, to)) = selection.range_in(block.message, block.part, block.text) else { continue }
-        if out != "" { out.push(if block.close { "\n" } else { "\n\n" }) }
+        if out != "" { out.push(block.before) }
         // A list keeps its bullets and numbers, unless it is only a part of one item.
         if from == 0 && block.mark != "" && to == block.text.len() { out.push("${block.mark} ") }
         out.push(block.text[from..to])

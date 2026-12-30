@@ -1,0 +1,54 @@
+/// Gives code its colours. Blood's `syntax` says what each part of a line is.
+namespace tyto
+
+/// The colours of code and links are those of a terminal. `Palette.ink` says what they are in a theme.
+@derive(Copy, Eq, Show)
+pub enum Ink { Text, Quiet, Red, Green, Yellow, Blue, Magenta, Cyan }
+
+/// What `syntax` has no reader of its own for, but which isn't code either.
+priv const NOT_CODE: [str; 6] = ["text", "txt", "plain", "plaintext", "output", "markdown"]
+
+/// The language in what follows the marks of a code block, such as "rust,ignore" or "ts title=…".
+pub fn language_of(info: str) -> str {
+    let end = info.len()
+    for stop in [" ", ",", "{", ":"] { end = std.num.min(end, info.find(stop) ?? end) }
+    info[..end].lower()
+}
+
+/// Code in pieces of one colour each, or none if all of it has the colour of text.
+pub fn color_code(code: str, language: str) -> Vec<tyto.Piece> {
+    if language == "" || NOT_CODE.any({ other => other == language }) { return [] }
+    let pieces: Vec<tyto.Piece> = []
+    let spans: Vec<syntax.Span> = []
+    // Most languages have words, strings and numbers alike, so one that `syntax` doesn't know gets those.
+    let lexer = syntax.start(if syntax.lang_from_name(language) is .Plain { "generic" } else { language })
+    let is_first = true
+    for line in code.split("\n") {
+        if !is_first { add_colored(mut pieces, "\n", .Space) }
+        is_first = false
+        spans.clear()
+        syntax.lex_line(mut lexer, line, mut spans)
+        for span in spans { add_colored(mut pieces, line[span.start..span.end], span.tone) }
+    }
+    if pieces.all({ piece => piece.ink == .Text }) { [] } else { pieces }
+}
+
+/// A space has no colour, so it goes with what is before it.
+priv fn add_colored(mut pieces: Vec<tyto.Piece>, text: str, tone: syntax.Tone) {
+    let count = pieces.len()
+    if tone == .Space && count > 0 { return pieces[count - 1].text.push(text) }
+    tyto.add_piece(mut pieces, tyto.Piece { text: text.clone(), ink: tone_ink(tone) })
+}
+
+priv fn tone_ink(tone: syntax.Tone) -> tyto.Ink {
+    match tone {
+        .Keyword => .Magenta
+        .StringLit | .Addition => .Green
+        .Number | .Constant => .Yellow
+        .Type | .Info => .Cyan
+        .Function => .Blue
+        .Comment => .Quiet
+        .Deletion => .Red
+        .Plain | .Space | .Property | .Parameter | .Variable | .Operator | .Punctuation => .Text
+    }
+}
