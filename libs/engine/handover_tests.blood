@@ -1,0 +1,21 @@
+namespace engine
+
+priv fn said(author: Author, text: str) -> Message { Message { id: 1, author, text: text.clone() } }
+
+test "an agent that goes on with a chat is told what was said and done, and then your message" {
+    let told = handover([said(.You, "Hi"), said(.Thinking, "Hm"), said(.Command, "ls"), said(.Agent, "Two owls."), said(.Tyto, "Stopped.")], "And now?")
+    assert told.contains("<chat>\nUser: Hi\n\nCommand that was run: ls\n\nAssistant: Two owls.\n</chat>")
+    assert told.ends_with("\n\nAnd now?")
+    assert !told.contains("Hm") && !told.contains("Stopped.")
+}
+
+test "a message with nothing before it stays as it is" {
+    assert handover([], "Hello") == "Hello"
+    assert handover([said(.Tyto, "Codex isn't installed.")], "Hello") == "Hello"
+}
+
+test "of a long chat only the newest is handed over, and it says so" {
+    let told = handover([said(.You, "first"), said(.Agent, "é".repeat(40_000)), said(.You, "last")], "Go on")
+    assert !told.contains("first") && told.contains("User: last") && told.contains("left out")
+    assert told.len() < 65_000
+}

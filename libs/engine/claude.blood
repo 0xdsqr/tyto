@@ -136,6 +136,9 @@ pub fn Claude.stop(mut c: engine.Claude) -> bool {
 /// Whether something is still to come.
 pub fn Claude.is_busy(c: engine.Claude) -> bool { c.turn != .None || c.unanswered > 0 }
 
+/// Whether it goes on with this thread, or began one that nobody was told of yet.
+pub fn Claude.is_in(c: engine.Claude, thread: str) -> bool { c.thread == thread }
+
 /// Whether it did what it was started for. A chat can go on, unless its thread is lost.
 pub fn Claude.is_done(c: engine.Claude) -> bool { c.done }
 

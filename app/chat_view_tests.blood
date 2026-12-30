@@ -164,7 +164,7 @@ test "a model and how long it thinks are chosen in one panel" {
     assert window.scene.rect_of(panel) is .Some(over) && over.x + over.w == closed.x + closed.w && over.y + over.h <= closed.y
     window.click(model_list().child("wren"))
     assert window.app.chats.picking
-    window.click(level_step("high"))
+    window.click(level_part("high"))
     assert window.app.chats.picking
     assert window.app.chats.orders == [
         .Choose { chat: 2, choice: engine.Choice { model: "wren", level: "low" } }
@@ -255,6 +255,34 @@ test "a button says what it does when it is pointed at" {
     assert window.scene.rect_of(tip) is .None
     window.point_at(ui.key("window").child("titlebar").child("chats").child("new"))
     assert window.scene.rect_of(tip.child("beside").child("box")) is .Some(box) && box.w > box.h
+}
+
+test "the panel shows every agent, also in a chat that has begun, and stays as it is when another is chosen" {
+    let window = window(.Quiet)
+    let levels = [engine.Level { id: id.clone() } for id in ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]]
+    window.app.chats.models = [engine.Model { id: "m${i}", name: "Owl ${i}", levels: levels.clone() } for i in 0..7]
+    window.app.chats.models.push(engine.Model { agent: .Claude, id: "wren", name: "Wren" })
+    window.app.chats.usual = [engine.Choice { model: "m0", level: "low" }, engine.Choice { agent: .Claude, model: "wren" }]
+    window.app.chats.all[1].thread = "t1"
+    window.redraw()
+    let picker = card().child("tools").child("picker")
+    window.click(picker.child("choice"))
+    let panel = picker.child("above").child("panel")
+    let assert .Some(before) = window.scene.rect_of(panel)
+    // Every level has room.
+    for level in levels { assert window.scene.rect_of(level_part(level.id)) is .Some(part) && part.x >= before.x && part.x + part.w <= before.x + before.w }
+    window.click(agent_part(.Claude))
+    assert window.app.chats.orders == [.Choose { chat: 2, choice: engine.Choice { agent: .Claude } }]
+    window.app.chats.all[1].choice = engine.Choice { agent: .Claude }
+    window.redraw()
+    assert window.app.chats.picking
+    assert window.scene.rect_of(model_list().child("wren")) is .Some(_)
+    assert window.scene.rect_of(model_list().child("m0")) is .None
+    let assert .Some(after) = window.scene.rect_of(panel)
+    assert after.w == before.w && after.h == before.h
+    type_in(mut window, "owl 3")
+    assert window.scene.rect_of(model_list().child("m3")) is .Some(_)
+    assert window.scene.rect_of(panel) is .Some(found) && found.h == before.h
 }
 
 test "the panel finds a model by its name, and the keys choose it" {

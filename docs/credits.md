@@ -6,20 +6,22 @@ What Tyto has from others. When something comes in, add it here in the same comm
 
 - **[Blood](https://github.com/anomalyco/blood)**, MIT. The language, and the packages Tyto is made of. The terminal is its work: `vt` reads what programs print, `ui.terminal` draws it, and `pty` runs the shell. How Tyto reads a lot of output at once follows its terminal app, `bterm`. Its licences are in the app too, in `Contents/Resources/Licenses/blood`.
 - **[opencode](https://github.com/anomalyco/opencode)**, MIT. Its drawing of OpenAI's mark, in `app/marks.blood`. The mark is OpenAI's, and only says which chats are Codex's. OpenAI has nothing to do with Tyto.
+- **[T3 Code](https://github.com/pingdotgg/t3code)**, MIT. Its drawing of Claude's mark, in `app/marks.blood`. The mark is Anthropic's, and only says which chats are Claude's. Anthropic has nothing to do with Tyto.
 
 ## Ideas
 
-None of their code is here.
+Beyond what is above, none of their code is here.
 
-- **[T3 Code](https://github.com/pingdotgg/t3code)**: settling a chat that is done for now, and the shelf where those go. The agent's mark beside a chat. The ticks beside a chat. Thinking and commands on one line that unfolds, under how long the agent has worked. Stars for favorite models. The time and a copy button under a message that is pointed at. Chats that name themselves. Terminals with tabs below a chat.
+- **[T3 Code](https://github.com/pingdotgg/t3code)**: settling a chat that is done for now, and the shelf where those go. The agent's mark beside a chat. The ticks beside a chat. Thinking and commands on one line that unfolds, under how long the agent has worked. Stars for favorite models. The time and a copy button under a message that is pointed at. Chats that name themselves. Terminals with tabs below a chat. Another agent that goes on with a chat and is told what was said.
 - **[Rex](https://superlogical.com/rex)**: the quiet sidebar, the warm dark colours, stacked marks for the terminals of a chat, and a small screen as the mark of a terminal. Ours is drawn anew.
 
-## Licence of opencode
+## Licence of opencode and T3 Code
 
 ```
 MIT License
 
 Copyright (c) 2025 opencode
+Copyright (c) 2026 T3 Tools Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

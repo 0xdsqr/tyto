@@ -14,8 +14,9 @@ pub struct Chat {
     pub id: u64
     /// Empty until something was said or the user named it.
     pub name: str = ""
-    /// The agent's own id for it, or "".
+    /// The id that the agent which answered last has for it, or "", and which agent that was.
     pub thread: str = ""
+    pub thread_agent: engine.Agent = .Codex
     pub choice: engine.Choice = engine.Choice {}
     pub state: engine.ChatState = .Quiet
     /// When something last happened in it, in seconds since 1970.
@@ -23,9 +24,6 @@ pub struct Chat {
     /// When it was settled, which puts it away for now, or 0.
     pub settled: i64 = 0
 }
-
-/// Whether its agent knows it. Then no other can go on with it.
-pub fn Chat.is_started(chat: engine.Chat) -> bool { chat.thread != "" || chat.state != .Quiet }
 
 /// What the agent is doing in a chat.
 @derive(Copy, Eq, Show)
@@ -103,7 +101,7 @@ pub enum Order {
     /// Opens the newest chat with something in it that isn't settled, or a new one if there is none.
     OpenLast
     Rename { chat: u64, name: str }
-    /// Counts from the next message on. A chat that has begun stays with its agent.
+    /// Counts from the next message on. Another agent is told what was said until then.
     Choose { chat: u64, choice: engine.Choice }
     /// Puts a chat away until it is opened again. One in which nothing was said is deleted instead.
     Settle(u64)
@@ -291,7 +289,6 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { pty.P
         }
         .Choose { chat, choice } => {
             let at = e.find(chat) ?? return
-            if choice.agent != e.chats[at].choice.agent && e.chats[at].is_started() { return }
             e.chats[at].choice = choice
             e.save_chat(at)
         }
@@ -322,16 +319,24 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { pty.P
             }
             e.chats[at].state = .Thinking
             e.chats[at].used = seconds()
+            let choice = e.chats[at].choice.clone()
+            let another = e.chats[at].thread_agent != choice.agent
+            if another {
+                e.chats[at].thread = ""
+                e.chats[at].thread_agent = choice.agent
+            }
+            let thread = e.chats[at].thread.clone()
+            let told = if thread == "" { engine.handover(e.messages(chat), text) } else { text.clone() }
             e.save_chat(at)
             e.add(chat, .You, text)
-            let (thread, choice) = (e.chats[at].thread.clone(), e.chats[at].choice.clone())
+            if another && told != text { e.add(chat, .Tyto, "${choice.agent.name()} goes on from here, and was told what was said before.") }
             match choice.agent {
                 .Codex => {
-                    e.codex.say(chat, thread, choice, text)
+                    e.codex.say(chat, thread, choice, told)
                     if unnamed { e.codex.find_name(chat, choice, text) }
                 }
                 .Claude => {
-                    e.claudes.say(chat, thread, choice, text)
+                    e.claudes.say(chat, thread, choice, told)
                     if unnamed { e.claudes.find_name(chat, text) }
                 }
             }
@@ -421,7 +426,7 @@ priv fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.
             e.chats[at].name = first_line(name)
             e.save_chat(at)
         }
-        .Forgot { chat } => if e.find(chat) is .Some(at) { e.add(chat, .Tyto, "${e.chats[at].choice.agent.name()} no longer has this chat, so it doesn't know what was said before.") }
+        .Forgot { chat } => if e.find(chat) is .Some(at) { e.add(chat, .Tyto, "${e.chats[at].thread_agent.name()} no longer has this chat, so it doesn't know what was said before.") }
         .Ended { chat, how } => {
             let at = e.find(chat) ?? return
             e.finish_all(chat)
@@ -453,16 +458,21 @@ priv fn Engine.find_writing(e: engine.Engine, chat: u64, item: str) -> Option<u6
 
 priv fn Engine.open_chat(mut e: engine.Engine, chat: u64) needs { std.sys.Clock, std.sys.Fs } {
     if e.find(chat) is .None { return }
-    let messages = match try e.store.messages(chat) {
-        .Ok(messages) => [engine.Message { zone: zone_at(message.at), ..message.clone() } for message in messages]
+    let messages = [engine.Message { zone: zone_at(message.at), ..message.clone() } for message in e.messages(chat)]
+    for writing in e.writing { if writing.chat == chat { messages.push(writing.message.clone()) } }
+    messages.sort_by_key({ message => message.id })
+    e.news.push(.Opened { chat, messages })
+}
+
+/// What was said in a chat and is finished.
+priv fn Engine.messages(mut e: engine.Engine, chat: u64) -> Vec<engine.Message> needs { std.sys.Fs } {
+    match try e.store.messages(chat) {
+        .Ok(messages) => messages
         .Err(error) => {
             e.news.push(.Unsaved("This chat can't be read: ${error}"))
             []
         }
     }
-    for writing in e.writing { if writing.chat == chat { messages.push(writing.message.clone()) } }
-    messages.sort_by_key({ message => message.id })
-    e.news.push(.Opened { chat, messages })
 }
 
 /// Saves a chat, and tells that it changed.

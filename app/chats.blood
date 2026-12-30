@@ -75,6 +75,7 @@ pub enum ChatMsg {
     Paste(str)
     Pick(bool)
     Picker(tyto.PickerMsg)
+    ChooseAgent(engine.Agent)
     ChooseModel(str)
     ChooseLevel(str)
     Send
@@ -126,18 +127,29 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
             cmds.focus(if picking { tyto.model_search() } else { tyto.message_field() })
         }
         .Picker(change) => chats.picker.update(move change)
+        .ChooseAgent(agent) => {
+            let now = chats.choice(chats.open.id)
+            if now.agent == agent { return }
+            let next = chats.choice_of(agent)
+            chats.picker = tyto.Picker { before: .Some(now), jump: true }
+            chats.choose(next.agent, next.model, next.level)
+            cmds.focus(tyto.model_search())
+        }
         .ChooseModel(id) => {
             let .Some(model) = chats.models.find({ model => model.id == id }) else { return }
             // The level stays, if this model has it. Another agent means something else by the same word.
             let before = chats.choice(chats.open.id)
-            let now = if before.agent == model.agent { before.level } else { "" }
+            let now = if before.agent == model.agent { before.level.clone() } else { "" }
+            if before.agent != model.agent { chats.picker = tyto.Picker { before: .Some(before), jump: true } }
             // The panel stays open to choose that next.
             chats.choose(model.agent, id, if model.levels.any({ level => level.id == now }) { now } else { model.usual.clone() })
+            cmds.focus(tyto.model_search())
         }
         .ChooseLevel(level) => {
             // The panel stays open here too, and shows how far the bar is.
             let now = chats.choice(chats.open.id)
             chats.choose(now.agent, now.model, level)
+            cmds.focus(tyto.model_search())
         }
         .Send => {
             let (chat, text) = (chats.open.id, chats.draft.text())
@@ -203,12 +215,10 @@ pub fn Chats.choice(chats: tyto.Chats, id: u64) -> engine.Choice {
     engine.Choice { level, ..own.clone() }
 }
 
-/// The models that can answer in the open chat. Once it has begun it stays with its agent, as no other knows
-/// what was said.
-pub fn Chats.open_models(chats: tyto.Chats) -> Vec<engine.Model> {
-    let bound = if chats.find(chats.open.id) is .Some(chat) { chat.is_started() } else { false }
-    let agent = chats.agent(chats.open.id)
-    [model.clone() for model in chats.models if !bound || model.agent == agent]
+/// What the open chat would have if an agent were chosen in it: what it has, or had a moment ago, or the usual.
+pub fn Chats.choice_of(chats: tyto.Chats, agent: engine.Agent) -> engine.Choice {
+    let now = chats.choice(chats.open.id)
+    if now.agent == agent { now } else if chats.picker.before is .Some(before) && before.agent == agent { before.clone() } else { engine.Choice { agent } }
 }
 
 priv fn Chats.choose(mut chats: tyto.Chats, agent: engine.Agent, model: str, level: str) {

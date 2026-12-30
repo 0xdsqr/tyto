@@ -103,6 +103,11 @@ pub fn Codex.say(mut c: Codex, chat: u64, thread: str, choice: engine.Choice, te
         c.talks.push(Talk { chat, thread: thread.clone() })
         c.talks.len() - 1
     }
+    // Another agent answered meanwhile, so this goes on in a new thread that is told of it.
+    if c.talks[at].thread != thread {
+        c.talks[at].thread = thread.clone()
+        c.talks[at].link = .Closed
+    }
     c.talks[at].waiting = .Some(text.clone())
     c.talks[at].choice = choice.clone()
     c.talks[at].turn = .Starting { stop: false }

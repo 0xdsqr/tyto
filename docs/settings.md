@@ -30,7 +30,7 @@ You can also write the file yourself. Tyto reads it when it starts, and changes 
 
 ## Favorite models
 
-Point at a model in the panel that chooses one, and click its star. Favorites stand at the top of the panel. In the file they are the ids that Codex and Claude give their models, such as `gpt-6.3-astra` and `opus`. One that they no longer have does nothing.
+Point at a model in the panel that chooses one, and click its star. Favorites stand above the other models of their agent. In the file they are the ids that Codex and Claude give their models, such as `gpt-6.3-astra` and `opus`. One that they no longer have does nothing.
 
 In the panel you can type to find a model, go up and down with the arrow keys, and choose with Return. Left and right change how long it thinks. These keys work only while the panel is open, and can't be changed.
 

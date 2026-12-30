@@ -111,13 +111,13 @@ priv fn Claudes.find(c: engine.Claudes, chat: u64) -> Option<u64> { c.runs.find_
 
 priv fn Claudes.fulfil(mut c: engine.Claudes, place: engine.Place, wish: ClaudeWish, now: u64) needs { std.sys.Process } {
     if wish.job is .Chat(chat) && c.find(chat) is .Some(at) {
-        if c.runs[at].choice == wish.choice {
+        if c.runs[at].choice == wish.choice && c.runs[at].claude.is_in(wish.thread) {
             c.runs[at].claude.say(wish.text)
             c.runs[at].text = wish.text.clone()
             c.runs[at].busy = now
             return
         }
-        // The model and the level are given at the start.
+        // The model, the level and the thread are given at the start.
         c.runs[at].process.end_by(now + engine.LEAVE_NS)
     }
     // Two of them can't have the same thread, so the next one waits until the last one is gone.

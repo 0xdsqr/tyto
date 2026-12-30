@@ -7,7 +7,7 @@ Tyto should be comfortable to look at all day: warm, quiet, and out of the way o
 ```mermaid
 block-beta
   columns 5
-  bar["Titlebar: sidebars, new terminal, new chat, terminals of a chat"]:5
+  bar["Titlebar: sidebars, new chat, terminals of a chat"]:5
   left["Left sidebar<br>chats and terminals,<br>settled, settings"] main["Main area<br>a chat with its terminals,<br>or a terminal"]:3 right["Right sidebar<br>empty for now"]
 ```
 
@@ -49,7 +49,7 @@ All of them are in `app/theme.blood`, and nowhere else.
 | Sidebars, steps and buttons | 13 | Medium, or regular for what matters less |
 | Times and tips | 12 | Regular or medium |
 
-Every symbol is one of Apple's, except OpenAI's mark and the little screen of a terminal. The symbols are 13 points in a square of 20. Checks and chevrons are 10 points, as they look too big otherwise. The squares are why symbols stand in columns.
+Every symbol is one of Apple's, except the marks of OpenAI and Claude and the little screen of a terminal. The symbols are 13 points in a square of 20. Checks and chevrons are 10 points, as they look too big otherwise. The squares are why symbols stand in columns.
 
 ## A chat
 
@@ -74,6 +74,22 @@ flowchart TB
 
 - **A step says what it did in words**, such as "Read note.txt", with a magnifying glass. The whole path shows when it is unfolded.
 
+## The panel to choose a model
+
+```mermaid
+flowchart TB
+  subgraph panel[Opens over the button that names the model]
+    direction TB
+    find["Find a model"] --> who["Codex or Claude"] --> models["the models of that one,<br>favorites first"] --> think["Thinking: Low, Medium, High"]
+  end
+```
+
+- **Every agent is always there**, also in a chat that has begun. Choosing one gives you its usual model, and going back gives you the one you had.
+- **Names, and nothing else.** A check marks the chosen model, and a star shows on favorites and on what you point at.
+- **What is one of a few stands side by side**, in words, with a ground that slides to the chosen one: `app/segments.blood`. Words say more than a bar or a slider.
+- **It keeps its size** whatever you choose or search for, so nothing moves under the pointer.
+- **A search goes through all agents**, and then each line has its agent's mark.
+
 ## A terminal
 
 - **It has no frame.** Its ground is that of the main area, so it is a page and not a box in one.
@@ -91,7 +107,7 @@ flowchart LR
   end
 ```
 
-- **The mark says whose it is:** OpenAI's for Codex, Apple's sparkle for Claude, and a little dark screen for a terminal on its own. Settled ones have it too, but fainter.
+- **The mark says whose it is:** OpenAI's for Codex, Claude's own in its orange, and a little dark screen for a terminal on its own. Settled ones have it too, but fainter.
 - **A terminal is the same little screen everywhere:** in the sidebar, after a chat's name and in tabs. It is dark in both themes, as a screen is. The buttons that make or show terminals have Apple's plain symbol, because they are buttons.
 - **The terminals of a chat have no words.** At most three marks show, only the front one with a prompt, and the tip says what runs or how many there are.
 - **Names get shorter before anything moves.** Marks, terminals and the end of a row keep their place at every width, and when you point at them.

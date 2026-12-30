@@ -69,7 +69,7 @@ sequenceDiagram
 - **The engine runs inside the app**, on the same loop as the window. Each time round it takes what the agents have written so far, and never waits for more. While an agent answers, the loop looks every 30 ms. What a terminal prints wakes it at once.
 - **One Codex for all chats.** It starts with Tyto, through your login shell, so it is the Codex you have in a terminal.
 - **One Claude for each chat**, because that is how `claude` works. It starts with your message and stays for the next one. After five minutes without one it ends, since each takes a few hundred megabytes. The next message starts it again in under a second, and Claude has its own record of the chat to go on with. The same happens when you choose another model, which `claude` is only told at its start. A chat never has two at once.
-- **A chat stays with its agent** once it has begun, as the other one doesn't know what was said. A new chat can have either.
+- **A chat can change its agent at any time.** Each agent only knows its own thread, so the new one starts a thread and gets what was said and done so far together with your next message: the newest 64 KB, without what the other one thought. The chat says so in a line. `libs/engine/handover.blood` writes it, and the way of doing it is T3 Code's. Nothing is sent to an agent before you say something to it.
 - **The agents say which models there are**, and how long each can think. Asking costs nothing. Tyto has no list of its own, and only keeps which ones you gave a star, in the settings. A chat starts with what your settings for that agent say, or with what you chose in the chat before it. Tyto keeps your choice for each chat, and sends it with every message.
 - **What the agent does on the way** shows in the chat, one line each: what it thought, the commands it ran, and the files it read. A line with more to it unfolds. Codex often says only that it thought and not what, and then the line says for how long. Above them stands how long it has been working. Once the answer is there, only that line stays, and a click on it brings the others back.
 - **A chat names itself.** It starts with the first words you said. Tyto asks the same agent for a title too, apart from the chat and with no record of it: Codex with the least thinking the model has, and Claude with Haiku, its smallest model. A name you typed always stays.
@@ -90,7 +90,8 @@ erDiagram
     int id
     text name
     text agent "codex or claude"
-    text thread "the agent's own id for it"
+    text thread "the id it has with the agent that answered last"
+    text thread_agent "which agent that was"
     text model
     text level "how long it thinks"
     int used "when something last happened"

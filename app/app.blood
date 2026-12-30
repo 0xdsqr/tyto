@@ -70,6 +70,7 @@ pub fn App.palette(app: tyto.App) -> tyto.Palette {
             .Light => app.marks.on_light
             .Dark => app.marks.on_dark
         }
+        claude: app.marks.claude
         terminal: app.marks.terminal
         behind: app.marks.behind
         ..theme.palette()

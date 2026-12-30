@@ -1,0 +1,38 @@
+/// What an agent is told when it goes on with a chat that another one began. An agent only knows its own
+/// thread, so the new one gets what was said so far together with your message.
+namespace engine
+
+/// How many bytes of a chat are handed over. The newest are, because they matter most.
+priv const HANDOVER_MAX: u64 = 64_000
+
+/// How many bytes of a command or another step are.
+priv const HANDED_STEP_MAX: u64 = 500
+
+/// Your message, after what was said before it. Without anything before it, this is only the message.
+pub fn handover(before: Vec<engine.Message>, text: str) -> str {
+    let (parts, room): (Vec<str>, u64) = ([], HANDOVER_MAX)
+    let whole = for back in 0..before.len() {
+        let message = before[before.len() - 1 - back]
+        let (who, most) = match message.author {
+            .You => ("User", room)
+            .Agent => ("Assistant", room)
+            .Command => ("Command that was run", HANDED_STEP_MAX)
+            .Step => ("Step that was taken", HANDED_STEP_MAX)
+            // How another agent came to its answer, and what Tyto says to you, are of no use to it.
+            .Thinking | .Tyto => continue
+        }
+        let said = start_of(message.text, std.num.min(most, room))
+        parts.push("${who}: ${said}")
+        room -= std.num.min(said.len(), room)
+        if room == 0 { break false }
+    } else { true }
+    if parts.is_empty() { return text.clone() }
+    parts.reverse()
+    let start = if whole { "" } else { "(What was said before this is left out.)\n\n" }
+    "Another assistant answered in this chat until now, and you go on with it. This is what was said and done so far:\n\n<chat>\n${start}${std.text.join(parts, "\n\n")}\n</chat>\n\nThe user's next message, which is for you:\n\n${text}"
+}
+
+/// As much of a text as fits in `most` bytes, with "…" if that isn't all.
+priv fn start_of(text: str, most: u64) -> str {
+    if text.len() <= most { text.clone() } else { "${text[..std.text.floor_char_boundary(text, most)]}…" }
+}

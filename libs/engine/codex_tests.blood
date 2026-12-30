@@ -132,6 +132,14 @@ test "a kept chat goes on in its thread" {
     assert lines[lines.len() - 1].contains("thread/resume") && lines[lines.len() - 1].contains("\"threadId\":\"t0\"")
 }
 
+test "a chat that another agent answered in meanwhile goes on in a new thread" {
+    let c = in_turn()
+    notify(mut c, "turn/completed", "\"turn\":{\"id\":\"u1\",\"status\":\"completed\"}")
+    c.say(7, "", Choice {}, "again")
+    let lines = written(mut c)
+    assert lines.len() == 1 && lines[0].contains("thread/start")
+}
+
 test "a thread that Codex forgot is started anew" {
     let c = Codex.new("/work")
     reply(mut c, 1, "{}")

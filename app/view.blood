@@ -148,7 +148,6 @@ priv fn titlebar(height: f32, window_buttons_w: f32, left_w: f32, app: tyto.App,
         v.row("chats", ui.Box { w: .Fixed(std.num.max(left_w - window_buttons_w - SIDEBAR_PAD - BUTTON_IN, 92.0)) }) { mut v =>
             tyto.shortcut_button(mut v, .LeftSidebar, "Left sidebar", "sidebar.left", false, .UnderLeft, shortcuts, look)
             v.space()
-            tyto.shortcut_button(mut v, .NewTerminal, "New terminal", "terminal", false, .UnderRight, shortcuts, look)
             tyto.icon_button(mut v, "new", "New chat", "plus", .UnderRight, look, .Chat(.New))
         }
         v.space()

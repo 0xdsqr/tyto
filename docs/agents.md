@@ -109,7 +109,8 @@ Skills belong to the agent. Tyto will list the ones your agent has and pass on t
 - Anthropic doesn't let other apps offer a Claude login, or send requests with your plan's credentials. It does let you sign in to the unmodified `claude` with your plan.
 - So Tyto only starts the `claude` you installed. It doesn't sign you in, read your login, or change the program. If you aren't signed in, the chat says how to do that in a terminal.
 - `claude -p` counts against your plan's limits. Anthropic planned to change that, and paused the change in June 2026.
-- Anthropic's logo and the name "Claude Code" aren't ours to use as a brand. A chat with Claude has one of Apple's symbols, and the plain word Claude.
+- The name "Claude Code" and Anthropic's logo aren't ours to use as a brand, or in a way that looks as if Anthropic made or approved Tyto. Tyto has its own name and owl, and says plainly "Claude" for the agent.
+- Beside that word stands Claude's mark, as in T3 Code. Anthropic's page asks for written permission for any use of its logos beyond plain text, and Tyto has none. If Anthropic objects, the mark is one drawing in `app/marks.blood`.
 - No text says plainly that a window around `claude` is fine. This is the most careful way to do it, not a promise from Anthropic. We read the terms again on 30 December 2026, and nothing had changed.
 
 ### A harness of our own

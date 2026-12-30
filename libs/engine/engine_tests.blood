@@ -327,14 +327,14 @@ test "Claude answers in a process that goes on, until the chat wants another mod
             e.send(.Say { chat: 1, text: text.clone() })
             finish(mut e)
         }
-        // A chat that has begun stays with its agent, but can take another of its models.
+        // Another agent only counts when something is said to it.
         e.send(.Choose { chat: 1, choice: Choice { agent: .Codex } })
         e.send(.Choose { chat: 1, choice: Choice { agent: .Claude, model: "wren" } })
         e.send(.Say { chat: 1, text: "Last" })
         finish(mut e)
         assert messages(mut e, 1) == [(.You, "Hello"), (.Agent, "I am new"), (.You, "More"), (.Agent, "I am new, again"), (.You, "Last"), (.Agent, "I am resumed wren")]
         let kept = try e.store.kept()
-        assert kept is .Ok(all) && timeless(all.chats) == [Chat { id: 1, name: "Saying hello", thread: "s1", choice: Choice { agent: .Claude, model: "wren" } }]
+        assert kept is .Ok(all) && timeless(all.chats) == [Chat { id: 1, name: "Saying hello", thread: "s1", thread_agent: .Claude, choice: Choice { agent: .Claude, model: "wren" } }]
         e.close()
     }
 }
@@ -360,6 +360,7 @@ test "a chat that Claude forgot goes on in a new thread" {
         e.send(.Rename { chat: 1, name: "Mine" })
         e.send(.Choose { chat: 1, choice: Choice { agent: .Claude } })
         e.chats[0].thread = "gone"
+        e.chats[0].thread_agent = .Claude
         e.send(.Say { chat: 1, text: "Hello" })
         finish(mut e)
         assert messages(mut e, 1) == [(.You, "Hello"), (.Tyto, "Claude no longer has this chat, so it doesn't know what was said before."), (.Agent, "I am new")]
@@ -440,6 +441,53 @@ test "a Claude that hasn't begun is stopped by ending it" {
         finish(mut e)
         assert !e.is_busy()
         assert messages(mut e, 1) == [(.You, "Hello"), (.Tyto, "Stopped."), (.You, "Hello"), (.Tyto, "Stopped.")]
+        e.close()
+    }
+}
+
+/// Speaks like both agents. Claude answers with how much it was told: only the message, or the chat before it too.
+priv const BOTH_STAND_IN: str = "#!/bin/sh
+case \"$$*\" in
+*safe-mode*|*persistence*) exit 0;;
+*app-server*)
+  read -r line; echo '{\"id\":1,\"result\":{}}'
+  read -r line; read -r line; echo '{\"id\":2,\"result\":{\"config\":{}}}'
+  read -r line; echo '{\"id\":3,\"result\":{\"data\":[]}}'
+  read -r line; echo '{\"id\":4,\"result\":{\"thread\":{\"id\":\"t1\"}}}'
+  read -r line; echo '{\"id\":5,\"result\":{\"turn\":{\"id\":\"u1\"}}}'
+  echo '{\"method\":\"item/completed\",\"params\":{\"threadId\":\"t1\",\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"text\":\"Two owls\"}}}'
+  echo '{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t1\",\"turn\":{\"id\":\"u1\",\"status\":\"completed\"}}}';;
+*)
+  while read -r line; do
+    how=little; case \"$$line\" in *'Two owls'*) how=all;; esac
+    echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}'
+    echo '{\"type\":\"assistant\",\"message\":{\"id\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"I know '\"$$how\"'\"}]}}'
+    echo '{\"type\":\"result\",\"result\":\"\"}'
+  done;;
+esac
+cat > /dev/null
+"
+
+test "Claude goes on with a chat that Codex began, and is told once what was said" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), BOTH_STAND_IN)?
+        e.send(.New)
+        e.send(.Say { chat: 1, text: "Hello" })
+        for _ in 0..500 { if e.is_answering() { run_for(mut e, 1) } }
+        e.send(.Choose { chat: 1, choice: Choice { agent: .Claude } })
+        for text in ["And now?", "Fine"] {
+            e.send(.Say { chat: 1, text: text.clone() })
+            for _ in 0..500 { if e.is_answering() { run_for(mut e, 1) } }
+        }
+        assert messages(mut e, 1) == [
+            (.You, "Hello"), (.Agent, "Two owls")
+            (.You, "And now?"), (.Tyto, "Claude goes on from here, and was told what was said before."), (.Agent, "I know all")
+            (.You, "Fine"), (.Agent, "I know little")
+        ]
+        let kept = try e.store.kept()
+        assert kept is .Ok(all) && all.chats[0].thread == "s1" && all.chats[0].thread_agent == .Claude
         e.close()
     }
 }
