@@ -115,7 +115,7 @@ flowchart LR
 - **The mark says whose it is:** OpenAI's for Codex, Claude's own in its orange, and a little dark screen for a terminal on its own. Settled ones have it too, but fainter.
 - **A terminal is the same little screen everywhere:** in the sidebar, after a chat's name and in tabs. It is dark in both themes, as a screen is. The buttons that make or show terminals have Apple's plain symbol, because they are buttons.
 - **The terminals of a chat have no words.** At most three marks show, only the front one with a prompt, and the tip says what runs or how many there are.
-- **Subagents show while they work**, after the name: a mark for each agent, with a number from two on. They are gone when they are done.
+- **Subagents show while they work**, as the same stacked cards, with their agent's mark on the front one. Codex's and Claude's have a stack each, of two cards at most when both work. They stand before the terminals with a thin line between, and are gone when they are done. The tip says how many there are. When there is little room for the name, each stack is one card.
 - **Names get shorter before anything moves.** Marks, terminals and the end of a row keep their place at every width, and when you point at them.
 
 ## How a chat in the sidebar changes

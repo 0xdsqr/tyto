@@ -8,11 +8,15 @@ priv const SHELF: ui.Id = LEFT.child("shelf")
 
 priv const ROW_H: f32 = 36.0
 priv const ROW_GAP: f32 = 2.0
-/// The marks of a chat's terminals lie over each other like cards.
+/// The marks of a chat's terminals lie over each other like cards, and so do those of its subagents.
 priv const CARD_STEP: f32 = 5.0
 priv const CARDS_MAX: u64 = 3
-/// The number beside the mark of its subagents.
-priv const COUNT_W: f32 = 9.0
+/// How many there are for each agent when subagents of both work.
+priv const CARDS_SHARED: u64 = 2
+/// Between the cards of the two agents.
+priv const STACK_GAP: f32 = 3.0
+/// The line between subagents and terminals.
+priv const DIVIDER_H: f32 = 14.0
 /// How far the button that they are in reaches out around them.
 priv const CARDS_PAD: f32 = 2.0
 priv const CARDS_H: f32 = 24.0
@@ -21,6 +25,8 @@ priv const SIDE: f32 = 8.0
 priv const END: f32 = 7.0
 /// Between a name and what stands after it.
 priv const NAME_GAP: f32 = 6.0
+/// With less room than this for the name, stacks have one card.
+priv const NAME_MIN: f32 = 56.0
 /// Where words start that have no mark before them: under the side of the marks.
 priv const WORDS_SIDE: f32 = 10.0
 priv const SETTLED_H: f32 = 32.0
@@ -58,7 +64,8 @@ priv fn item_row(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, width
     let pointed = v.hover_within(ROWS.child(item.key())) && !renaming
     let name = app.name_of(item)
     let cards = if item is .Chat(id) { std.num.min(app.terminals.in_chat(id).len(), CARDS_MAX) } else { 0 }
-    let helpers = if item is .Chat(id) && app.chats.find(id) is .Some(chat) { count_helpers(chat.subagents) } else { [] }
+    let working: Vec<engine.Agent> = if item is .Chat(id) && app.chats.find(id) is .Some(chat) { chat.subagents.clone() } else { [] }
+    let helpers = count_helpers(working)
     v.stack(item.key(), ui.Box { h: .Fixed(ROW_H) }) { mut v =>
         if renaming { v.rect("frame", ui.Box { style: v.style(ui.Style { radius: 9.0, bg: .Some(look.main), border_w: 1.0, border: .Some(look.accent) }), h: .Fill }) }
         else {
@@ -79,16 +86,21 @@ priv fn item_row(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, width
             }
             let state = item_state(app.chats, item)
             // What stands after the name would move when the end gets something, so its room is always there then.
-            let after = [taken for taken in [helpers_width(helpers), cards_width(cards)] if taken > 0.0]
-            let end_w = if pointed || state != .Quiet || !after.is_empty() { SMALL_W + NAME_GAP } else { 0.0 }
+            let holds = cards > 0 || !helpers.is_empty()
+            let end_w = if pointed || state != .Quiet || holds { SMALL_W + NAME_GAP } else { 0.0 }
             let room = width - tyto.ICON - NAME_GAP - end_w
-            if item is .Chat(id) && !after.is_empty() {
-                let name_room = room
-                for taken in after { name_room -= taken + NAME_GAP }
+            if item is .Chat(id) && holds {
+                if room - after_width(helpers, cards) < NAME_MIN {
+                    // One card of each stack is enough then, and the tips still say how many there are.
+                    cards = std.num.min(cards, 1)
+                    helpers = [(agent, 1) for (agent, _) in helpers]
+                }
+                let name_room = room - after_width(helpers, cards)
                 let name_w = std.num.min(std.f32.ceil(v.measure_text(name, ui.Font.sized(13.0, ui.FACE_MEDIUM))), name_room)
                 v.row("named", ui.Box { w: .Fixed(name_w), align: .Center }) { mut v => tyto.one_line(mut v, "words", name, 13.0, ui.FACE_MEDIUM, look.text, name_w) }
                 v.row("after", ui.Box { align: .Center, gap: NAME_GAP }) { mut v =>
-                    if !helpers.is_empty() { helper_marks(mut v, helpers, look) }
+                    if !helpers.is_empty() { helper_cards(mut v, helpers, working.len(), look) }
+                    if cards > 0 && !helpers.is_empty() { v.rect("divider", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color { a: 0.35, ..look.quiet }) }), w: .Fixed(1.0), h: .Fixed(DIVIDER_H) }) }
                     if cards > 0 { terminal_cards(mut v, app, id, cards, look) }
                 }
             } else { tyto.one_line(mut v, "words", name, 13.0, ui.FACE_MEDIUM, look.text, room) }
@@ -105,9 +117,31 @@ priv fn item_mark(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, ink:
     }
 }
 
-priv fn cards_width(count: u64) -> f32 { if count == 0 { 0.0 } else { tyto.TERMINAL_MARK + CARD_STEP * (count - 1).to_f32() + 2.0 * CARDS_PAD } }
+/// How much of a row what stands after the name takes, with the gaps before each part.
+priv fn after_width(helpers: Vec<(engine.Agent, u64)>, cards: u64) -> f32 {
+    let width: f32 = if cards > 0 && !helpers.is_empty() { 1.0 + NAME_GAP } else { 0.0 }
+    for part in [helpers_width(helpers), cards_width(cards)] { if part > 0.0 { width += part + NAME_GAP } }
+    width
+}
 
-/// Which agents the subagents of a chat are, and how many of each.
+priv fn cards_width(count: u64) -> f32 { if count == 0 { 0.0 } else { stack_width(count) + 2.0 * CARDS_PAD } }
+
+priv fn stack_width(count: u64) -> f32 { tyto.TERMINAL_MARK + CARD_STEP * (count - 1).to_f32() }
+
+/// Cards that lie over each other from `left` on, and what `front` draws on top.
+priv fn card_stack(mut v: ui.View<tyto.Msg>, key: str, left: f32, count: u64, look: tyto.Palette, front: |mut ui.View<tyto.Msg>| -> ()) {
+    for i in 0..count {
+        // The mark stands in the square of an icon, which is a little larger.
+        let before = left + CARD_STEP * i.to_f32() - (tyto.ICON - tyto.TERMINAL_MARK) / 2.0
+        v.row("${key} ${i}", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            v.spacer("before", .Fixed(before), .Fixed(1.0))
+            if i + 1 == count { front(mut v) } else { tyto.card_behind(mut v, look) }
+        }
+    }
+}
+
+/// Which agents the subagents of a chat are, and how many cards each has.
 priv fn count_helpers(helpers: Vec<engine.Agent>) -> Vec<(engine.Agent, u64)> {
     let counts: Vec<(engine.Agent, u64)> = []
     for agent in helpers {
@@ -117,30 +151,26 @@ priv fn count_helpers(helpers: Vec<engine.Agent>) -> Vec<(engine.Agent, u64)> {
         }
         counts[at].1 += 1
     }
-    counts
+    let most = if counts.len() > 1 { CARDS_SHARED } else { CARDS_MAX }
+    [(agent, std.num.min(count, most)) for (agent, count) in counts]
 }
 
 priv fn helpers_width(counts: Vec<(engine.Agent, u64)>) -> f32 {
-    let width: f32 = 0.0
-    for (_, count) in counts { width += tyto.ICON + if count > 1 { COUNT_W } else { 0.0f32 } }
+    if counts.is_empty() { return 0.0 }
+    let width = 2.0 * CARDS_PAD - STACK_GAP
+    for (_, count) in counts { width += stack_width(count) + STACK_GAP }
     width
 }
 
-/// Whose subagents work in a chat now, with their number from two on. The tip says it in words.
-priv fn helper_marks(mut v: ui.View<tyto.Msg>, counts: Vec<(engine.Agent, u64)>, look: tyto.Palette) {
-    let all: u64 = 0
-    for (_, count) in counts { all += count }
+/// The subagents that work in a chat now, as a stack for each agent. The tip says how many there are.
+priv fn helper_cards(mut v: ui.View<tyto.Msg>, counts: Vec<(engine.Agent, u64)>, all: u64, look: tyto.Palette) {
     let words = if all == 1 { "1 subagent works" } else { "${all} subagents work" }
     v.stack("helpers", ui.Box { w: .Fixed(helpers_width(counts)), h: .Fixed(CARDS_H) }) { mut v =>
         v.describe_label(words)
-        v.row("marks", ui.Box { h: .Fill, align: .Center }) { mut v =>
-            v.decorative()
-            for (agent, count) in counts {
-                v.row(agent.name(), ui.Box { w: .Hug, align: .Center }) { mut v =>
-                    tyto.agent_mark(mut v, agent, look.quiet, look)
-                    if count > 1 { v.text_box("count", "${count}", .Fixed(COUNT_W), .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(look.quiet) })) }
-                }
-            }
+        let left = CARDS_PAD
+        for (agent, count) in counts {
+            card_stack(mut v, agent.name(), left, count, look) { mut v => tyto.agent_card(mut v, agent, look) }
+            left += stack_width(count) + STACK_GAP
         }
         tyto.tip(mut v, words, .UnderLeft, look)
     }
@@ -154,15 +184,7 @@ priv fn terminal_cards(mut v: ui.View<tyto.Msg>, app: tyto.App, chat: u64, count
         v.button_box("button", "", .Fill, .Fill, button, .Item(.ToggleTerminals(chat)))
         let words = app.terminals.summary(chat)
         v.describe_label("Show or hide: ${words}")
-        for i in 0..count {
-            // The mark stands in the square of an icon, which is a little larger.
-            let left = CARDS_PAD + CARD_STEP * i.to_f32() - (tyto.ICON - tyto.TERMINAL_MARK) / 2.0
-            v.row("card ${i}", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                v.decorative()
-                v.spacer("before", .Fixed(left), .Fixed(1.0))
-                if i + 1 == count { tyto.terminal_mark(mut v, tyto.TERMINAL_MARK, look.text, look) } else { tyto.terminal_behind(mut v, look) }
-            }
-        }
+        card_stack(mut v, "card", CARDS_PAD, count, look) { mut v => tyto.terminal_mark(mut v, tyto.TERMINAL_MARK, look.text, look) }
         tyto.tip(mut v, words, .UnderLeft, look)
     }
 }

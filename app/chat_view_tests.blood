@@ -607,11 +607,24 @@ test "subagents at work stand after the name of their chat, before its terminals
     let after = row(1).child("inside").child("after")
     let assert .Some(helpers) = window.scene.rect_of(after.child("helpers"))
     let assert .Some(terminals) = window.scene.rect_of(after.child("terminals"))
-    // A mark for each agent, and how many there are of Claude's.
-    assert helpers.w == 2.0 * ICON + 9.0 && terminals.x == helpers.x + helpers.w + 6.0
+    let assert .Some(line) = window.scene.rect_of(after.child("divider"))
+    // One card for Codex, and two that stand for Claude's three.
+    assert helpers.w == 2.0 * TERMINAL_MARK + 5.0 + 3.0 + 4.0
+    assert line.x == helpers.x + helpers.w + 6.0 && terminals.x == line.x + line.w + 6.0
     // A click on them opens the chat as the rest of the row does.
     window.click(after.child("helpers"))
     assert window.app.chats.orders == [.Open(1)]
+    // In a narrow sidebar each stack is one card, for more of the name.
+    window.app.sidebars.left.width = 196.0
+    window.redraw()
+    assert window.scene.rect_of(after.child("helpers")) is .Some(narrow) && narrow.w == 2.0 * TERMINAL_MARK + 3.0 + 4.0
+    window.app.sidebars.left.width = 248.0
+    // One agent alone has as many cards as terminals have, and no line without them.
+    window.app.chats.all[0].subagents = [.Claude, .Claude, .Claude, .Claude]
+    window.app.terminals.all = []
+    window.redraw()
+    assert window.scene.rect_of(after.child("helpers")) is .Some(alone) && alone.w == TERMINAL_MARK + 2.0 * 5.0 + 4.0
+    assert window.scene.rect_of(after.child("divider")) is .None
 }
 
 priv fn compact_chat(state: engine.ChatState, tokens: i64) -> Window {

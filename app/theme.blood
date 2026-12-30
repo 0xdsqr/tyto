@@ -22,8 +22,10 @@ pub struct Palette {
     pub accent: ui.Color
     /// Over text that is selected.
     pub selected: ui.Color
-    /// Codex's mark in the colour of text, Claude's, the mark of a terminal, and that of one behind it.
+    /// Codex's mark in the colour of text and as it is on a card, Claude's, the mark of a terminal, and an
+    /// empty card.
     pub codex: ui.ImageId = ui.ImageId.none()
+    pub codex_card: ui.ImageId = ui.ImageId.none()
     pub claude: ui.ImageId = ui.ImageId.none()
     pub terminal: ui.ImageId = ui.ImageId.none()
     pub behind: ui.ImageId = ui.ImageId.none()
