@@ -20,13 +20,40 @@
 
 ## Install
 
-On a Mac with Apple silicon, macOS 15 or newer, and [Nix](https://nixos.org/download):
+Tyto needs a Mac with Apple silicon and macOS 15 or newer. You can let your agent do it:
+
+```text
+Install Tyto on this Mac: https://raw.githubusercontent.com/0xdsqr/tyto/main/docs/install.md
+```
+
+**With Nix**, try it or keep it:
 
 ```sh
 nix run github:0xdsqr/tyto
+nix profile install github:0xdsqr/tyto
 ```
 
-The [install guide](docs/install.md) has the other ways, and how to set up Tyto with Home Manager. The rest is in the [docs](docs/README.md).
+**Without Nix**, get the [latest release](https://github.com/0xdsqr/tyto/releases/latest):
+
+```sh
+curl -fL https://github.com/0xdsqr/tyto/releases/latest/download/Tyto-macos-arm64.zip -o /tmp/tyto.zip
+ditto -x -k /tmp/tyto.zip /Applications && open /Applications/Tyto.app
+```
+
+**In your config**, with Home Manager and `inputs.tyto.url = "github:0xdsqr/tyto"`:
+
+```nix
+{
+  imports = [ inputs.tyto.homeModules.default ];
+
+  programs.tyto = {
+    enable = true;
+    settings.appearance.theme = "dark";
+  };
+}
+```
+
+More: [install guide](docs/install.md), [all settings](docs/settings.md), [docs](docs/README.md). Stuck? [Open an issue](https://github.com/0xdsqr/tyto/issues).
 
 ## License
 
