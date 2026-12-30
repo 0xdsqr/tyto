@@ -1,0 +1,55 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  # On main every commit is checked, as a release needs that.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The app, its lint and its tests, on the oldest macOS that it runs on.
+          - system: aarch64-darwin
+            runner: macos-15
+          # What isn't the app yet: the tools, the formatting and the workflows.
+          - system: x86_64-linux
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          # A build of Blood takes 3 GB, and the Mac has 7.
+          extra_nix_config: max-jobs = 1
+      # Keeps what Nix builds between runs, so only what a commit changes is built.
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        with:
+          diagnostic-endpoint: ""
+      - name: Commit messages
+        if: github.event_name == 'pull_request' && matrix.system == 'x86_64-linux'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          GIT_CLIFF__GIT__REQUIRE_CONVENTIONAL: "true"
+          GIT_CLIFF__GIT__FILTER_UNCONVENTIONAL: "false"
+        run: nix shell --inputs-from . nixpkgs#git-cliff --command git-cliff "$BASE..$HEAD" --output /dev/null
+      - name: Every system can be evaluated
+        if: matrix.system == 'x86_64-linux'
+        run: nix flake check --all-systems --no-build
+      - run: nix flake check --print-build-logs
