@@ -126,7 +126,10 @@ stdenv.mkDerivation {
   doInstallCheck = true;
   nativeInstallCheckInputs = [ versionCheckHook ];
 
-  passthru.tests = lib.genAttrs [ "lint" "test" ] check;
+  passthru = {
+    inherit packages;
+    tests = lib.genAttrs [ "lint" "test" ] check;
+  };
 
   meta = {
     description = "Native window for terminals and coding agents";

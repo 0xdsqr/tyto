@@ -35,12 +35,22 @@ jobs:
           fetch-depth: 0
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
-          # A build of Blood takes 3 GB, and the Mac has 7.
-          extra_nix_config: max-jobs = 1
-      # Keeps what Nix builds between runs, so only what a commit changes is built.
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+          # A build with Blood takes 3 GB, and the Mac has 7.
+          extra_nix_config: |
+            max-jobs = 1
+            extra-substituters = file://${{ runner.temp }}/built?trusted=true
+      # What the last run built, so that only what a commit changes is built again. Everything else
+      # comes from Nix's own cache, and on Linux nothing takes long enough.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.system == 'aarch64-darwin'
         with:
-          diagnostic-endpoint: ""
+          path: ${{ runner.temp }}/built
+          key: built-${{ matrix.system }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: built-${{ matrix.system }}-
+      - name: Have a cache, even an empty one
+        run: |
+          mkdir -p "$RUNNER_TEMP/built"
+          echo "StoreDir: /nix/store" > "$RUNNER_TEMP/built/nix-cache-info"
       - name: Commit messages
         if: github.event_name == 'pull_request' && matrix.system == 'x86_64-linux'
         env:
@@ -53,3 +63,9 @@ jobs:
         if: matrix.system == 'x86_64-linux'
         run: nix flake check --all-systems --no-build
       - run: nix flake check --print-build-logs
+      - name: Keep what was built for the next run
+        if: matrix.system == 'aarch64-darwin'
+        run: |
+          rm -rf "$RUNNER_TEMP/built"
+          nix copy --to "file://$RUNNER_TEMP/built?compression=zstd" .#archive .#tyto .#tyto.packages .#tyto.tests.{lint,test}
+          du -sh "$RUNNER_TEMP/built"
