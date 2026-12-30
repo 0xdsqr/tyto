@@ -1,0 +1,4 @@
+namespace engine
+
+/// Tyto's version, which agents are told too. Nix reads it from here, and `nix run .#release` changes it.
+pub const VERSION: str = "0.1.0"

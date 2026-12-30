@@ -11,9 +11,10 @@ blood check                       # types and ownership
 blood lint                        # must have 0 findings
 blood test                        # -k NAME for one
 blood build tyto.main -o result-dev
-nix build                         # the app, linted and tested, in result/Applications
+nix build                         # the app, in result/Applications
 nix flake check                   # everything, before you push
-nix fmt                           # Nix files
+nix fmt                           # Nix files, scripts and workflows
+nix run .#release -- --dry-run    # what the next release would be
 ```
 
 ## Design
@@ -34,7 +35,7 @@ Read `docs/architecture.md` before you add a part, `docs/design.md` before you c
 - `libs/engine/` owns the chats and the shells: it saves the chats in SQLite, runs Codex and Claude, and runs a shell for each terminal (`terminals.blood`, `shell.blood`). The window sends it an `Order` and shows its `News`. It can't draw or wait. `codex.blood` and `claude.blood` only turn bytes into events, so they are tested without the programs. `process.blood` runs a program, and `claudes.blood` decides which chat has which `claude`. What both agents share is in `agent.blood` and `lines.blood`, `handover.blood` tells one what was said to the other, and `asking.blood` is the tool with which one asks the other.
 - `libs/` is for code that has to work without the window, or that more than one package needs. Each package lists the `caps` it uses, and no more. Everything else goes in `app/`.
 - `docs/assets/icon.svg` is the logo. Nix makes the Mac icon from it.
-- `nix/` has the packages, the dev shell, the formatter and the Home Manager module. `flake.nix` only wires them together.
+- `nix/` has the packages, the dev shell, the formatter, the release tool and the Home Manager module. `.github/workflows/` only runs what is there: `docs/releasing.md`. `flake.nix` only wires them together.
 
 ## Rules
 
@@ -47,7 +48,9 @@ Read `docs/architecture.md` before you add a part, `docs/design.md` before you c
 - This repo is public. Keep personal paths, chats and keys out of it.
 - Credit what comes from others in `docs/credits.md`, in the same commit.
 
+- **Commits are the release notes.** Write them as [conventional commits](https://www.conventionalcommits.org), and a `feat` or `fix` for whoever uses Tyto. Never change the version by hand.
+
 ## Updating
 
 - **Blood:** change the version and hashes in `nix/packages/blood.nix` and `toolchain` in `workspace.blood`, then run `blood rewrite --to X.Y.Z` and `blood pkg lock`.
-- **Packages:** after `package.lock` changes, update `outputHash` in `nix/packages/tyto.nix`. The comment there says how.
+- **Packages:** after `package.lock` changes, update `outputHash` in `nix/packages/blood-packages.nix`. The comment there says how.

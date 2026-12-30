@@ -116,7 +116,7 @@ priv fn Codex.initialize(mut c: Codex) {
         w.field_object("clientInfo") { mut w =>
             w.field_str("name", "tyto")
             w.field_str("title", "Tyto")
-            w.field_str("version", "0.1.0")
+            w.field_str("version", VERSION)
         }
         // Tools of the app that Codex is in are new, and only there for those who ask.
         w.field_object("capabilities") { mut w => w.field_bool("experimentalApi", true) }

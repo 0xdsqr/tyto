@@ -54,9 +54,10 @@
 
       homeModules.default = import ./nix/home-manager.nix { inherit self; };
 
-      # Building a package also lints and tests it, so this is everything there is to check.
+      # Everything there is to check. GitHub runs exactly this.
       checks = forAllSystems (
-        { packages, treefmt, ... }: packages // { formatting = treefmt.check self; }
+        { packages, treefmt, ... }:
+        packages // (packages.tyto.tests or { }) // { formatting = treefmt.check self; }
       );
 
       formatter = forAllSystems ({ treefmt, ... }: treefmt.wrapper);

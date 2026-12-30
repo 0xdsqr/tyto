@@ -7,6 +7,9 @@ priv const ANSWER_WAIT_MS: u64 = 30
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, ui.desktop.DesktopSys, tyto.SystemSettings, pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio } {
+        if std.os.args().any({ arg => arg == "--version" }) {
+            return match try std.sys.Stdio.write_out("tyto ${engine.VERSION}\n") { .Ok(_) => 0, .Err(_) => 1 }
+        }
         let disk = tyto.Disk.open()
         let app = disk.app(tyto.system_theme())
         let place = engine.Place {

@@ -255,7 +255,7 @@ priv fn Claude.requested(mut c: engine.Claude, message: std.json.DocNode) {
                 w.field_object("capabilities") { mut w => w.field_object("tools") { _w => {} } }
                 w.field_object("serverInfo") { mut w =>
                     w.field_str("name", "tyto")
-                    w.field_str("version", "0.1.0")
+                    w.field_str("version", VERSION)
                 }
             }
         }

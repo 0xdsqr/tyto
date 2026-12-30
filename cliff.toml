@@ -1,0 +1,36 @@
+# How git-cliff reads the commits: which version comes next, and what the notes of a release say.
+# `nix run .#release` and .github/workflows/release.yml use it.
+
+[changelog]
+body = """
+{% for group, commits in commits | group_by(attribute="group") %}
+## {{ group | striptags | trim }}
+
+{% for commit in commits -%}
+- {% if commit.breaking %}**Breaking:** {% endif %}{{ commit.message | upper_first }} ([{{ commit.id | truncate(length=7, end="") }}](https://github.com/0xdsqr/tyto/commit/{{ commit.id }}))
+{% endfor %}
+{%- endfor %}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+sort_commits = "oldest"
+tag_pattern = "v[0-9]+\\.[0-9]+\\.[0-9]+"
+# Only what someone who uses Tyto notices. The comments put the groups in order.
+commit_parsers = [
+  { message = "^feat", group = "<!-- 0 -->New" },
+  { message = "^fix", group = "<!-- 1 -->Fixed" },
+  { message = "^perf", group = "<!-- 2 -->Faster" },
+  { message = "^revert", group = "<!-- 3 -->Taken back" },
+  { message = ".*", skip = true },
+]
+# A breaking change is always in the notes.
+protect_breaking_commits = true
+
+[bump]
+initial_tag = "v0.1.0"
+features_always_bump_minor = true
+# Until 1.0, a breaking change makes a new minor version. 1.0 comes when we say so.
+breaking_always_bump_major = false

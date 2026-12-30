@@ -202,7 +202,7 @@ priv fn Claude.rpc(mut c: Claude, message: str) -> str {
 test "Claude finds the tool to ask other agents, and gets the answer to its call" {
     let c = claude_in_turn()
     c.tool = "Asks"
-    assert c.rpc("{\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"9\"}}") == "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"mcp_response\":{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"protocolVersion\":\"9\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"tyto\",\"version\":\"0.1.0\"}}}}}}\n"
+    assert c.rpc("{\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"9\"}}") == "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"mcp_response\":{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"protocolVersion\":\"9\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"tyto\",\"version\":\"${VERSION}\"}}}}}}\n"
     assert c.rpc("{\"method\":\"notifications/initialized\"}").contains("\"result\":{}")
     let listed = c.rpc("{\"id\":1,\"method\":\"tools/list\"}")
     assert listed.contains("\"name\":\"ask_agent\",\"description\":\"Asks\"") && listed.contains("\"required\":[\"agent\",\"name\",\"task\"]")

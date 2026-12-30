@@ -2,46 +2,58 @@
 {
   lib,
   stdenv,
-  stdenvNoCC,
+  callPackage,
   blood,
   apple-sdk_15,
-  cacert,
-  gitMinimal,
   libicns,
   librsvg,
   makeWrapper,
   rcodesign,
+  versionCheckHook,
 }:
 let
-  version = "0.1.0";
+  version = import ../version.nix;
+  packages = callPackage ./blood-packages.nix { inherit blood; };
 
-  # The packages in package.lock, fetched ahead because builds have no network. The hash changes
-  # with package.lock: set it to lib.fakeHash, build, and copy the hash that Nix prints.
-  packages = stdenvNoCC.mkDerivation {
-    name = "tyto-packages";
-    src = lib.fileset.toSource {
+  code = lib.fileset.unions [
+    ../../app
+    ../../libs
+    ../../package.lock
+    ../../workspace.blood
+  ];
+  tests = lib.fileset.fileFilter (file: lib.hasSuffix "_tests.blood" file.name) ../..;
+  sourceOf =
+    fileset:
+    lib.fileset.toSource {
       root = ../..;
-      fileset = lib.fileset.unions [
-        ../../workspace.blood
-        ../../package.lock
-        (lib.fileset.fileFilter (file: file.name == "package.blood") ../..)
-      ];
+      inherit fileset;
     };
-    nativeBuildInputs = [
-      blood
-      cacert
-      gitMinimal
-    ];
-    # The git folder is only for fetching again, and is different each time.
-    buildPhase = ''
-      HOME="$TMPDIR" BLOOD_PKG_CACHE="$out" blood pkg fetch
-      rm -rf "$out/git"
-    '';
-    dontInstall = true;
-    dontFixup = true;
-    outputHashMode = "recursive";
-    outputHash = "sha256-5csYWwqyw27YHdY6wIfUHQfrX5KXB/7tNVHB7wdAark=";
-  };
+
+  # Blood only uses packages that belong to whoever is building.
+  configurePhase = ''
+    runHook preConfigure
+    cp -R --no-preserve=mode ${packages} "$TMPDIR/packages"
+    export HOME="$TMPDIR" BLOOD_PKG_CACHE="$TMPDIR/packages"
+    runHook postConfigure
+  '';
+
+  # A check of all the code. Each is a build of its own, so that they run side by side, are cached
+  # apart, and nobody has to wait for them to install Tyto.
+  check =
+    name:
+    stdenv.mkDerivation {
+      name = "tyto-${name}";
+      src = sourceOf (lib.fileset.union code ../../blood-lint.json);
+      nativeBuildInputs = [ blood ];
+      buildInputs = [ apple-sdk_15 ];
+      inherit configurePhase;
+      buildPhase = ''
+        blood --frozen ${name}
+        touch "$out"
+      '';
+      dontInstall = true;
+      dontFixup = true;
+    };
 
   infoPlist = builtins.toFile "Info.plist" (
     lib.generators.toPlist { escape = true; } {
@@ -61,18 +73,14 @@ stdenv.mkDerivation {
   pname = "tyto";
   inherit version;
 
-  src = lib.fileset.toSource {
-    root = ../..;
-    fileset = lib.fileset.unions [
-      ../../app
-      ../../blood-lint.json
+  # Without the tests, so that a change to one doesn't build the app again.
+  src = sourceOf (
+    lib.fileset.unions [
+      (lib.fileset.difference code tests)
       ../../docs/assets/icon.svg
       ../../docs/credits.md
-      ../../libs
-      ../../package.lock
-      ../../workspace.blood
-    ];
-  };
+    ]
+  );
 
   nativeBuildInputs = [
     blood
@@ -83,13 +91,7 @@ stdenv.mkDerivation {
   ];
   buildInputs = [ apple-sdk_15 ];
 
-  # Blood only uses packages that belong to whoever is building.
-  configurePhase = ''
-    runHook preConfigure
-    cp -R --no-preserve=mode ${packages} "$TMPDIR/packages"
-    export HOME="$TMPDIR" BLOOD_PKG_CACHE="$TMPDIR/packages"
-    runHook postConfigure
-  '';
+  inherit configurePhase;
 
   buildPhase = ''
     runHook preBuild
@@ -99,14 +101,6 @@ stdenv.mkDerivation {
     done
     png2icns Tyto.icns icon-*.png
     runHook postBuild
-  '';
-
-  doCheck = true;
-  checkPhase = ''
-    runHook preCheck
-    blood --frozen lint
-    blood --frozen test
-    runHook postCheck
   '';
 
   installPhase = ''
@@ -128,9 +122,16 @@ stdenv.mkDerivation {
     rcodesign sign "$out/Applications/Tyto.app"
   '';
 
+  # Starts the finished app, which only says its version.
+  doInstallCheck = true;
+  nativeInstallCheckInputs = [ versionCheckHook ];
+
+  passthru.tests = lib.genAttrs [ "lint" "test" ] check;
+
   meta = {
     description = "Native window for terminals and coding agents";
     homepage = "https://github.com/0xdsqr/tyto";
+    changelog = "https://github.com/0xdsqr/tyto/releases/tag/v${version}";
     mainProgram = "tyto";
     platforms = [ "aarch64-darwin" ];
   };
