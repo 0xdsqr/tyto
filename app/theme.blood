@@ -29,6 +29,8 @@ pub struct Palette {
     pub claude: ui.ImageId = ui.ImageId.none()
     pub terminal: ui.ImageId = ui.ImageId.none()
     pub behind: ui.ImageId = ui.ImageId.none()
+    /// Tyto's owl as it wakes up.
+    pub owl: [ui.ImageId; 12] = [ui.ImageId.none(); 12]
 }
 
 /// What terminals share with the rest.

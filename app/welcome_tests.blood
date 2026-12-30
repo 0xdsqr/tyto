@@ -1,0 +1,63 @@
+namespace tyto
+
+/// A window with a new chat, and settled chats if `settled` says so.
+priv fn new_chat(settled: u64) -> Window {
+    let window = Window.open(1200.0)
+    window.app.chats.all = [engine.Chat { id: i + 1, name: "Owl ${i + 1}", settled: 5 + i.to_i64() } for i in 0..settled]
+    window.app.chats.all.push(engine.Chat { id: 9 })
+    window.app.chats.open = OpenChat { id: 9 }
+    window.redraw()
+    window
+}
+
+priv fn in_write(name: str) -> ui.Id { ui.key("window").child("panes").child("main").child("chat").child("write").child(name) }
+
+test "with nothing in the sidebar, the last settled chats and a terminal are there to go on with" {
+    let window = new_chat(4)
+    let ways = in_write("ways")
+    assert window.scene.rect_of(ways.child("chat 1")) is .None
+    let assert .Some(first) = window.scene.rect_of(ways.child("chat 4"))
+    let assert .Some(third) = window.scene.rect_of(ways.child("chat 2"))
+    assert first.y < third.y
+    window.click(ways.child("chat 4"))
+    assert window.app.chats.orders == [.Open(4)]
+    window.click(ways.child("terminal"))
+    assert window.app.terminals.orders == [.New { chat: 0 }]
+    // With another chat in the sidebar, that is where to go on.
+    window.app.chats.all[0].settled = 0
+    window.redraw()
+    assert window.scene.rect_of(ways) is .None
+    assert window.scene.rect_of(in_write("owl")) is .Some(_)
+}
+
+test "the owl stands on the box, and all of it fits in every window" {
+    let window = new_chat(3)
+    for height in [260.0f32, 400.0, 600.0, 1200.0] {
+        window.input(.Resize { width: 1200.0, height })
+        window.redraw()
+        let assert .Some(box) = window.scene.rect_of(in_write("composer"))
+        assert box.y + box.h <= height
+        if window.scene.rect_of(in_write("owl")) is .Some(owl) { assert std.f32.abs(owl.y + owl.h - box.y) < 0.01 } else { assert height == 260.0 }
+        let ways = in_write("ways")
+        if window.scene.rect_of(ways) is .Some(below) { assert below.y >= box.y + box.h && below.y + below.h <= height }
+    }
+}
+
+test "the box glides to the bottom with the first message, and the owl goes down behind it" {
+    let window = new_chat(0)
+    window.scene.prefer(.Full)
+    play(mut window, 1)
+    let assert .Some(start) = window.scene.rect_of(in_write("composer"))
+    window.app.chats.open.messages.push(show_message(engine.Message { id: 1, author: .You, text: "Hi" }))
+    window.redraw()
+    let last = start.y
+    for _ in 0..90 {
+        play(mut window, 1)
+        let assert .Some(now) = window.scene.rect_of(in_write("composer"))
+        // It never jumps, nor goes back by more than a rounding.
+        assert now.y >= last - 1.5 && now.y <= last + 60.0
+        last = now.y
+    }
+    assert last > start.y + 100.0 && last < 600.0
+    assert window.scene.rect_of(in_write("owl")) is .None
+}

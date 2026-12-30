@@ -7,13 +7,9 @@ priv const CHAT: ui.Id = ui.key("window").child("panes").child("main").child("ch
 priv const COLUMN_W: f32 = 720.0
 priv const SIDE_PAD: f32 = 40.0
 
-/// How far down an empty chat starts, as a part of its height. It stays there while the box grows.
-priv const WELCOME_TOP: f32 = 0.3
-priv const WELCOME_H: f32 = 34.0
-priv const WELCOME_GAP: f32 = 16.0
-/// Between the parts at the bottom of a chat, and below them.
+/// Over the box of a chat, and below it.
 priv const WRITE_GAP: f32 = 8.0
-priv const WRITE_END: f32 = 16.0
+pub const WRITE_END: f32 = 16.0
 
 priv const RAIL_W: f32 = 28.0
 priv const TICK_GAP: f32 = 12.0
@@ -32,27 +28,28 @@ pub fn conversation(chat: u64) -> ui.Id { CHAT.child("said").child("conversation
 
 pub fn message_row(chat: u64, message: u64) -> ui.Id { conversation(chat).child("middle").child("column").index(message) }
 
-/// `width` and `height` are what the chat has of the main area.
-pub fn chat_page(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, favorites: Vec<str>, width: f32, height: f32, look: tyto.Palette) {
+/// `width` and `height` are what the chat has of the main area. An empty chat has its box further up, and with the
+/// first message that glides to the bottom.
+pub fn chat_page(mut v: ui.View<tyto.Msg>, app: tyto.App, width: f32, height: f32, look: tyto.Palette) {
+    let chats = app.chats
     let open = chats.open
     if open.id == 0 { return }
     let empty = open.messages.is_empty()
     let column_w = std.num.max(std.num.min(COLUMN_W, width - 2.0 * SIDE_PAD), 0.0)
+    let welcome = tyto.Welcome.fit(height)
     v.col("chat", ui.Box { h: .Fill }) { mut v =>
+        let up = v.spring("up ${open.id}", if empty { 1.0 } else { 0.0 }, motion.SETTLE)
         if !empty { said(mut v, chats, column_w, look) }
-        let above = if empty { height * WELCOME_TOP } else { 8.0 }
-        let area = ui.Box { h: if empty { .Fill } else { .Hug }, align: .Center, gap: WRITE_GAP, pad: ui.Insets { left: 0.0, top: above, right: 0.0, bottom: WRITE_END } }
+        let area = ui.Box { h: if empty { .Fill } else { .Hug }, align: .Center, pad: ui.Insets { left: 0.0, top: if empty { welcome.top } else { WRITE_GAP }, right: 0.0, bottom: WRITE_END + if empty { 0.0 } else { welcome.fall * up } } }
         // What the chat has over the buttons of the box.
-        let room = if empty { above + WELCOME_H + WELCOME_GAP + 2.0 * WRITE_GAP + tyto.COMPOSER_TOP } else { height - WRITE_END - tyto.COMPOSER_END }
+        let room = if empty { welcome.box + tyto.COMPOSER_TOP } else { height - WRITE_END - tyto.COMPOSER_END }
         v.col("write", area) { mut v =>
-            if empty {
-                let words = v.style(ui.Style { font: ui.Font { line_height: WELCOME_H, ..ui.Font.sized(26.0, ui.FACE_SEMIBOLD) }, color: .Some(look.text) })
-                v.text_box("welcome", "What are we working on?", .Hug, .Hug, words)
-                v.describe_heading()
-                v.spacer("gap", .Fill, .Fixed(WELCOME_GAP))
-            }
-            if chats.unsaved is .Some(why) { v.text_box("unsaved", why, .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(look.quiet) })) }
-            tyto.composer(mut v, chats, favorites, column_w, room, look)
+            if empty { tyto.question(mut v, look) }
+            if chats.unsaved is .Some(why) { v.text_box("unsaved", why, .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(look.quiet), pad: ui.Insets.xy(0.0, WRITE_GAP / 2.0) })) }
+            if empty { v.spacer("gap", .Fixed(1.0), .Fixed(welcome.box - welcome.top - tyto.QUESTION_H - welcome.owl)) }
+            if welcome.owl * up >= 1.0 { tyto.owl(mut v, welcome.owl * up, !chats.draft.is_blank(), look) }
+            tyto.composer(mut v, chats, app.settings.favorites, column_w, room, look)
+            if empty { tyto.ways(mut v, app, column_w, welcome.fall + WRITE_END, look) }
         }
     }
 }

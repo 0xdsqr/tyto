@@ -115,7 +115,7 @@ priv fn item_row(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, width
 }
 
 /// Says what an item is.
-priv fn item_mark(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, ink: ui.Color, look: tyto.Palette) {
+pub fn item_mark(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, ink: ui.Color, look: tyto.Palette) {
     match item {
         .Chat(id) => tyto.agent_mark(mut v, app.chats.agent(id), ink, look)
         .Terminal(_) => tyto.terminal_mark(mut v, tyto.TERMINAL_MARK, ink, look)

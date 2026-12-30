@@ -67,7 +67,7 @@ priv fn main_area(mut v: ui.View<tyto.Msg>, app: tyto.App, all: f32, width: f32,
     if app.terminals.open != 0 { return tyto.terminal_screen(mut v, app.terminals, app.terminals.open) }
     let below = panel_place(mut v, app, .Below, all, height, v.height())
     let below_h = if below is .Some(place) { place.shown } else { 0.0 }
-    tyto.chat_page(mut v, app.chats, app.settings.favorites, width, height - below_h, look)
+    tyto.chat_page(mut v, app, width, height - below_h, look)
     if below is .Some(place) { tyto.terminal_panel(mut v, app, place, look) }
 }
 

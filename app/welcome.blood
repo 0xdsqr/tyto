@@ -1,0 +1,87 @@
+/// What a chat shows before its first message: a question, and Tyto's owl behind the box to write in. While there
+/// is nothing else in the sidebar, the ways to go on stand below the box.
+namespace tyto
+
+/// How far down it starts, as a part of the height. It stays there while the box grows.
+priv const TOP: f32 = 0.27
+pub const QUESTION_H: f32 = 34.0
+priv const OWL_GAP: f32 = 14.0
+/// Instead of the owl, when there is no room for it.
+priv const SMALL_GAP: f32 = 16.0
+priv const WAYS_GAP: f32 = 14.0
+priv const WAY_H: f32 = 34.0
+priv const WAY_SIDE: f32 = 12.0
+priv const WAY_GAP: f32 = 8.0
+/// How many settled items there are to go on with.
+priv const WAYS_MAX: u64 = 3
+
+/// Where everything of it goes in a chat of some height.
+@derive(Copy)
+pub struct Welcome {
+    /// How much is free over it.
+    pub top: f32
+    /// How much of the owl looks over the box, or 0.
+    pub owl: f32
+    /// Where the box starts.
+    pub box: f32
+    /// How far the box is from there to the bottom of a chat.
+    pub fall: f32
+}
+
+pub fn Welcome.fit(height: f32) -> tyto.Welcome {
+    let box_h = tyto.COMPOSER_TOP + tyto.COMPOSER_END
+    let bare = QUESTION_H + SMALL_GAP + box_h + tyto.WRITE_END
+    let whole = QUESTION_H + OWL_GAP + tyto.OWL_H + box_h + tyto.WRITE_END
+    let owl: f32 = if height >= whole { tyto.OWL_H } else { 0.0 }
+    let top = std.num.clamp(height * TOP, 0.0, std.num.max(height - if owl > 0.0 { whole } else { bare }, 0.0))
+    let box = top + QUESTION_H + if owl > 0.0 { OWL_GAP + owl } else { SMALL_GAP }
+    tyto.Welcome { top, owl, box, fall: std.num.max(height - box - box_h - tyto.WRITE_END, 0.0) }
+}
+
+pub fn question(mut v: ui.View<tyto.Msg>, look: tyto.Palette) {
+    let words = v.style(ui.Style { font: ui.Font { line_height: QUESTION_H, ..ui.Font.sized(26.0, ui.FACE_SEMIBOLD) }, color: .Some(look.text) })
+    v.text_box("welcome", "What are we working on?", .Hug, .Hug, words)
+    v.describe_heading()
+}
+
+/// The owl behind the box, of which `height` can be seen. It is half asleep until something is written, and then it
+/// reads along. Pointing at it wakes it too.
+pub fn owl(mut v: ui.View<tyto.Msg>, height: f32, writing: bool, look: tyto.Palette) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("owl", ui.Box { style: clip, w: .Fixed(tyto.OWL_W), h: .Fixed(height) }) { mut v =>
+        let awake = v.spring("awake", if writing || v.hover_within(v.scope_id()) { 1.0 } else { 0.0 }, motion.SETTLE)
+        v.image("image", ui.Size { w: tyto.OWL_W, h: tyto.OWL_H }, tyto.owl_image(look, awake))
+        v.decorative()
+    }
+}
+
+/// The last items that were settled, and a terminal, for when nothing else is there to go on with.
+pub fn ways(mut v: ui.View<tyto.Msg>, app: tyto.App, width: f32, room: f32, look: tyto.Palette) {
+    let fits = std.num.max((room - WAYS_GAP) / WAY_H, 0.0).to_u64()
+    if !app.active_items().is_empty() || fits == 0 { return }
+    v.col("ways", ui.Box { w: .Fixed(width), pad: ui.Insets { left: 0.0, top: WAYS_GAP, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let settled = app.settled_items()
+        for item in settled[..std.num.min(settled.len(), std.num.min(WAYS_MAX, fits - 1))] {
+            way(mut v, item.key(), app.name_of(item), "", width, look, .Item(.Open(item))) { mut v, ink => tyto.item_mark(mut v, app, item, ink, look) }
+        }
+        let keys = app.settings.shortcuts.keys(.NewTerminal)
+        way(mut v, "terminal", "Open a terminal", if keys == .Off { "" } else { keys.signs() }, width, look, .Terminal(.New)) { mut v, ink => tyto.terminal_mark(mut v, tyto.TERMINAL_MARK, ink, look) }
+    }
+}
+
+/// A line to click, with a mark, a name, and the keys that do the same, or "".
+priv fn way(mut v: ui.View<tyto.Msg>, key: str, name: str, keys: str, width: f32, look: tyto.Palette, move msg: tyto.Msg, mark: |mut ui.View<tyto.Msg>, ui.Color| -> ()) {
+    v.stack(key, ui.Box { h: .Fixed(WAY_H) }) { mut v =>
+        let ink = if v.hover_within(v.scope_id()) { look.text } else { look.quiet }
+        let button = v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(look.hover), pressed_bg: .Some(look.on), focus_for: v.scope_id().child("button") })
+        v.button_box("button", "", .Fill, .Fill, button, move msg)
+        v.describe_label(name)
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: WAY_GAP, pad: ui.Insets.xy(WAY_SIDE, 0.0) }) { mut v =>
+            v.decorative()
+            mark(mut v, ink)
+            let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+            tyto.one_line(mut v, "name", name, 13.0, ui.FACE_MEDIUM, ink, width - 2.0 * WAY_SIDE - tyto.ICON - 2.0 * WAY_GAP - v.measure_text(keys, font))
+            if keys != "" { v.text_box("keys", keys, .Hug, .Hug, v.style(ui.Style { font, color: .Some(ui.Color { a: 0.75, ..look.quiet }) })) }
+        }
+    }
+}

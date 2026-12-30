@@ -12,6 +12,19 @@ priv const CLAUDE_DRAWING: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" view
 priv const SCREEN_DRAWING: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 40 40\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#5a4f4a\"/><stop offset=\"0.3\" stop-color=\"#3a322e\"/><stop offset=\"1\" stop-color=\"#1d1917\"/></linearGradient></defs><rect x=\"1\" y=\"1\" width=\"38\" height=\"38\" rx=\"11\" fill=\"#0f0d0c\"/><rect x=\"2.5\" y=\"2.5\" width=\"35\" height=\"35\" rx=\"9.5\" fill=\"url(#g)\" stroke=\"#7d706a\" stroke-width=\"1.5\"/>"
 priv const PROMPT_DRAWING: str = "<path d=\"M11 13.5 L18 20 L11 26.5\" fill=\"none\" stroke=\"#a5d88a\" stroke-width=\"3.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><rect x=\"22\" y=\"13\" width=\"7.5\" height=\"14\" rx=\"1.8\" fill=\"#f1e9e3\"/>"
 
+/// Tyto's owl as in `docs/assets/icon.svg`, but upright, and cut off below its beak.
+priv const OWL_BODY: str = "<defs><linearGradient id=\"owl\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"200\" x2=\"0\" y2=\"960\"><stop offset=\"0\" stop-color=\"#8e70d4\"/><stop offset=\"1\" stop-color=\"#543c98\"/></linearGradient></defs><path fill=\"url(#owl)\" stroke=\"url(#owl)\" stroke-width=\"40\" stroke-linejoin=\"round\" d=\"M196 196C270 306 384 352 512 352C640 352 754 306 828 196C836 300 838 380 852 450C872 550 884 650 884 780V1200H140V780C140 650 152 550 172 450C186 380 188 300 196 196Z\"/>"
+priv const OWL_BEAK: str = "<path fill=\"#f3b46c\" stroke=\"#f3b46c\" stroke-width=\"12\" stroke-linejoin=\"round\" d=\"M512 640C548 654 546 700 512 738C478 700 476 654 512 640Z\"/>"
+
+/// The size of the owl on the screen, and of the part of the drawing that shows.
+pub const OWL_W: f32 = 76.0
+pub const OWL_H: f32 = 58.0
+priv const OWL_PART: str = "116 170 792 604"
+/// How many pixels its images have for a point, so that it stays sharp when it is zoomed.
+priv const OWL_PIXELS: u64 = 4
+/// How many images there are from half asleep to awake.
+const OWL_STEPS: u64 = 12
+
 /// How wide an agent's mark is, inside the square of an icon.
 priv const MARK: f32 = 16.0
 
@@ -29,7 +42,7 @@ priv const PIXELS: u64 = 64
 priv const QUIET: f32 = 0.68
 
 /// None until there is a window to upload them to.
-@derive(Copy, Eq)
+@derive(Eq)
 pub struct Marks {
     /// Codex's in the colours of text.
     pub on_light: ui.ImageId = ui.ImageId.none()
@@ -38,6 +51,8 @@ pub struct Marks {
     /// The little screen, and one without a prompt for those behind it.
     pub terminal: ui.ImageId = ui.ImageId.none()
     pub behind: ui.ImageId = ui.ImageId.none()
+    /// Tyto's owl as it wakes up.
+    pub owl: [ui.ImageId; 12] = [ui.ImageId.none(); 12]
 }
 
 pub fn Marks.upload(mut marks: tyto.Marks, mut window: ui.Window) needs { ui.WindowHost } {
@@ -47,6 +62,7 @@ pub fn Marks.upload(mut marks: tyto.Marks, mut window: ui.Window) needs { ui.Win
     marks.claude = upload_drawing(mut window, CLAUDE_DRAWING)
     marks.terminal = upload_drawing(mut window, "${SCREEN_DRAWING}${PROMPT_DRAWING}</svg>")
     marks.behind = upload_drawing(mut window, "${SCREEN_DRAWING}</svg>")
+    for i in 0..OWL_STEPS { marks.owl[i] = upload_owl(mut window, i.to_f32() / (OWL_STEPS - 1).to_f32()) }
 }
 
 priv fn codex_drawing(color: str) -> str { "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"4 4 32 32\"><path fill=\"${color}\" d=\"${CODEX_DRAWING}\"/></svg>" }
@@ -55,6 +71,20 @@ priv fn upload_drawing(mut window: ui.Window, drawing: str) -> ui.ImageId needs 
     let .Ok(image) = try svg.render(std.bytes.of_str(drawing), PIXELS, PIXELS) else { return ui.ImageId.none() }
     window.upload_image(image.pixels.view_of(), image.width, image.height)
 }
+
+/// `awake` goes from 0, which is half asleep with the eyes to the side, to 1, which looks down at the box.
+priv fn upload_owl(mut window: ui.Window, awake: f32) -> ui.ImageId needs { ui.WindowHost } {
+    // The lid ends at this height over the middle of an eye.
+    let lid = 4.0 + 104.0 * awake
+    let half = std.f32.sqrt(126.0 * 126.0 - lid * lid)
+    let eye = "<circle r=\"124\" fill=\"#f3ebff\"/><circle cx=\"${30.0 * (1.0 - awake)}\" cy=\"${20.0 + 22.0 * awake}\" r=\"${64.0 + 8.0 * awake}\" fill=\"#1c1333\"/><path fill=\"#432f7d\" d=\"M${-half} ${-lid}A126 126 0 0 1 ${half} ${-lid}Z\"/>"
+    let drawing = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"${OWL_PART}\">${OWL_BODY}<g transform=\"translate(376 590)\">${eye}</g><g transform=\"translate(648 590)\">${eye}</g>${OWL_BEAK}</svg>"
+    let .Ok(image) = try svg.render(std.bytes.of_str(drawing), OWL_W.to_u64() * OWL_PIXELS, OWL_H.to_u64() * OWL_PIXELS) else { return ui.ImageId.none() }
+    window.upload_image(image.pixels.view_of(), image.width, image.height)
+}
+
+/// The owl on its way from half asleep, which is 0, to awake, which is 1.
+pub fn owl_image(look: tyto.Palette, awake: f32) -> ui.ImageId { look.owl[std.f32.round(std.num.clamp(awake, 0.0, 1.0) * (OWL_STEPS - 1).to_f32()).to_u64()] }
 
 /// An agent's mark, in place of an icon.
 pub fn agent_mark(mut v: ui.View<tyto.Msg>, agent: engine.Agent, ink: ui.Color, look: tyto.Palette) {

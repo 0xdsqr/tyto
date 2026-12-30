@@ -13,7 +13,8 @@ block-beta
 
 - **The main area keeps its room.** It never gets narrower than 320 points. The sidebars give way first, the right one before the left.
 - **Text has a measure.** A chat is at most 720 points wide, in the middle, however large the window is.
-- **An empty chat** has its box in the upper part of the window. It moves to the bottom with the first message.
+- **An empty chat** has its box in the upper part of the window, and Tyto's owl looks over it. The owl is half asleep until you write, and then it reads along. With the first message the box glides to the bottom and the owl goes down behind it. In a low window there is only the box.
+- **With nothing in the sidebar**, the last three settled items and a terminal are below that box, to go on with: `app/welcome.blood`.
 - **A sidebar** is 196 to 480 points wide. Its edge can be dragged, and Tyto remembers it.
 - **Settings take the whole window**, with their sections where the chats were.
 - **Terminals of a chat** are below it, to its right, or both, on the same ground with a line between. The one to the right is as high as the main area. The lines can be dragged, and Tyto remembers where they were. Without room at the right, those terminals go below too.
@@ -134,7 +135,7 @@ stateDiagram-v2
   Settled --> Quiet: you open it
 ```
 
-*Working* is a turning ring and *News* a dot, both at the end of the row. Under the pointer the check takes that place. Settling a chat doesn't stop its agent. A new chat has no row until its first message, so with no chats the list is empty.
+*Working* is a turning ring and *News* a dot, both at the end of the row. Under the pointer the check takes that place. Settling a chat doesn't stop its agent. A new chat has no row until its first message, so with no chats the list is empty, and the main area shows how to go on.
 
 ## Rules
 
