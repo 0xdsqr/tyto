@@ -10,8 +10,9 @@ Run these in `nix develop`. Blood finds the workspace from any folder, except th
 blood check                       # types and ownership
 blood lint                        # must have 0 findings
 blood test                        # -k NAME for one
-blood build tyto.main -o result-dev
-nix build                         # the app, in result/Applications
+blood run --dev tyto.main         # Tyto Dev in seconds, without its icon
+nix run .#dev                     # Tyto Dev, which has its own chats and settings
+nix build                         # Tyto itself, in result/Applications
 nix flake check                   # everything, before you push
 nix fmt                           # Nix files, scripts and workflows
 nix run .#release -- --dry-run    # what the next release would be
@@ -25,6 +26,7 @@ Read `docs/architecture.md` before you add a part, `docs/design.md` before you c
 
 - `app/` is the app. `main.blood` runs it, `app.blood` holds its state and what each message does to it, and `view.blood` draws it. Tests sit beside the code in `*_tests.blood`.
 - `app/shortcuts.blood` lists every keyboard shortcut. To add one, add it to `Shortcut` and a line to the table, and it shows up in the settings and the file too, where people can change its keys. A button for it is a `shortcut_button`, which has the keys in its tip. Add it to `docs/settings.md`. Use `cmd`: it is Command on a Mac and Control on Linux. Leave the Mac's Control key to the terminal. `app/keys.blood` says how keys are written, and which ones macOS keeps.
+- `app/edition.blood` says whether this is Tyto or Tyto Dev: `docs/developing.md`. Never start a Tyto that you built with the chats of the one people use.
 - `app/settings.blood` holds the settings. To add one, add a field, a `Setting` with its name in the file, how to read and write it, a control in `settings_view.blood`, and a line in `docs/settings.md`. Every setting works from the app, the file and Nix.
 - `app/state.blood` holds what Tyto remembers by itself, such as the width of a sidebar. That is not a setting.
 - `app/theme.blood` has every colour, for light and dark. Take colours from the `Palette` there, and draw controls with `controls.blood`: the ones in `ui.kit` can't change their colours. Draw every symbol with `icon` or `small_icon` there, so that all have one size and line up.

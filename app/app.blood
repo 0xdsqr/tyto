@@ -160,7 +160,7 @@ priv fn App.choose_keys(mut app: tyto.App, shortcut: tyto.Shortcut, keys: tyto.K
 }
 
 pub fn windows(app: tyto.App, mut shell: ui.app.Shell<ui.app.Main, tyto.Msg>) {
-    shell.window_with(ui.app.MAIN, "Tyto", ui.app.WindowSpec {
+    shell.window_with(ui.app.MAIN, tyto.EDITION.name(), ui.app.WindowSpec {
         kind: .Standard {
             initial_size: ui.Size.new(1200.0, 780.0)
             min: .Some(ui.Size.new(640.0, 400.0))

@@ -33,7 +33,11 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
                     match app.page {
                         .Chats => {
                             tyto.item_list(mut v, app, left_w - 2.0 * SIDEBAR_PAD, look)
-                            v.row("bottom", ui.Box { pad: ui.Insets.xy(BUTTON_IN, 0.0) }) { mut v => tyto.icon_button(mut v, "settings", "Settings", "gearshape", .OverLeft, look, .Show(.Settings(.Appearance))) }
+                            v.row("bottom", ui.Box { align: .Center, pad: ui.Insets.xy(BUTTON_IN, 0.0) }) { mut v =>
+                                tyto.icon_button(mut v, "settings", "Settings", "gearshape", .OverLeft, look, .Show(.Settings(.Appearance)))
+                                v.space()
+                                if tyto.EDITION == .Dev { tyto.words(mut v, "edition", "Dev", 11.0, ui.FACE_MEDIUM, look.quiet) }
+                            }
                         }
                         .Settings(section) => tyto.settings_sections(mut v, section, look)
                     }

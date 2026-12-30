@@ -11,7 +11,7 @@ pub fn state_folder() -> str needs { std.sys.Env } { home_folder("XDG_STATE_HOME
 
 priv fn home_folder(variable: str, usual: str) -> str needs { std.sys.Env } {
     let folder = std.sys.Env.var_non_empty(variable) ?? "${std.sys.Env.var("HOME") ?? ""}/${usual}"
-    "${folder}/tyto"
+    "${folder}/${tyto.EDITION.command()}"
 }
 
 /// Writes the whole file at once, after making its folder. A link stays a link.

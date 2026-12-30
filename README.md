@@ -53,7 +53,7 @@ ditto -x -k /tmp/tyto.zip /Applications && open /Applications/Tyto.app
 }
 ```
 
-More: [install guide](docs/install.md), [all settings](docs/settings.md), [docs](docs/README.md). Stuck? [Open an issue](https://github.com/0xdsqr/tyto/issues).
+More: [install guide](docs/install.md), [all settings](docs/settings.md), [docs](docs/README.md), [work on Tyto](docs/developing.md). Stuck? [Open an issue](https://github.com/0xdsqr/tyto/issues).
 
 ## License
 

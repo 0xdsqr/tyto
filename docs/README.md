@@ -8,6 +8,7 @@
 | [How coding agents work](agents.md) | What other projects do, and why Tyto wraps agents |
 | [Skills](skills.md) | What skills are, who has them, and what Tyto will do with them |
 | [Settings](settings.md) | Every setting, in the app, the file and Nix |
+| [Work on Tyto](developing.md) | How to run your own build beside the Tyto you use |
 | [Checks and releases](releasing.md) | What GitHub checks, how versions work, and how to release one |
 | [Credits](credits.md) | What comes from others |
 

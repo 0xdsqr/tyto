@@ -12,7 +12,7 @@ flowchart LR
 
 ## Checks
 
-`nix flake check` is everything. On a Mac that is the app, its lint, its tests, the download, the release tool, and the formatting of Nix files, scripts and workflows. Each is a build of its own, so they run side by side, and Nix only does again what a change touches. On Linux it is the same without the app, until Tyto runs there.
+`nix flake check` is everything. On a Mac that is the app, its lint, its tests, the download, the release tool, and the formatting of Nix files, scripts and workflows. Tyto Dev is left out, as it is the same code. Each is a build of its own, so they run side by side, and Nix only does again what a change touches. On Linux it is the same without the app, until Tyto runs there.
 
 `.github/workflows/check.yml` runs it on both. On the Mac it keeps what it built for the next run, about 20 MB, so a commit that only changes a page builds nothing. It also checks that all systems can be evaluated, and that the commits of a pull request have [conventional](https://www.conventionalcommits.org) messages.
 

@@ -54,10 +54,14 @@
 
       homeModules.default = import ./nix/home-manager.nix { inherit self; };
 
-      # Everything there is to check. GitHub runs exactly this.
+      # Everything there is to check. GitHub runs exactly this. Tyto Dev is the same code as Tyto.
       checks = forAllSystems (
         { packages, treefmt, ... }:
-        packages // (packages.tyto.tests or { }) // { formatting = treefmt.check self; }
+        removeAttrs packages [ "dev" ]
+        // (packages.tyto.tests or { })
+        // {
+          formatting = treefmt.check self;
+        }
       );
 
       formatter = forAllSystems ({ treefmt, ... }: treefmt.wrapper);

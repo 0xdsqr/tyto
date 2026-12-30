@@ -350,6 +350,8 @@ erDiagram
 | `~/.local/state/tyto/window.toml` | How the window was | The window |
 | `~/.local/state/tyto/chats/tyto.db` | Projects and chats, in a folder only you can open | The engine |
 
+Tyto Dev, which is what you build yourself, has [folders of its own](developing.md).
+
 Tyto never reads or keeps a login. You sign in with the agent's own program.
 
 ## When something stops

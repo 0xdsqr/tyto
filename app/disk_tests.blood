@@ -58,3 +58,10 @@ test "what couldn't be saved is saved with the next change" {
         assert tyto.Disk.open().app(.Dark).settings == app.settings
     }
 }
+
+test "Tyto Dev keeps its files apart" {
+    provide { std.sys.Env.Test } {
+        for path in [tyto.settings_path(), tyto.state_path()] { assert path.contains("/tyto-dev/") }
+        assert tyto.Edition.Main.command() == "tyto"
+    }
+}

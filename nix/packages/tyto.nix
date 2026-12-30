@@ -1,4 +1,5 @@
-# Tyto as a Mac app, which is also the `tyto` command.
+# Tyto as a Mac app, which is also the `tyto` command. With `dev` it is Tyto Dev, which keeps its files
+# apart, so that both can run side by side.
 {
   lib,
   stdenv,
@@ -10,9 +11,13 @@
   makeWrapper,
   rcodesign,
   versionCheckHook,
+  dev ? false,
 }:
 let
   version = import ../version.nix;
+  # As in app/edition.blood.
+  name = if dev then "Tyto Dev" else "Tyto";
+  command = if dev then "tyto-dev" else "tyto";
   packages = callPackage ./blood-packages.nix { inherit blood; };
 
   code = lib.fileset.unions [
@@ -57,10 +62,10 @@ let
 
   infoPlist = builtins.toFile "Info.plist" (
     lib.generators.toPlist { escape = true; } {
-      CFBundleName = "Tyto";
-      CFBundleExecutable = "tyto";
+      CFBundleName = name;
+      CFBundleExecutable = command;
       CFBundleIconFile = "Tyto";
-      CFBundleIdentifier = "dev.dsqr.tyto";
+      CFBundleIdentifier = "dev.dsqr.tyto" + lib.optionalString dev ".dev";
       CFBundlePackageType = "APPL";
       CFBundleShortVersionString = version;
       CFBundleVersion = version;
@@ -70,7 +75,7 @@ let
   );
 in
 stdenv.mkDerivation {
-  pname = "tyto";
+  pname = command;
   inherit version;
 
   # Without the tests, so that a change to one doesn't build the app again.
@@ -92,6 +97,19 @@ stdenv.mkDerivation {
   ];
   buildInputs = [ apple-sdk_15 ];
 
+  postPatch =
+    if dev then
+      # The same owl on a lighter ground, to tell the two apart in the Dock.
+      ''
+        substituteInPlace docs/assets/icon.svg \
+          --replace-fail 'stop-color="#1c1333"' 'stop-color="#f6c98a"' \
+          --replace-fail 'stop-color="#3a2866"' 'stop-color="#d98a4b"'
+      ''
+    else
+      ''
+        substituteInPlace app/edition.blood --replace-fail 'Edition = .Dev' 'Edition = .Main'
+      '';
+
   inherit configurePhase;
 
   buildPhase = ''
@@ -106,22 +124,22 @@ stdenv.mkDerivation {
 
   installPhase = ''
     runHook preInstall
-    contents="$out/Applications/Tyto.app/Contents"
-    install -Dm755 tyto "$contents/MacOS/tyto"
+    contents="$out/Applications/${name}.app/Contents"
+    install -Dm755 tyto "$contents/MacOS/${command}"
     install -Dm644 ${infoPlist} "$contents/Info.plist"
     install -Dm644 Tyto.icns "$contents/Resources/Tyto.icns"
     install -Dm644 -t "$contents/Resources/Licenses/blood" ${blood}/share/licenses/blood/*
     install -Dm644 LICENSE "$contents/Resources/Licenses/LICENSE"
     install -Dm644 docs/credits.md "$contents/Resources/Licenses/credits.md"
     # Not a link: macOS only sees the app around the program when it is run from inside it.
-    makeWrapper "$contents/MacOS/tyto" "$out/bin/tyto"
+    makeWrapper "$contents/MacOS/${command}" "$out/bin/${command}"
     runHook postInstall
   '';
 
   # Signed last, as nothing may change after that.
   dontStrip = true;
   postFixup = ''
-    rcodesign sign "$out/Applications/Tyto.app"
+    rcodesign sign "$out/Applications/${name}.app"
   '';
 
   # Starts the finished app, which only says its version.
@@ -138,7 +156,7 @@ stdenv.mkDerivation {
     homepage = "https://github.com/0xdsqr/tyto";
     changelog = "https://github.com/0xdsqr/tyto/releases/tag/v${version}";
     license = lib.licenses.mit;
-    mainProgram = "tyto";
+    mainProgram = command;
     platforms = [ "aarch64-darwin" ];
   };
 }

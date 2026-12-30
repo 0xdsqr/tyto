@@ -1,0 +1,25 @@
+/// Which Tyto this is. One that you build yourself is Tyto Dev, which has its own chats and settings, so that
+/// trying a change never touches those you use.
+namespace tyto
+
+@derive(Copy, std.Eq)
+pub enum Edition { Main, Dev }
+
+/// `nix/packages/tyto.nix` makes this `.Main` for everybody else.
+pub const EDITION: tyto.Edition = .Dev
+
+/// What the window and the Dock call it.
+pub fn Edition.name(edition: tyto.Edition) -> str {
+    match edition {
+        .Main => "Tyto"
+        .Dev => "Tyto Dev"
+    }
+}
+
+/// The name of its command, and of the folders with its files.
+pub fn Edition.command(edition: tyto.Edition) -> str {
+    match edition {
+        .Main => "tyto"
+        .Dev => "tyto-dev"
+    }
+}
