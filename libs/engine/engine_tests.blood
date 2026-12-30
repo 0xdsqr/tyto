@@ -491,3 +491,30 @@ test "Claude goes on with a chat that Codex began, and is told once what was sai
         e.close()
     }
 }
+
+test "a subagent is kept with what it did and what it ran on, and counts while it works" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\nexit 127\n")?
+        e.send(.New)
+        for (sub, within) in [("s1", ""), ("s2", "s1"), ("s3", "")] { e.hear(.Started { chat: 1, sub: sub.clone(), within: within.clone(), text: sub.clone(), model: "" }) }
+        assert e.chats[0].subagents.len() == 3 && e.chats[0].state == .Running
+        e.hear(.Inside { chat: 1, sub: "s2", author: .Agent, text: "Strix", model: "wren" })
+        // What the agent itself returns to is no news while others work for it.
+        e.hear(.Returned { chat: 1 })
+        assert e.chats[0].state == .Running
+        e.hear(.Finished { chat: 1, sub: "s2", why: "" })
+        e.hear(.Finished { chat: 1, sub: "s1", why: "It broke" })
+        assert e.chats[0].subagents.len() == 1
+        e.hear(.Ended { chat: 1, how: .Stopped })
+        assert e.chats[0].subagents.is_empty()
+        e.hear(.Finished { chat: 1, sub: "s3", why: "" })
+        let kept = e.messages(1)
+        assert [(message.id, message.within, message.text.clone()) for message in kept] == [(1, 0, "s1"), (2, 1, "s2"), (3, 0, "s3"), (4, 2, "Strix"), (5, 1, "It broke"), (6, 0, "Stopped.")]
+        assert kept[1].by.model == "wren" && kept[0].ended > 0 && kept[1].ended > 0
+        // This one never got done.
+        assert kept[2].ended == 0
+        e.close()
+    }
+}

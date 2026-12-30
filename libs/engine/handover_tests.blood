@@ -19,3 +19,10 @@ test "of a long chat only the newest is handed over, and it says so" {
     assert !told.contains("first") && told.contains("User: last") && told.contains("left out")
     assert told.len() < 65_000
 }
+
+test "of a subagent only its name is handed over, as what it found is in the answer" {
+    let asked = Message { id: 2, author: .Subagent, text: "Read the note" }
+    let inside = Message { id: 3, author: .Agent, text: "It is Strix", within: 2 }
+    let told = handover([said(.You, "Hi"), asked, inside, said(.Agent, "Strix.")], "And now?")
+    assert told.contains("Subagent that was asked: Read the note\n\nAssistant: Strix.") && !told.contains("It is")
+}

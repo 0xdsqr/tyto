@@ -20,6 +20,10 @@ priv const TICK_GAP: f32 = 12.0
 /// How much of the rail's height ticks may take when there are many.
 priv const RAIL_FILL: f32 = 0.7
 
+/// Between the parts of a subagent's line, and how strong the name of its model is.
+priv const SUB_GAP: f32 = 8.0
+priv const FAINT: f32 = 0.75
+
 /// The box in which a message is written.
 pub fn message_field() -> ui.Id { CHAT.child("write").child("composer").child("card").child("words").child("message") }
 
@@ -61,11 +65,12 @@ priv fn said(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, column_w: f32, look: t
         v.scroll("conversation ${open.id}", ui.Box { h: .Fill, pad: ui.Insets.xy(SIDE_PAD, 12.0) }) { mut v =>
             v.row("middle", ui.Box { justify: .Center }) { mut v =>
                 v.col("column", ui.Box { w: .Fixed(column_w), h: .Fixed(layout.height) }) { mut v =>
+                    for guide in layout.guides { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: guide.x, y: guide.y, w: 1.0, h: guide.h }, fill: look.line }) }
                     let end: f32 = 0.0
                     for i in 0..layout.rows.len() {
                         let line = layout.rows[i]
                         if line.y > end { v.spacer("gap ${i}", .Fixed(1.0), .Fixed(line.y - end)) }
-                        layout_row(mut v, i, line, layout, open, column_w, letters, look)
+                        layout_row(mut v, i, line, layout, chats, column_w, letters, look)
                         end = line.y + line.h
                     }
                 }
@@ -108,7 +113,8 @@ priv fn selected_by(event: ui.InputEvent, layout: tyto.ChatLayout, open: tyto.Op
     }
 }
 
-priv fn layout_row(mut v: ui.View<tyto.Msg>, at: u64, line: tyto.ChatRow, layout: tyto.ChatLayout, open: tyto.OpenChat, width: f32, letters: tyto.LetterWidths, look: tyto.Palette) {
+priv fn layout_row(mut v: ui.View<tyto.Msg>, at: u64, line: tyto.ChatRow, layout: tyto.ChatLayout, chats: tyto.Chats, width: f32, letters: tyto.LetterWidths, look: tyto.Palette) {
+    let open = chats.open
     let key = "row ${at}"
     let box = ui.Box { h: .Fixed(line.h) }
     match line.kind {
@@ -125,7 +131,7 @@ priv fn layout_row(mut v: ui.View<tyto.Msg>, at: u64, line: tyto.ChatRow, layout
             v.stack(key, box) { mut v =>
                 match kind {
                     .Code => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: text.x - (text.y - line.y) - 3.0, y: 0.0, w: width - text.x + (text.y - line.y) + 3.0, h: line.h }, fill: look.side, radius: 10.0, border_w: 1.0, border_color: look.line }) }
-                    .Quote => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w: 2.0, h: line.h }, fill: look.line, radius: 1.0 }) }
+                    .Quote => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: line.left, y: 0.0, w: 2.0, h: line.h }, fill: look.line, radius: 1.0 }) }
                     .Words | .Heading | .Line => {}
                 }
                 if mark != "" { let _ = v.paint_text(mark, ui.PaintText { at: ui.Rect { x: text.x - 22.0, y: 0.0, w: 22.0, h: text.line_h }, color: look.quiet, font: tyto.TextFace.Plain.font() }) }
@@ -139,12 +145,13 @@ priv fn layout_row(mut v: ui.View<tyto.Msg>, at: u64, line: tyto.ChatRow, layout
             let text = layout.blocks[block]
             v.stack(key, box) { mut v =>
                 paint_text(mut v, text, line.y, open.selection, look.quiet, letters, look)
-                tyto.icon(mut v, "icon", "info.circle", look.quiet)
+                v.row("inside", ui.Box { h: .Fill, pad: from_left(line.left) }) { mut v => tyto.icon(mut v, "icon", "info.circle", look.quiet) }
             }
             v.describe_label(text.text)
         }
         .Work { message, words, running, open: steps } => work(mut v, line.h, message, words, running, steps, look)
-        .Step { message, author, line: words, more, open: all, live } => step(mut v, message, line.h, author, words, more, all, live, width, look)
+        .Step { message, author, line: words, more, open: all, live } => step(mut v, message, line, author, words, more, all, live, width, look)
+        .Subagent { message, by, name, doing, more, open: all, live } => subagent(mut v, message, line, by, name, chats.model_name(by), doing, more, all, live, width, look)
         .Details { block } => {
             let text = layout.blocks[block]
             v.stack("details ${text.message}", box) { mut v => paint_text(mut v, text, line.y, open.selection, look.quiet, letters, look) }
@@ -199,19 +206,46 @@ priv fn fold_button(mut v: ui.View<tyto.Msg>, label: str, message: u64) {
 }
 
 /// Thinking or another step, on one line. With more to it, a click shows all of it. The idea is T3 Code's.
-priv fn step(mut v: ui.View<tyto.Msg>, message: u64, h: f32, author: engine.Author, words: str, more: bool, open: bool, live: bool, width: f32, look: tyto.Palette) {
-    v.stack_ix(message, ui.Box { h: .Fixed(h) }) { mut v =>
+priv fn step(mut v: ui.View<tyto.Msg>, message: u64, line: tyto.ChatRow, author: engine.Author, words: str, more: bool, open: bool, live: bool, width: f32, look: tyto.Palette) {
+    v.stack_ix(message, ui.Box { h: .Fixed(line.h) }) { mut v =>
         let ink = if more && v.hover_within(v.scope_id()) { look.text } else { look.quiet }
         if more { fold_button(mut v, words, message) }
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: tyto.STEP_GAP }) { mut v =>
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: tyto.STEP_GAP, pad: from_left(line.left) }) { mut v =>
             if more { v.decorative() }
             if live { tyto.working(mut v, "ring", look.quiet) }
-            else { tyto.icon(mut v, "icon", match author { .Thinking => "brain", .Command => "terminal", _ => "magnifyingglass" }, ink) }
-            tyto.one_line(mut v, "text", words, 13.0, ui.FACE_REGULAR, ink, width - tyto.ICON - tyto.STEP_GAP - tyto.STEP_END)
+            else { tyto.icon(mut v, "icon", match author { .Thinking => "brain", .Command => "terminal", .Task => "text.bubble", _ => "magnifyingglass" }, ink) }
+            tyto.one_line(mut v, "text", words, 13.0, ui.FACE_REGULAR, ink, width - line.left - tyto.ICON - tyto.STEP_GAP - tyto.STEP_END)
             if more { tyto.small_icon(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, ink) }
         }
     }
 }
+
+/// A subagent on one line: whose it is, its name, what it runs on, and what it does now or how long it took. A
+/// click shows all that it did, further in.
+priv fn subagent(mut v: ui.View<tyto.Msg>, message: u64, line: tyto.ChatRow, by: engine.Choice, name: str, model: str, doing: str, more: bool, open: bool, live: bool, width: f32, look: tyto.Palette) {
+    v.stack_ix(message, ui.Box { h: .Fixed(line.h) }) { mut v =>
+        let ink = if live || more && v.hover_within(v.scope_id()) { look.text } else { look.quiet }
+        if more { fold_button(mut v, "${name}, ${doing}", message) }
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: SUB_GAP, pad: from_left(line.left) }) { mut v =>
+            v.decorative()
+            let (plain, strong) = (ui.Font.sized(13.0, ui.FACE_REGULAR), ui.Font.sized(13.0, ui.FACE_MEDIUM))
+            let faint = v.style(ui.Style { font: plain, color: .Some(ui.Color { a: FAINT, ..look.quiet }) })
+            v.row("who", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: tyto.STEP_GAP }) { mut v =>
+                tyto.agent_mark(mut v, by.agent, ink, look)
+                v.text_box("name", name, .Hug, .Hug, v.style(ui.Style { font: strong, color: .Some(ink) }))
+            }
+            if model != "" { v.text_box("model", model, .Hug, .Hug, faint) }
+            if live { tyto.working(mut v, "ring", look.quiet) }
+            let before = tyto.ICON + tyto.STEP_GAP + v.measure_text(name, strong) + SUB_GAP + if model == "" { 0.0 } else { v.measure_text(model, plain) + SUB_GAP } + if live { tyto.ICON + SUB_GAP } else { 0.0f32 }
+            let room = std.num.max(width - line.left - before - SUB_GAP - tyto.ICON, 0.0)
+            let words_w = std.num.min(std.f32.ceil(v.measure_text(doing, plain)) + 1.0, room)
+            v.row("doing", ui.Box { w: .Fixed(words_w), align: .Center }) { mut v => tyto.one_line(mut v, "words", doing, 13.0, ui.FACE_REGULAR, look.quiet, words_w) }
+            if more { tyto.small_icon(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, ink) }
+        }
+    }
+}
+
+priv fn from_left(left: f32) -> ui.Insets { ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }
 
 /// When a message was said, and the button that copies it. Yours is at the right, as the message is. It
 /// shows while the pointer is on what it belongs to, and always has its room, so that nothing jumps.

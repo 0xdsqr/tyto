@@ -5,11 +5,13 @@
 /// Only bytes go in and out here, so the tests need no Claude. `claudes.blood` runs the programs.
 namespace engine
 
-/// What Claude may use, which is what only looks. It can't ask for more yet.
-priv const LOOKING: str = "Read,Glob,Grep,WebSearch"
+/// What Claude may use, which is what only looks, and subagents, which may use no more than Claude. It can't
+/// ask for more yet.
+priv const LOOKING: str = "Read,Glob,Grep,WebSearch,Agent"
 
-/// Hooks are programs that the user's own Claude Code runs at each step. Those could change files.
-priv const CHAT_SETTINGS: str = "{\"showThinkingSummaries\":true,\"disableAllHooks\":true}"
+/// Hooks are programs that the user's own Claude Code runs at each step. Those could change files. A subagent
+/// in the background would go on when the answer is over, where nobody sees it.
+priv const CHAT_SETTINGS: str = "{\"showThinkingSummaries\":true,\"disableAllHooks\":true,\"env\":{\"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS\":\"1\"}}"
 
 /// The smallest model there is, to name chats.
 priv const NAMER_MODEL: str = "haiku"
@@ -43,8 +45,9 @@ pub struct Claude {
     /// Whether anything was said in this turn, and whether Claude isn't signed in.
     priv said: bool = false
     priv signed_out: bool = false
-    /// How many steps haven't returned.
+    /// How many steps haven't returned, and which of them are subagents.
     priv steps: u64 = 0
+    priv subagents: Vec<str> = []
     priv models: Vec<engine.Model> = []
     /// What the user's own settings for Claude come to, with the full name of the model.
     priv applied: engine.Choice = engine.Choice {}
@@ -78,7 +81,7 @@ pub fn claude_command(job: engine.ClaudeJob, thread: str, choice: engine.Choice)
     match job {
         .Chat(_) => {
             // What isn't allowed here is refused, and never asked.
-            add_words(mut command, ["--include-partial-messages", "--permission-mode", "dontAsk", "--tools", LOOKING, "--allowedTools", LOOKING, "--settings", CHAT_SETTINGS])
+            add_words(mut command, ["--include-partial-messages", "--forward-subagent-text", "--permission-mode", "dontAsk", "--tools", LOOKING, "--allowedTools", LOOKING, "--settings", CHAT_SETTINGS])
             if choice.model != "" { add_words(mut command, ["--model", choice.model.clone()]) }
             if choice.level != "" { add_words(mut command, ["--effort", choice.level.clone()]) }
             if thread != "" { add_words(mut command, ["--resume", thread.clone()]) }
@@ -109,6 +112,7 @@ pub fn Claude.say(mut c: engine.Claude, text: str) {
     c.said = false
     c.signed_out = false
     c.steps = 0
+    c.subagents.clear()
     c.output.push_bytes(json_line() { mut w =>
         w.field_str("type", "user")
         w.field_object("message") { mut w =>
@@ -178,8 +182,12 @@ priv fn Claude.read(mut c: engine.Claude, line: [u8]) {
         if message.get("response") is .Some(response) { c.answered(response) }
         return
     }
-    // What Claude's own helpers do has the id of the step that started them.
-    if text_at(message, "parent_tool_use_id") != "" { return }
+    // What a subagent does has the id of the step that started it.
+    let sub = text_at(message, "parent_tool_use_id")
+    if sub != "" {
+        if message.get("message") is .Some(said) { c.inside(sub, text_at(message, "type"), said) }
+        return
+    }
     match text_at(message, "type") {
         "system" => if text_at(message, "subtype") == "init" { c.began(text_at(message, "session_id")) }
         "stream_event" => if message.get("event") is .Some(event) { c.wrote(event) }
@@ -242,7 +250,7 @@ priv fn Claude.answer_part(mut c: engine.Claude, message: std.json.DocNode) {
         match text_at(block, "type") {
             "tool_use" => {
                 c.steps += 1
-                c.events.push(.Did { chat, author: .Step, text: step_words(text_at(block, "name"), block.get("input")) })
+                if !c.starts(chat, "", block) { c.events.push(.Did { chat, author: .Step, text: step_words(text_at(block, "name"), block.get("input")) }) }
             }
             "text" => if id != c.answer && text_at(message, "model") != ITSELF { c.say_part(chat, id, .Agent, text_at(block, "text")) }
             _ => {}
@@ -255,12 +263,53 @@ priv fn Claude.say_part(mut c: engine.Claude, chat: u64, item: str, author: engi
     c.events.push(.Said { chat, item: item.clone(), author, text: text.trim().clone() })
 }
 
+/// Whether a step starts a subagent. Its id is that of the step.
+priv fn Claude.starts(mut c: engine.Claude, chat: u64, within: str, step: std.json.DocNode) -> bool {
+    if text_at(step, "name") != "Agent" { return false }
+    let (sub, about) = (text_at(step, "id"), step.get("input"))
+    let name = if about is .Some(input) { text_at(input, "description") } else { "" }
+    c.subagents.push(sub.clone())
+    c.events.push(.Started { chat, sub, within: within.clone(), text: if name == "" { "Subagent" } else { name }, model: "" })
+    true
+}
+
+/// A subagent is done when its step returns.
+priv fn Claude.finished(mut c: engine.Claude, chat: u64, step: std.json.DocNode) {
+    let sub = text_at(step, "tool_use_id")
+    // The step of one that was stopped returns too, with words that are meant for Claude.
+    if c.turn == .Stopping || !c.subagents.contains(sub) { return }
+    c.subagents.retain({ other => other != sub })
+    c.events.push(.Finished { chat, sub, why: if flag_at(step, "is_error") { content_text(step) } else { "" } })
+}
+
+/// A whole message of a subagent, or one to it: first what it is to do, and then what its steps gave.
+priv fn Claude.inside(mut c: engine.Claude, sub: str, kind: str, message: std.json.DocNode) {
+    let .Chat(chat) = c.job else { return }
+    let model = text_at(message, "model")
+    each_at(message, "content") { block =>
+        let (author, text): (engine.Author, str) = match text_at(block, "type") {
+            "text" => (if kind == "user" { .Task } else { .Agent }, text_at(block, "text").trim().clone())
+            "thinking" => (.Thinking, text_at(block, "thinking").trim().clone())
+            "tool_use" => (.Step, if c.starts(chat, sub, block) { "" } else { step_words(text_at(block, "name"), block.get("input")) })
+            "tool_result" => {
+                c.finished(chat, block)
+                (.Step, "")
+            }
+            _ => (.Step, "")
+        }
+        if text != "" { c.events.push(.Inside { chat, sub: sub.clone(), author, text, model: if model == ITSELF { "" } else { model.clone() } }) }
+    }
+}
+
 /// What steps gave comes back as a message to the model.
 priv fn Claude.returned(mut c: engine.Claude, message: std.json.DocNode) {
     let .Chat(chat) = c.job else { return }
     if c.steps == 0 { return }
     each_at(message, "content") { block =>
-        if text_at(block, "type") == "tool_result" && c.steps > 0 { c.steps -= 1 }
+        if text_at(block, "type") == "tool_result" && c.steps > 0 {
+            c.steps -= 1
+            c.finished(chat, block)
+        }
     }
     if c.steps == 0 { c.events.push(.Returned { chat }) }
 }

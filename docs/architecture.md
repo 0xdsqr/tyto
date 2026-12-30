@@ -6,7 +6,7 @@ Tyto is one window for terminals and coding agents. It runs the agents you alrea
 
 ## What works today
 
-You can chat with Codex and Claude, choose the model and how long it thinks, keep several chats and rename them, settle the ones that are done, and come back to them after you quit. Opening a settled chat takes it back. You can also open terminals, on their own or beside a chat. [Terminals](#terminals) says how those work.
+You can chat with Codex and Claude, see what the subagents do that they start, choose the model and how long it thinks, keep several chats and rename them, settle the ones that are done, and come back to them after you quit. Opening a settled chat takes it back. You can also open terminals, on their own or beside a chat. [Terminals](#terminals) says how those work.
 
 ```mermaid
 flowchart LR
@@ -72,6 +72,7 @@ sequenceDiagram
 - **A chat can change its agent at any time.** Each agent only knows its own thread, so the new one starts a thread and gets what was said and done so far together with your next message: the newest 64 KB, without what the other one thought. The chat says so in a line. `libs/engine/handover.blood` writes it, and the way of doing it is T3 Code's. Nothing is sent to an agent before you say something to it.
 - **The agents say which models there are**, and how long each can think. Asking costs nothing. Tyto has no list of its own, and only keeps which ones you gave a star, in the settings. A chat starts with what your settings for that agent say, or with what you chose in the chat before it. Tyto keeps your choice for each chat, and sends it with every message.
 - **What the agent does on the way** shows in the chat, one line each: what it thought, the commands it ran, and the files it read. A line with more to it unfolds. Codex often says only that it thought and not what, and then the line says for how long. Above them stands how long it has been working. Once the answer is there, only that line stays, and a click on it brings the others back.
+- **An agent can start others**, which work for it. Each is one line in the chat, and [Subagents](#subagents) says more.
 - **A chat names itself.** It starts with the first words you said. Tyto asks the same agent for a title too, apart from the chat and with no record of it: Codex with the least thinking the model has, and Claude with Haiku, its smallest model. A name you typed always stays.
 - **Copying.** Point at a message of yours or an answer to see its time and a button that copies all of it, an answer as the Markdown that the agent wrote. You can also select text across messages and copy that.
 - **Each chat is quiet, thinking, running a command or writing.** The engine says so with the list of chats. In the sidebar a ring turns while a chat works, and a dot stays until you have looked at what it did.
@@ -100,9 +101,13 @@ erDiagram
   MESSAGE {
     int id
     int chat
-    text author "you, agent, thinking, command, step or tyto"
+    text author "you, agent, thinking, command, step, subagent, task or tyto"
     text text
     int at "when it was finished"
+    int within "the subagent whose this is, or 0"
+    text agent "for a subagent: codex or claude"
+    text model "for a subagent"
+    int ended "for a subagent: when it was done, or 0 if it was stopped"
   }
 ```
 
@@ -119,6 +124,38 @@ flowchart LR
   reader -- "where it is" --> chats
   chats --> orders(["Orders"])
 ```
+
+## Subagents
+
+Codex and Claude can both split their work, and have a *subagent* do a part of it with a context of its own. The two do it very differently. The engine makes the same three events of it: *started*, *inside* and *finished*.
+
+```mermaid
+sequenceDiagram
+  participant W as Window
+  participant E as Engine
+  participant A as The agent
+  participant S as Its subagent
+  A->>S: "Read note.txt"
+  A-->>E: Started: "Read the note"
+  E-->>W: Added: a line in the chat
+  S-->>E: Inside: its task, its steps, its report
+  E-->>W: Added, as a part of that line
+  S-->>A: the report
+  A-->>E: Finished
+  E-->>W: Finished: it took 5s
+  A-->>E: the answer
+```
+
+| | Codex | Claude |
+|---|---|---|
+| **A subagent is** | A thread of its own in the same `codex app-server` | A step called `Agent`, in the same `claude` |
+| **What it does comes** | As news of that thread | As messages with the id of that step |
+| **When the answer is there** | It can go on. So Tyto calls the chat done when the last one is | It is always done, as Tyto tells Claude to wait for them |
+| **Stop** | Codex only stops itself. So Tyto stops each of its subagents too | Stops all of them |
+
+- **A subagent is a message**, and what it did are messages *within* it. So one that starts its own needs nothing more, and neither does the database.
+- **It may do no more than its agent**, which is [only to read](agents.md#what-they-may-do-today).
+- **They count against your plan** like everything else the agent does. The agents decide by themselves when to start one, and you can ask for it.
 
 ## Three parts
 

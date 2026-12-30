@@ -67,12 +67,14 @@ flowchart TB
 
 - **The answer is the loudest thing.** Everything around it is quiet, and has no box.
 - **What the agent did folds away** when the answer is there, into "Worked for 43s". A click brings it back. If it did nothing else, there is no such line.
-- **One ring turns at a time** in a chat, at what is going on now.
+- **One ring turns at a time** in a chat, at what is going on now. Only subagents work side by side, and then each has one.
 - **The time and the copy button show under what you point at**, a message of yours or a whole answer. Their room is always there, so nothing jumps.
 - **What belongs together stands close:** 4 points between steps, 10 between passages, 20 before your next message.
 - **Text can be selected** wherever there is something to read, across messages too.
 
 - **A step says what it did in words**, such as "Read note.txt", with a magnifying glass. The whole path shows when it is unfolded.
+
+- **A subagent is one line among the steps:** its agent's mark, its name, its model, and what it does now or how long it took. A click shows its task, its steps and its report, further in beside a thin line. They have the same looks as in the chat itself.
 
 ## The panel to choose a model
 
@@ -103,13 +105,14 @@ flowchart TB
 flowchart LR
   subgraph row[One line, for a chat and what belongs to it]
     direction LR
-    mark["whose it is"] --- name["its name"] --- cards["its terminals,<br>as stacked marks"] --- state["what it is doing,<br>or the check"]
+    mark["whose it is"] --- name["its name"] --- helpers["subagents<br>at work"] --- cards["its terminals,<br>as stacked marks"] --- state["what it is doing,<br>or the check"]
   end
 ```
 
 - **The mark says whose it is:** OpenAI's for Codex, Claude's own in its orange, and a little dark screen for a terminal on its own. Settled ones have it too, but fainter.
 - **A terminal is the same little screen everywhere:** in the sidebar, after a chat's name and in tabs. It is dark in both themes, as a screen is. The buttons that make or show terminals have Apple's plain symbol, because they are buttons.
 - **The terminals of a chat have no words.** At most three marks show, only the front one with a prompt, and the tip says what runs or how many there are.
+- **Subagents show while they work**, after the name: a mark for each agent, with a number from two on. They are gone when they are done.
 - **Names get shorter before anything moves.** Marks, terminals and the end of a row keep their place at every width, and when you point at them.
 
 ## How a chat in the sidebar changes

@@ -84,6 +84,7 @@ Tyto can't show you a question yet, so agents can only do what needs none:
 | **Reads** | Files, through commands in macOS's sandbox | Files, with its tools `Read`, `Glob` and `Grep` |
 | **Searches the web** | If your Codex settings say so | Yes, but it can't open a page |
 | **Changes files, runs other things** | No | No |
+| **Starts subagents** | Yes, which may do the same as it | Yes, which may do the same as it |
 | **Your `AGENTS.md` or `CLAUDE.md`** | Yes | Yes |
 | **Your skills** | Yes | Not by itself, as its tool for them is off |
 | **Your MCP servers and hooks** | As your Codex settings say | No, as they can do anything |

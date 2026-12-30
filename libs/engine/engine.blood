@@ -23,6 +23,8 @@ pub struct Chat {
     pub used: i64 = 0
     /// When it was settled, which puts it away for now, or 0.
     pub settled: i64 = 0
+    /// Whose the subagents are that work in it now.
+    pub subagents: Vec<engine.Agent> = []
 }
 
 /// What the agent is doing in a chat.
@@ -76,6 +78,11 @@ pub struct Message {
     pub at: i64 = 0
     /// How many seconds the clocks here were ahead of UTC at that time.
     pub zone: i64 = 0
+    /// The message that stands for the subagent whose this is, or 0.
+    pub within: u64 = 0
+    /// For a subagent, what it runs on, and when it was done, or 0. `at` is when it was started.
+    pub by: engine.Choice = engine.Choice {}
+    pub ended: i64 = 0
 }
 
 @derive(Copy, Eq, Show)
@@ -89,6 +96,10 @@ pub enum Author {
     /// Something else that the agent did, such as reading a file, in words. More of it can follow on
     /// other lines.
     Step
+    /// A subagent that the agent started, by its name. What it did has this message as its `within`.
+    Subagent
+    /// What a subagent was told to do.
+    Task
     /// Tyto itself, when something went wrong.
     Tyto
 }
@@ -159,6 +170,7 @@ pub linear struct Engine {
     priv curious: bool = true
     priv chats: Vec<engine.Chat>
     priv writing: Vec<Writing> = []
+    priv subagents: Vec<Working> = []
     /// The chats that an agent is finding a name for, with the start of the message that names them so far.
     priv naming: Vec<(u64, str)> = []
     /// The highest ids so far. One that was deleted isn't used again.
@@ -174,6 +186,13 @@ priv struct Writing {
     message: engine.Message
     /// How much of the text the window has.
     told: u64
+}
+
+/// A subagent at work, by its agent's own id for it.
+priv struct Working {
+    chat: u64
+    sub: str
+    message: engine.Message
 }
 
 /// How many letters of the first message name a chat.
@@ -304,6 +323,7 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { pty.P
             e.claudes.forget(chat)
             e.terminals.close_chat(chat)
             e.writing.retain({ writing => writing.chat != chat })
+            e.subagents.retain({ working => working.chat != chat })
             e.chats.retain({ kept => kept.id != chat })
             let deleted = try e.store.delete_chat(chat)
             e.check(deleted)
@@ -385,7 +405,7 @@ pub fn Engine.run(mut e: engine.Engine) needs { pty.PtySys, std.os.Libc, std.sys
     }
 }
 
-priv fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.sys.Clock, std.sys.Fs } {
+fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.sys.Clock, std.sys.Fs } {
     match event {
         .Models { agent, all, usual } => {
             if agent == .Codex { e.curious = false }
@@ -418,6 +438,38 @@ priv fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.
             e.add(chat, author, text)
         }
         .Returned { chat } => e.now_doing(chat, .Thinking)
+        .Started { chat, sub, within, text, model } => {
+            let at = e.find(chat) ?? return
+            if e.find_subagent(chat, sub) is .Some(_) { return }
+            let message = e.next_message(.Subagent, text)
+            message.by = engine.Choice { agent: e.chats[at].thread_agent, model: model.clone() }
+            if e.find_subagent(chat, within) is .Some(above) { message.within = e.subagents[above].message.id }
+            e.save_message(chat, message)
+            e.news.push(.Added { chat, message: message.clone() })
+            e.subagents.push(Working { chat, sub: sub.clone(), message })
+            e.chats[at].state = .Running
+            e.count_subagents(chat)
+        }
+        .Inside { chat, sub, author, text, model } => {
+            let at = e.find_subagent(chat, sub) ?? return
+            if model != "" && e.subagents[at].message.by.model == "" {
+                e.subagents[at].message.by.model = model.clone()
+                e.tell_subagent(at)
+            }
+            if text == "" { return }
+            let message = e.next_message(author, text)
+            message.within = e.subagents[at].message.id
+            e.save_message(chat, message)
+            e.news.push(.Added { chat, message })
+        }
+        .Finished { chat, sub, why } => {
+            if why != "" { e.hear(.Inside { chat, sub: sub.clone(), author: .Tyto, text: why.clone(), model: "" }) }
+            let at = e.find_subagent(chat, sub) ?? return
+            e.subagents[at].message.ended = seconds()
+            e.tell_subagent(at)
+            e.subagents.retain({ working => working.chat != chat || working.sub != sub })
+            e.count_subagents(chat)
+        }
         .Named { chat, name } => {
             let .Ok((_, first)) = try e.naming.remove(e.naming.find_index({ naming => naming.0 == chat }) ?? return) else { return }
             let at = e.find(chat) ?? return
@@ -430,6 +482,9 @@ priv fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.
         .Ended { chat, how } => {
             let at = e.find(chat) ?? return
             e.finish_all(chat)
+            // One that didn't get done has no end, which says that it was stopped.
+            e.subagents.retain({ working => working.chat != chat })
+            e.chats[at].subagents = []
             match how {
                 .Done => {}
                 .Stopped => e.add(chat, .Tyto, "Stopped.")
@@ -444,9 +499,27 @@ priv fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.
 
 priv fn Engine.find(e: engine.Engine, chat: u64) -> Option<u64> { e.chats.find_index({ other => other.id == chat }) }
 
-/// Tells what the agent does in a chat, if that is new.
-priv fn Engine.now_doing(mut e: engine.Engine, chat: u64, state: engine.ChatState) {
+priv fn Engine.find_subagent(e: engine.Engine, chat: u64, sub: str) -> Option<u64> { e.subagents.find_index({ working => working.chat == chat && working.sub == sub }) }
+
+/// Saves what is known of a subagent now, and tells it.
+priv fn Engine.tell_subagent(mut e: engine.Engine, at: u64) needs { std.sys.Fs } {
+    let (chat, message) = (e.subagents[at].chat, e.subagents[at].message.clone())
+    e.save_message(chat, message)
+    e.news.push(.Finished { chat, message })
+}
+
+/// Tells whose subagents work in a chat now.
+priv fn Engine.count_subagents(mut e: engine.Engine, chat: u64) {
     let at = e.find(chat) ?? return
+    e.chats[at].subagents = [working.message.by.agent for working in e.subagents if working.chat == chat]
+    e.news.push(.Chats(e.chats.clone()))
+}
+
+/// Tells what the agent does in a chat, if that is new.
+priv fn Engine.now_doing(mut e: engine.Engine, chat: u64, wanted: engine.ChatState) {
+    let at = e.find(chat) ?? return
+    // It isn't what the agent thinks about that one waits for while its subagents work.
+    let state: engine.ChatState = if wanted == .Thinking && !e.chats[at].subagents.is_empty() { .Running } else { wanted }
     if e.chats[at].state == state { return }
     e.chats[at].state = state
     e.news.push(.Chats(e.chats.clone()))
@@ -465,7 +538,7 @@ priv fn Engine.open_chat(mut e: engine.Engine, chat: u64) needs { std.sys.Clock,
 }
 
 /// What was said in a chat and is finished.
-priv fn Engine.messages(mut e: engine.Engine, chat: u64) -> Vec<engine.Message> needs { std.sys.Fs } {
+fn Engine.messages(mut e: engine.Engine, chat: u64) -> Vec<engine.Message> needs { std.sys.Fs } {
     match try e.store.messages(chat) {
         .Ok(messages) => messages
         .Err(error) => {
@@ -508,7 +581,7 @@ priv fn Engine.finish_all(mut e: engine.Engine, chat: u64) needs { std.sys.Clock
 }
 
 priv fn Engine.save_message(mut e: engine.Engine, chat: u64, message: engine.Message) needs { std.sys.Fs } {
-    let saved = try e.store.add_message(chat, message)
+    let saved = try e.store.save_message(chat, message)
     e.check(saved)
 }
 

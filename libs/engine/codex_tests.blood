@@ -263,3 +263,67 @@ test "a chat that can't be named keeps the name it has" {
     c.gone("It broke.")
     assert !c.is_naming()
 }
+
+/// Notifies about the thread of a subagent.
+priv fn notify_in(mut c: Codex, thread: str, method: str, params: str) { c.feed("{\"method\":\"${method}\",\"params\":{\"threadId\":\"${thread}\",${params}}}\n") }
+
+/// Codex starts a subagent in `within`, as newer models do.
+priv fn start_in(mut c: Codex, within: str, thread: str, path: str) {
+    notify_in(mut c, within, "item/completed", "\"item\":{\"type\":\"subAgentActivity\",\"kind\":\"started\",\"agentThreadId\":\"${thread}\",\"agentPath\":\"${path}\",\"model\":\"owl\"}")
+    notify_in(mut c, thread, "turn/started", "\"turn\":{\"id\":\"${thread} turn\"}")
+}
+
+priv fn complete_in(mut c: Codex, thread: str, status: str) { notify_in(mut c, thread, "turn/completed", "\"turn\":{\"status\":\"${status}\"}") }
+
+test "a chat waits for the subagents of Codex, which can start their own" {
+    let c = in_turn()
+    start_in(mut c, "t1", "s1", "/root/read_notes")
+    start_in(mut c, "s1", "s2", "/root/read_notes/look")
+    notify_in(mut c, "s2", "item/started", "\"item\":{\"type\":\"commandExecution\",\"command\":\"/bin/zsh -lc 'cat note.txt'\"}")
+    complete_in(mut c, "s2", "failed")
+    complete_in(mut c, "t1", "completed")
+    notify_in(mut c, "s1", "item/completed", "\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"text\":\"Strix\"}")
+    assert happened(mut c) == [
+        .Started { chat: 7, sub: "s1", within: "t1", text: "Read notes", model: "owl" }
+        .Started { chat: 7, sub: "s2", within: "s1", text: "Look", model: "owl" }
+        .Inside { chat: 7, sub: "s2", author: .Command, text: "cat note.txt", model: "" }
+        .Finished { chat: 7, sub: "s2", why: "Codex failed without saying why." }
+        .Inside { chat: 7, sub: "s1", author: .Agent, text: "Strix", model: "" }
+    ]
+    complete_in(mut c, "s1", "completed")
+    assert happened(mut c) == [.Finished { chat: 7, sub: "s1", why: "" }, .Ended { chat: 7, how: .Done }]
+}
+
+test "older models start subagents with a tool, and can ask them again" {
+    let c = in_turn()
+    let call = "\"item\":{\"type\":\"collabAgentToolCall\",\"tool\":\"spawnAgent\",\"receiverThreadIds\":[\"s1\"],\"prompt\":\"Read note.txt\\nand say who\",\"model\":\"owl\"}"
+    notify(mut c, "item/completed", call)
+    notify_in(mut c, "s1", "item/completed", "\"item\":{\"type\":\"userMessage\",\"content\":[{\"type\":\"text\",\"text\":\"Read note.txt\"}]}")
+    complete_in(mut c, "s1", "interrupted")
+    // What a subagent does while it isn't at work is nothing to show.
+    notify_in(mut c, "s1", "item/completed", "\"item\":{\"type\":\"agentMessage\",\"text\":\"late\"}")
+    notify_in(mut c, "s1", "turn/started", "\"turn\":{\"id\":\"again\"}")
+    assert happened(mut c) == [
+        .Started { chat: 7, sub: "s1", within: "t1", text: "Read note.txt", model: "owl" }
+        .Inside { chat: 7, sub: "s1", author: .Task, text: "Read note.txt", model: "" }
+        .Finished { chat: 7, sub: "s1", why: "Stopped." }
+        .Started { chat: 7, sub: "s1", within: "", text: "Read note.txt", model: "owl" }
+    ]
+}
+
+test "stopping a chat stops the subagents of Codex too, even one that only starts then" {
+    let c = in_turn()
+    start_in(mut c, "t1", "s1", "/root/owl")
+    notify(mut c, "item/completed", "\"item\":{\"type\":\"subAgentActivity\",\"kind\":\"started\",\"agentThreadId\":\"s2\",\"agentPath\":\"/root/cat\"}")
+    complete_in(mut c, "t1", "completed")
+    let _ = happened(mut c)
+    c.stop(7)
+    assert happened(mut c) == [.Ended { chat: 7, how: .Stopped }]
+    let first = written(mut c)
+    assert first.len() == 1 && first[0].contains("turn/interrupt") && first[0].contains("\"turnId\":\"s1 turn\"")
+    notify_in(mut c, "s2", "turn/started", "\"turn\":{\"id\":\"late\"}")
+    let second = written(mut c)
+    assert second.len() == 1 && second[0].contains("\"threadId\":\"s2\"") && second[0].contains("\"turnId\":\"late\"")
+    complete_in(mut c, "s1", "interrupted")
+    assert happened(mut c).is_empty()
+}

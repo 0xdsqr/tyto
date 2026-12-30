@@ -66,3 +66,10 @@ fn texts_at(node: std.json.DocNode, key: str) -> Vec<str> {
     each_at(node, key) { item => all.push((item.as_str() ?? "").clone()) }
     all
 }
+
+/// The text of a message, which is one or a list of parts.
+fn content_text(node: std.json.DocNode) -> str {
+    let parts: Vec<str> = []
+    each_at(node, "content") { part => if text_at(part, "type") == "text" { parts.push(text_at(part, "text")) } }
+    if parts.is_empty() { text_at(node, "content") } else { std.text.join(parts, "\n\n") }
+}

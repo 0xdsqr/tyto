@@ -66,6 +66,17 @@ priv struct Talk {
     /// What to say as soon as the thread is open.
     waiting: Option<str> = .None
     choice: engine.Choice = engine.Choice {}
+    subagents: Vec<Subagent> = []
+}
+
+/// An agent that Codex started in a chat, which has a thread of its own. Codex may ask it again later.
+priv struct Subagent {
+    thread: str
+    name: str
+    model: str
+    live: bool = false
+    /// "" until Codex has said it.
+    turn: str = ""
 }
 
 /// Whether this process knows the thread of a chat.
@@ -78,6 +89,8 @@ priv enum Turn {
     /// Codex hasn't said the id yet. `stop` is whether to stop the turn once it does.
     Starting { stop: bool }
     Running(str)
+    /// Codex has answered, but its subagents still work.
+    Waiting
 }
 
 /// For a process that is about to start in `folder`.
@@ -130,7 +143,8 @@ pub fn Codex.stop(mut c: Codex, chat: u64) {
         // Codex wasn't told yet.
         .Starting { .. } if c.talks[at].waiting is .Some(_) => c.end(at, .Stopped)
         .Starting { .. } => c.talks[at].turn = .Starting { stop: true }
-        .Running(turn) => c.interrupt(at, turn.clone())
+        .Running(turn) => c.interrupt(c.talks[at].thread.clone(), turn.clone())
+        .Waiting => c.end(at, .Stopped)
     }
 }
 
@@ -146,6 +160,7 @@ pub fn Codex.gone(mut c: Codex, why: str) {
     c.ready = false
     for at in 0..c.talks.len() {
         c.talks[at].link = .Closed
+        c.talks[at].subagents.clear()
         if c.talks[at].turn != .None { c.end(at, .Failed(why.clone())) }
     }
     c.initialize()
@@ -197,8 +212,7 @@ priv fn Codex.advance(mut c: Codex, at: u64) {
     }
 }
 
-priv fn Codex.interrupt(mut c: Codex, at: u64, turn: str) {
-    let thread = c.talks[at].thread.clone()
+priv fn Codex.interrupt(mut c: Codex, thread: str, turn: str) {
     c.request(.StopTurn, "turn/interrupt") { mut w =>
         w.field_str("threadId", thread)
         w.field_str("turnId", turn)
@@ -269,6 +283,12 @@ priv fn Codex.end(mut c: Codex, at: u64, move how: engine.Ending) {
     if c.talks[at].turn is .Starting { .. } { c.drop_namer(c.talks[at].chat) }
     c.talks[at].turn = .None
     c.talks[at].waiting = .None
+    // Codex lets its subagents go on without it.
+    for i in 0..c.talks[at].subagents.len() {
+        let known = c.talks[at].subagents[i].clone()
+        c.talks[at].subagents[i].live = false
+        if known.live && known.turn != "" { c.interrupt(known.thread, known.turn) }
+    }
     c.events.push(.Ended { chat: c.talks[at].chat, how })
 }
 
@@ -413,13 +433,14 @@ priv fn Codex.tell_models(mut c: Codex) {
 priv fn Codex.started(mut c: Codex, at: u64, turn: str) {
     let .Starting { stop } = c.talks[at].turn else { return }
     c.talks[at].turn = .Running(turn.clone())
-    if stop { c.interrupt(at, turn) }
+    if stop { c.interrupt(c.talks[at].thread.clone(), turn) }
     c.open_namer(c.talks[at].chat)
 }
 
 priv fn Codex.notified(mut c: Codex, method: str, params: std.json.DocNode) {
     let thread = text_at(params, "threadId")
     if c.namers.find({ namer => namer.thread == thread && thread != "" }) is .Some(namer) { return c.named(namer.chat, method, params) }
+    if c.find_subagent(thread) is .Some((at, i)) { return c.inside(at, i, method, params) }
     let at = c.find_thread(params) ?? return
     let chat = c.talks[at].chat
     if c.talks[at].turn == .None { return }
@@ -438,18 +459,103 @@ priv fn Codex.notified(mut c: Codex, method: str, params: std.json.DocNode) {
                 "agentMessage" => c.events.push(.Said { chat, item: text_at(item, "id"), author: .Agent, text: text_at(item, "text") })
                 "reasoning" => c.events.push(.Said { chat, item: text_at(item, "id"), author: .Thinking, text: thought(item) })
                 "commandExecution" => c.events.push(.Returned { chat })
+                "subAgentActivity" | "collabAgentToolCall" => c.meet(at, thread, item)
                 _ => {}
             }
         }
         "turn/completed" => if params.get("turn") is .Some(turn) {
-            c.end(at, match text_at(turn, "status") {
-                "failed" => .Failed(if turn.get("error") is .Some(error) { failure(error) } else { "Codex failed without saying why." })
-                "interrupted" => .Stopped
-                _ => .Done
-            })
+            match text_at(turn, "status") {
+                "failed" => c.end(at, .Failed(why_failed(turn)))
+                "interrupted" => c.end(at, .Stopped)
+                _ => {
+                    c.talks[at].turn = .Waiting
+                    c.end_if_done(at)
+                }
+            }
         }
         _ => {}
     }
+}
+
+/// Which talk a subagent belongs to, and which of its subagents it is.
+priv fn Codex.find_subagent(c: Codex, thread: str) -> Option<(u64, u64)> {
+    for at in 0..c.talks.len() {
+        if c.talks[at].subagents.find_index({ known => known.thread == thread }) is .Some(i) { return .Some((at, i)) }
+    }
+    .None
+}
+
+/// Codex says something about a subagent in the thread `within`. Newer models have an activity for that with
+/// a path such as `/root/read_notes`, and older ones a call of a tool, with what the subagent is to do.
+priv fn Codex.meet(mut c: Codex, at: u64, within: str, item: std.json.DocNode) {
+    let (thread, name, starts) = if text_at(item, "type") == "subAgentActivity" {
+        let path = text_at(item, "agentPath").split("/")
+        (text_at(item, "agentThreadId"), sentence(path[path.len() - 1]), text_at(item, "kind") == "started")
+    } else {
+        let threads = texts_at(item, "receiverThreadIds")
+        if text_at(item, "tool") != "spawnAgent" || threads.is_empty() { return }
+        (threads[0].clone(), first_line(text_at(item, "prompt")), true)
+    }
+    if thread == "" || c.find_subagent(thread) is .Some(_) { return }
+    c.talks[at].subagents.push(Subagent { thread, name: if name == "" { "Subagent" } else { name }, model: text_at(item, "model") })
+    if starts { c.start_subagent(at, c.talks[at].subagents.len() - 1, within) }
+}
+
+priv fn Codex.start_subagent(mut c: Codex, at: u64, i: u64, within: str) {
+    c.talks[at].subagents[i].live = true
+    let known = c.talks[at].subagents[i].clone()
+    c.events.push(.Started { chat: c.talks[at].chat, sub: known.thread, within: within.clone(), text: known.name, model: known.model })
+}
+
+/// Something happened in the thread of a subagent.
+priv fn Codex.inside(mut c: Codex, at: u64, i: u64, method: str, params: std.json.DocNode) {
+    let (chat, sub) = (c.talks[at].chat, c.talks[at].subagents[i].thread.clone())
+    if method == "turn/started" {
+        let turn = if params.get("turn") is .Some(turn) { text_at(turn, "id") } else { "" }
+        // The chat was stopped while Codex was starting it.
+        if c.talks[at].turn == .None { return c.interrupt(sub, turn) }
+        c.talks[at].subagents[i].turn = turn
+        // Codex asked it once more.
+        if !c.talks[at].subagents[i].live { c.start_subagent(at, i, "") }
+        return
+    }
+    if !c.talks[at].subagents[i].live { return }
+    if method == "turn/completed" {
+        c.talks[at].subagents[i].live = false
+        let .Some(turn) = params.get("turn") else { return }
+        c.events.push(.Finished { chat, sub, why: match text_at(turn, "status") {
+            "failed" => why_failed(turn)
+            "interrupted" => "Stopped."
+            _ => ""
+        } })
+        return c.end_if_done(at)
+    }
+    let .Some(item) = params.get("item") else { return }
+    let kind = text_at(item, "type")
+    let (author, text): (engine.Author, str) = match (method, kind) {
+        ("item/started", "commandExecution") => (.Command, bare_command(text_at(item, "command")))
+        ("item/completed", "userMessage") => (.Task, content_text(item))
+        ("item/completed", "agentMessage") => (.Agent, text_at(item, "text"))
+        ("item/completed", "reasoning") => (.Thinking, thought(item))
+        ("item/completed", "subAgentActivity" | "collabAgentToolCall") => return c.meet(at, sub, item)
+        _ => return
+    }
+    c.events.push(.Inside { chat, sub, author, text, model: "" })
+}
+
+/// A chat is at rest when Codex has answered and none of its subagents works.
+priv fn Codex.end_if_done(mut c: Codex, at: u64) {
+    if c.talks[at].turn == .Waiting && !c.talks[at].subagents.any({ known => known.live }) { c.end(at, .Done) }
+}
+
+/// What Codex calls `read_notes`, as people write it.
+priv fn sentence(name: str) -> str {
+    let words = name.replace("_", " ").trim().clone()
+    if words == "" { "" } else { "${words[..1].upper()}${words[1..]}" }
+}
+
+priv fn why_failed(turn: std.json.DocNode) -> str {
+    if turn.get("error") is .Some(error) { failure(error) } else { "Codex failed without saying why." }
 }
 
 /// What Codex says about its thinking. Often that is nothing, and then it is how long it took.

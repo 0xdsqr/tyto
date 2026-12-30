@@ -34,7 +34,9 @@ test "Claude can only look, and is started as the chat wants" {
     assert std.text.join(plain, " ").contains("\"disableAllHooks\":true")
     assert plain.contains("dontAsk") && plain.contains("--strict-mcp-config")
     let tools = plain.find_index({ word => word == "--tools" }) ?? 0
-    assert plain[tools + 1] == "Read,Glob,Grep,WebSearch"
+    assert plain[tools + 1] == "Read,Glob,Grep,WebSearch,Agent"
+    // A subagent works while the answer waits for it, and tells what it writes.
+    assert std.text.join(plain, " ").contains("\"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS\":\"1\"") && plain.contains("--forward-subagent-text")
     assert !plain.contains("--model") && !plain.contains("--effort") && !plain.contains("--resume")
     let chosen = claude_command(.Chat(7), "s1", Choice { agent: .Claude, model: "opus", level: "high" })
     assert std.text.join(chosen, " ").ends_with("--model opus --effort high --resume s1")
@@ -90,17 +92,43 @@ test "steps say what they did, and return together" {
     }
 }
 
-test "what Claude's helpers write isn't taken for its own" {
+/// A message in the subagent `sub`, or in Claude itself.
+priv fn Claude.block(mut c: Claude, kind: str, sub: str, block: str) {
+    c.feed("{\"type\":\"${kind}\",\"parent_tool_use_id\":${if sub == "" { "null" } else { "\"${sub}\"" }},\"message\":{\"id\":\"m\",\"model\":\"wren-1\",\"content\":[${block}]}}\n")
+}
+
+test "what Claude's subagents do is told apart from what it does itself" {
     let c = claude_in_turn()
-    c.feed("{\"type\":\"assistant\",\"parent_tool_use_id\":\"t1\",\"message\":{\"id\":\"m1\",\"content\":[{\"type\":\"text\",\"text\":\"Hm\"}]}}\n")
-    assert c.heard().is_empty()
+    c.block("assistant", "", "{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Agent\",\"input\":{\"description\":\"Read the note\",\"prompt\":\"Read note.txt\"}}")
+    c.block("user", "t1", "{\"type\":\"text\",\"text\":\"Read note.txt\"}")
+    c.block("assistant", "t1", "{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"Read\",\"input\":{\"file_path\":\"/owls/note.txt\"}}")
+    c.block("user", "t1", "{\"type\":\"tool_result\",\"tool_use_id\":\"t2\",\"content\":\"Strix\"}")
+    c.block("assistant", "t1", "{\"type\":\"tool_use\",\"id\":\"t3\",\"name\":\"Agent\",\"input\":{}}")
+    c.block("user", "t1", "{\"type\":\"tool_result\",\"tool_use_id\":\"t3\",\"is_error\":true,\"content\":[{\"type\":\"text\",\"text\":\"Not now\"}]}")
+    c.block("assistant", "t1", "{\"type\":\"text\",\"text\":\"It is Strix.\"}")
+    c.block("user", "", "{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"It is Strix.\"}")
+    assert c.heard() == [
+        .Started { chat: 7, sub: "t1", within: "", text: "Read the note", model: "" }
+        .Inside { chat: 7, sub: "t1", author: .Task, text: "Read note.txt", model: "wren-1" }
+        .Inside { chat: 7, sub: "t1", author: .Step, text: "Read note.txt\n/owls/note.txt", model: "wren-1" }
+        .Started { chat: 7, sub: "t3", within: "t1", text: "Subagent", model: "" }
+        .Finished { chat: 7, sub: "t3", why: "Not now" }
+        .Inside { chat: 7, sub: "t1", author: .Agent, text: "It is Strix.", model: "wren-1" }
+        .Finished { chat: 7, sub: "t1", why: "" }
+        .Returned { chat: 7 }
+    ]
 }
 
 test "stopping asks Claude once, and then takes its process" {
     let c = claude_in_turn()
+    c.block("assistant", "", "{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Agent\",\"input\":{}}")
+    let _ = c.heard()
     assert c.stop()
     assert c.told().contains("\"subtype\":\"interrupt\"")
     assert !c.stop()
+    // Its subagent didn't get done.
+    c.block("user", "", "{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"is_error\":true,\"content\":\"The user doesn't want this\"}")
+    assert c.heard() == [.Returned { chat: 7 }]
     c.feed("{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"errors\":[\"aborted\"]}\n")
     assert c.heard() == [.Ended { chat: 7, how: .Stopped }]
     // One that hasn't begun can't be asked.

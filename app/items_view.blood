@@ -11,6 +11,8 @@ priv const ROW_GAP: f32 = 2.0
 /// The marks of a chat's terminals lie over each other like cards.
 priv const CARD_STEP: f32 = 5.0
 priv const CARDS_MAX: u64 = 3
+/// The number beside the mark of its subagents.
+priv const COUNT_W: f32 = 9.0
 /// How far the button that they are in reaches out around them.
 priv const CARDS_PAD: f32 = 2.0
 priv const CARDS_H: f32 = 24.0
@@ -49,12 +51,14 @@ pub fn item_list(mut v: ui.View<tyto.Msg>, app: tyto.App, width: f32, look: tyto
 }
 
 /// A click opens the item, and a second one right after renames it. At its end is what the agent is up to, or
-/// the check that settles it when it is pointed at. The terminals of a chat stand right after its name.
+/// the check that settles it when it is pointed at. What a chat has open stands right after its name: the
+/// subagents that work in it, and its terminals.
 priv fn item_row(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, width: f32, look: tyto.Palette) {
     let renaming = app.items.renaming == .Some(item)
     let pointed = v.hover_within(ROWS.child(item.key())) && !renaming
     let name = app.name_of(item)
     let cards = if item is .Chat(id) { std.num.min(app.terminals.in_chat(id).len(), CARDS_MAX) } else { 0 }
+    let helpers = if item is .Chat(id) && app.chats.find(id) is .Some(chat) { count_helpers(chat.subagents) } else { [] }
     v.stack(item.key(), ui.Box { h: .Fixed(ROW_H) }) { mut v =>
         if renaming { v.rect("frame", ui.Box { style: v.style(ui.Style { radius: 9.0, bg: .Some(look.main), border_w: 1.0, border: .Some(look.accent) }), h: .Fill }) }
         else {
@@ -74,14 +78,19 @@ priv fn item_row(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, width
                 return
             }
             let state = item_state(app.chats, item)
-            // Terminals would move when the end gets something, so with them its room is always there.
-            let end_w = if pointed || state != .Quiet || cards > 0 { SMALL_W + NAME_GAP } else { 0.0 }
+            // What stands after the name would move when the end gets something, so its room is always there then.
+            let after = [taken for taken in [helpers_width(helpers), cards_width(cards)] if taken > 0.0]
+            let end_w = if pointed || state != .Quiet || !after.is_empty() { SMALL_W + NAME_GAP } else { 0.0 }
             let room = width - tyto.ICON - NAME_GAP - end_w
-            if item is .Chat(id) && cards > 0 {
-                let name_room = room - cards_width(cards) - NAME_GAP
+            if item is .Chat(id) && !after.is_empty() {
+                let name_room = room
+                for taken in after { name_room -= taken + NAME_GAP }
                 let name_w = std.num.min(std.f32.ceil(v.measure_text(name, ui.Font.sized(13.0, ui.FACE_MEDIUM))), name_room)
                 v.row("named", ui.Box { w: .Fixed(name_w), align: .Center }) { mut v => tyto.one_line(mut v, "words", name, 13.0, ui.FACE_MEDIUM, look.text, name_w) }
-                v.row("after", ui.Box { align: .Center }) { mut v => terminal_cards(mut v, app, id, cards, look) }
+                v.row("after", ui.Box { align: .Center, gap: NAME_GAP }) { mut v =>
+                    if !helpers.is_empty() { helper_marks(mut v, helpers, look) }
+                    if cards > 0 { terminal_cards(mut v, app, id, cards, look) }
+                }
             } else { tyto.one_line(mut v, "words", name, 13.0, ui.FACE_MEDIUM, look.text, room) }
             if pointed { settle_button(mut v, item, look) } else { state_mark(mut v, state, look) }
         }
@@ -96,7 +105,46 @@ priv fn item_mark(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, ink:
     }
 }
 
-priv fn cards_width(count: u64) -> f32 { tyto.TERMINAL_MARK + CARD_STEP * (count - 1).to_f32() + 2.0 * CARDS_PAD }
+priv fn cards_width(count: u64) -> f32 { if count == 0 { 0.0 } else { tyto.TERMINAL_MARK + CARD_STEP * (count - 1).to_f32() + 2.0 * CARDS_PAD } }
+
+/// Which agents the subagents of a chat are, and how many of each.
+priv fn count_helpers(helpers: Vec<engine.Agent>) -> Vec<(engine.Agent, u64)> {
+    let counts: Vec<(engine.Agent, u64)> = []
+    for agent in helpers {
+        let at = counts.find_index({ counted => counted.0 == agent }) ?? {
+            counts.push((agent, 0))
+            counts.len() - 1
+        }
+        counts[at].1 += 1
+    }
+    counts
+}
+
+priv fn helpers_width(counts: Vec<(engine.Agent, u64)>) -> f32 {
+    let width: f32 = 0.0
+    for (_, count) in counts { width += tyto.ICON + if count > 1 { COUNT_W } else { 0.0f32 } }
+    width
+}
+
+/// Whose subagents work in a chat now, with their number from two on. The tip says it in words.
+priv fn helper_marks(mut v: ui.View<tyto.Msg>, counts: Vec<(engine.Agent, u64)>, look: tyto.Palette) {
+    let all: u64 = 0
+    for (_, count) in counts { all += count }
+    let words = if all == 1 { "1 subagent works" } else { "${all} subagents work" }
+    v.stack("helpers", ui.Box { w: .Fixed(helpers_width(counts)), h: .Fixed(CARDS_H) }) { mut v =>
+        v.describe_label(words)
+        v.row("marks", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            for (agent, count) in counts {
+                v.row(agent.name(), ui.Box { w: .Hug, align: .Center }) { mut v =>
+                    tyto.agent_mark(mut v, agent, look.quiet, look)
+                    if count > 1 { v.text_box("count", "${count}", .Fixed(COUNT_W), .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(look.quiet) })) }
+                }
+            }
+        }
+        tyto.tip(mut v, words, .UnderLeft, look)
+    }
+}
 
 /// The terminals of a chat, as a stack with the newest in front. A click shows or hides them, and the tip says
 /// what they are.

@@ -24,6 +24,13 @@ pub enum AgentEvent {
     Did { chat: u64, author: engine.Author, text: str }
     /// The steps it began are finished.
     Returned { chat: u64 }
+    /// It started a subagent, which is another agent that works for it. `sub` is the agent's own id for that,
+    /// `within` the id of the subagent that started it, or "", and `text` its name.
+    Started { chat: u64, sub: str, within: str, text: str, model: str }
+    /// Something that a subagent said or did, or was told to do. `model` is "" if that isn't known.
+    Inside { chat: u64, sub: str, author: engine.Author, text: str, model: str }
+    /// A subagent is done. `why` is what went wrong, or "".
+    Finished { chat: u64, sub: str, why: str }
     /// A name for a chat, which was asked for.
     Named { chat: u64, name: str }
     /// The agent no longer has the thread, and goes on in a new one.

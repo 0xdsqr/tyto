@@ -550,3 +550,66 @@ test "the terminals of a chat stand after its name, and stay there when it is po
     assert window.app.chats.orders == [.Open(1)]
     assert window.app.terminals.fronts(1) == [2]
 }
+
+/// Adds what a subagent of the message 9 did to the open chat.
+priv fn add_subagent(mut w: Window, ended: i64) {
+    for message in [
+        engine.Message { id: 9, author: .Subagent, text: "Read the note", by: engine.Choice { agent: .Claude, model: "claude-wren" }, at: 100, ended }
+        engine.Message { id: 10, author: .Task, text: "Read note.txt", within: 9 }
+        engine.Message { id: 11, author: .Command, text: "cat note.txt", within: 9 }
+        engine.Message { id: 12, author: .Subagent, text: "Look around", within: 9, at: 100, ended: 101 }
+        engine.Message { id: 13, author: .Agent, text: "Nothing here", within: 12 }
+        engine.Message { id: 14, author: .Agent, text: "Strix", within: 9 }
+    ] { w.app.chats.open.messages.push(show_message(message)) }
+    w.redraw()
+}
+
+test "a subagent is one line, and a click shows what it did further in" {
+    let window = window(.Quiet)
+    add_subagent(mut window, 143)
+    window.click(in_column("work 1"))
+    assert window.scene.rect_of(message_row(2, 9)) is .Some(_) && window.scene.rect_of(message_row(2, 11)) is .None
+    window.click(message_row(2, 9))
+    let assert .Some(outer) = window.scene.rect_of(message_row(2, 9).child("inside").child("who"))
+    let assert .Some(inner) = window.scene.rect_of(message_row(2, 11).child("inside").child("icon"))
+    assert inner.x == outer.x + ICON + STEP_GAP
+    // The one that it started itself is folded too.
+    assert window.scene.rect_of(message_row(2, 12)) is .Some(_)
+    // What it wrote is not a part of the answer.
+    assert window.app.chats.open.whole_text(14) == ""
+}
+
+test "a subagent says what it does, then how long it took or how it went" {
+    let window = window(.Running)
+    add_subagent(mut window, 0)
+    let messages = window.app.chats.open.messages
+    let (outer, inner) = (messages[1].message.clone(), messages[4].message.clone())
+    assert subagent_words(messages[..2], outer, true) == "Starting…"
+    assert subagent_words(messages[..4], outer, true) == "Running cat note.txt"
+    assert subagent_words(messages, outer, true) == "Strix"
+    assert subagent_words(messages, outer, false) == "Stopped"
+    assert subagent_words(messages, inner, false) == "1s"
+    messages.push(show_message(engine.Message { id: 15, author: .Tyto, text: "It broke", within: 9 }))
+    assert subagent_words(messages, engine.Message { ended: 143, ..outer }, false) == "It broke"
+}
+
+test "a model has the name that its agent gives it, by its short or full name" {
+    let chats = Chats { models: [engine.Model { agent: .Claude, id: "wren", full: "claude-wren", name: "Wren 1" }] }
+    for model in ["wren", "claude-wren"] { assert chats.model_name(engine.Choice { agent: .Claude, model: model.clone() }) == "Wren 1" }
+    assert chats.model_name(engine.Choice { model: "GPT-9-Wren" }) == "GPT-9 Wren"
+}
+
+test "subagents at work stand after the name of their chat, before its terminals" {
+    let window = window(.Running)
+    window.app.chats.all[0].subagents = [.Codex, .Claude, .Claude, .Claude]
+    window.app.terminals.all = [engine.Terminal { id: 1, chat: 1 }]
+    window.redraw()
+    let after = row(1).child("inside").child("after")
+    let assert .Some(helpers) = window.scene.rect_of(after.child("helpers"))
+    let assert .Some(terminals) = window.scene.rect_of(after.child("terminals"))
+    // A mark for each agent, and how many there are of Claude's.
+    assert helpers.w == 2.0 * ICON + 9.0 && terminals.x == helpers.x + helpers.w + 6.0
+    // A click on them opens the chat as the rest of the row does.
+    window.click(after.child("helpers"))
+    assert window.app.chats.orders == [.Open(1)]
+}

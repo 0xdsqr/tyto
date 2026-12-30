@@ -215,6 +215,12 @@ pub fn Chats.choice(chats: tyto.Chats, id: u64) -> engine.Choice {
     engine.Choice { level, ..own.clone() }
 }
 
+/// What people call a model, if an agent told of it. Agents have a short name and a full one for some.
+pub fn Chats.model_name(chats: tyto.Chats, choice: engine.Choice) -> str {
+    let known = chats.models.find({ model => model.agent == choice.agent && (model.id == choice.model || model.full == choice.model) })
+    tyto.model_name(if known is .Some(model) { model.name } else { choice.model })
+}
+
 /// What the open chat would have if an agent were chosen in it: what it has, or had a moment ago, or the usual.
 pub fn Chats.choice_of(chats: tyto.Chats, agent: engine.Agent) -> engine.Choice {
     let now = chats.choice(chats.open.id)
@@ -285,7 +291,7 @@ priv fn OpenChat.hold_bar(mut open: tyto.OpenChat, at: Option<f32>) {
 }
 
 /// What copying a message gives: all of a message of yours, or everything the agent wrote in the turn that
-/// the message is in, as it wrote it.
+/// the message is in, as it wrote it. What its subagents wrote isn't a part of that.
 pub fn OpenChat.whole_text(open: tyto.OpenChat, id: u64) -> str {
     let at = open.messages.find_index({ shown => shown.message.id == id }) ?? return ""
     if open.messages[at].message.author == .You { return open.messages[at].message.text.clone() }
@@ -294,7 +300,7 @@ pub fn OpenChat.whole_text(open: tyto.OpenChat, id: u64) -> str {
     let parts: Vec<str> = []
     for shown in open.messages[start..] {
         if shown.message.author == .You { break }
-        if shown.message.author == .Agent { parts.push(shown.message.text.trim().clone()) }
+        if shown.message.author == .Agent && shown.message.within == 0 { parts.push(shown.message.text.trim().clone()) }
     }
     std.text.join(parts, "\n\n")
 }

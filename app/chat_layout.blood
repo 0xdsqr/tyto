@@ -27,11 +27,24 @@ pub struct ChatLayout {
     pub rows: Vec<tyto.ChatRow> = []
     pub blocks: Vec<tyto.TextBlock> = []
     pub height: f32 = 0.0
+    /// The lines beside what subagents did.
+    pub guides: Vec<tyto.Guide> = []
+    /// Where rows start now, which is further in for a subagent.
+    priv left: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Guide {
+    pub x: f32
+    pub y: f32
+    pub h: f32
 }
 
 pub struct ChatRow {
     pub y: f32
     pub h: f32
+    /// Where it starts.
+    pub left: f32
     pub kind: tyto.RowKind
 }
 
@@ -49,6 +62,8 @@ pub enum RowKind {
     Work { message: u64, words: str, running: bool, open: bool }
     /// Thinking, a command or another step. `live` is whether it still runs.
     Step { message: u64, author: engine.Author, line: str, more: bool, open: bool, live: bool }
+    /// A subagent. `doing` is what it does now, or how long it took.
+    Subagent { message: u64, by: engine.Choice, name: str, doing: str, more: bool, open: bool, live: bool }
     /// The rest of a step.
     Details { block: u64 }
     Foot { message: u64, yours: bool, time: str }
@@ -102,28 +117,70 @@ priv fn ChatLayout.add_turn(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, ch
         let words = if running { "Working for ${engine.how_long(std.num.max(chats.now - first.at, 0))}" } else { "Worked for ${engine.how_long(std.num.max(turn[turn.len - 1].message.at - first.at, 0))}" }
         l.add(STEP_ROW_H, .Work { message: first.id, words, running, open: steps_open })
     }
+    l.add_said(mut v, open, turn, 0, steps_open, doing, width, mut letters)
     let answer: Option<engine.Message> = .None
+    for shown in turn { if shown.message.author == .Agent && shown.message.within == 0 { answer = .Some(shown.message.clone()) } }
+    if !running && answer is .Some(message) { l.add(FOOT_H, .Foot { message: message.id, yours: false, time: tyto.told_time(message.at, message.zone, chats.now) }) }
+}
+
+/// Adds what was said and done in a turn by its agent, or by the subagent `within`.
+priv fn ChatLayout.add_said(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, open: tyto.OpenChat, turn: [tyto.ShownMessage], within: u64, steps_open: bool, doing: engine.ChatState, width: f32, mut letters: tyto.LetterWidths) {
+    let last = last_within(turn, within)
     for i in 0..turn.len {
         let message = turn[i].message
+        if message.within != within { continue }
         match message.author {
             .You => {}
-            .Agent => {
-                answer = .Some(message.clone())
-                for part in 0..turn[i].passages.len() { l.add_passage(mut v, message.id, part, turn[i].passages[part], width, mut letters) }
-            }
+            .Agent => for part in 0..turn[i].passages.len() { l.add_passage(mut v, message.id, part, turn[i].passages[part], width, mut letters) }
             // The last one is the one that still runs.
-            .Thinking | .Command | .Step => if steps_open { l.add_step(mut v, message, open.unfolded.contains(message.id), doing == .Running && i + 1 == turn.len, width, mut letters) }
+            .Thinking | .Command | .Step | .Task => if steps_open { l.add_step(mut v, message, open.unfolded.contains(message.id), doing == .Running && last == .Some(i) && message.author != .Task, width, mut letters) }
+            .Subagent => if steps_open {
+                let live = doing != .Quiet && message.ended == 0
+                let more = turn.any({ shown => shown.message.within == message.id })
+                let unfolded = more && open.unfolded.contains(message.id)
+                l.add(STEP_ROW_H, .Subagent { message: message.id, by: message.by.clone(), name: message.text.clone(), doing: subagent_words(turn, message, live), more, open: unfolded, live })
+                if !unfolded { continue }
+                // The line starts under the middle of the mark.
+                let guide = tyto.Guide { x: l.left + tyto.ICON / 2.0, y: l.height + 2.0, h: 0.0 }
+                l.left += tyto.ICON + STEP_GAP
+                l.add_said(mut v, open, turn, message.id, true, if live { .Running } else { .Quiet }, width, mut letters)
+                l.left -= tyto.ICON + STEP_GAP
+                l.guides.push(tyto.Guide { h: l.height - guide.y, ..guide })
+            }
             .Tyto => {
-                let x = tyto.ICON + STEP_GAP
+                let x = l.left + tyto.ICON + STEP_GAP
                 let block = l.add_text(mut v, message.id, 0, message.text, [], .Small, x, width - x, mut letters)
                 l.add_block(block, 0.0, .Note { block })
             }
         }
     }
-    if !running && answer is .Some(message) { l.add(FOOT_H, .Foot { message: message.id, yours: false, time: tyto.told_time(message.at, message.zone, chats.now) }) }
 }
 
-pub fn is_step(author: engine.Author) -> bool { author == .Thinking || author == .Command || author == .Step }
+priv fn last_within(turn: [tyto.ShownMessage], within: u64) -> Option<u64> {
+    let last: Option<u64> = .None
+    for i in 0..turn.len { if turn[i].message.within == within { last = .Some(i) } }
+    last
+}
+
+/// What a subagent does now, or how it went.
+priv fn subagent_words(turn: [tyto.ShownMessage], subagent: engine.Message, live: bool) -> str {
+    let last = last_within(turn, subagent.id)
+    if live {
+        let shown = turn[last ?? return "Starting…"]
+        let head = tyto.head_line(shown.message.text)
+        return match shown.message.author {
+            .Task => "Starting…"
+            .Command => "Running ${head}"
+            _ => head
+        }
+    }
+    if subagent.ended == 0 { return "Stopped" }
+    if last is .Some(at) && turn[at].message.author == .Tyto { return tyto.head_line(turn[at].message.text) }
+    engine.how_long(std.num.max(subagent.ended - subagent.at, 0))
+}
+
+/// Whether it hides under "Worked for", which is all but answers and what Tyto says.
+pub fn is_step(author: engine.Author) -> bool { author != .You && author != .Agent && author != .Tyto }
 
 priv fn ChatLayout.add_yours(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: engine.Message, width: f32, mut letters: tyto.LetterWidths) {
     let block = l.add_text(mut v, message.id, 0, message.text, [], .Plain, 0.0, std.num.min(BUBBLE_MAX, width) - 2.0 * BUBBLE_X, mut letters)
@@ -139,10 +196,10 @@ priv fn ChatLayout.add_step(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, me
     let first = tyto.head_line(message.text)
     let command = message.author == .Command
     let line = if !command { first.clone() } else if live { "Running ${first}" } else { "Ran ${first}" }
-    let more = first != message.text.trim() || v.measure_text(line, tyto.TextFace.Small.font()) > width - tyto.ICON - STEP_GAP - STEP_END
+    let more = first != message.text.trim() || v.measure_text(line, tyto.TextFace.Small.font()) > width - l.left - tyto.ICON - STEP_GAP - STEP_END
     l.add(STEP_ROW_H, .Step { message: message.id, author: message.author, line, more, open, live })
     if !more || !open { return }
-    let x = tyto.ICON + STEP_GAP
+    let x = l.left + tyto.ICON + STEP_GAP
     let (text, face): (str, tyto.TextFace) = if command { (message.text.clone(), .Mono) } else { (tyto.below_head(message.text), .Small) }
     let block = l.add_text(mut v, message.id, 0, text, [], face, x, width - x - STEP_END, mut letters)
     l.add_block(block, 0.0, .Details { block })
@@ -150,7 +207,7 @@ priv fn ChatLayout.add_step(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, me
 
 priv fn ChatLayout.add_passage(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: u64, part: u64, passage: tyto.Passage, width: f32, mut letters: tyto.LetterWidths) {
     if passage.kind == .Line { return l.add(1.0, .Rule) }
-    let left = INDENT * passage.depth.to_f32()
+    let left = l.left + INDENT * passage.depth.to_f32()
     let (face, side): (tyto.TextFace, f32) = match passage.kind {
         .Heading => (.Heading, 0.0)
         .Code => (.Mono, CODE_X)
@@ -195,7 +252,7 @@ priv fn ChatLayout.add_block(mut l: tyto.ChatLayout, block: u64, pad: f32, move 
 
 priv fn ChatLayout.add(mut l: tyto.ChatLayout, h: f32, move kind: tyto.RowKind) {
     let y = if l.rows.is_empty() { 0.0 } else { l.height + gap(l.rows[l.rows.len() - 1].kind, kind) }
-    l.rows.push(tyto.ChatRow { y, h, kind })
+    l.rows.push(tyto.ChatRow { y, h, left: l.left, kind })
     l.height = y + h
 }
 
@@ -205,7 +262,7 @@ priv fn gap(above: tyto.RowKind, below: tyto.RowKind) -> f32 {
         (_, .Foot { .. }) => 4.0
         (.Foot { .. }, .Yours { .. }) => 20.0
         (.Foot { .. }, _) => 4.0
-        (.Work { .. } | .Step { .. } | .Details { .. }, .Step { .. } | .Details { .. } | .Thinking) => 4.0
+        (.Work { .. } | .Step { .. } | .Subagent { .. } | .Details { .. }, .Step { .. } | .Subagent { .. } | .Details { .. } | .Thinking) => 4.0
         (.Passage { .. }, .Passage { kind: .Heading, .. }) => 18.0
         (.Passage { .. } | .Rule, .Passage { .. } | .Rule) => 10.0
         (_, .Yours { .. }) => 20.0
