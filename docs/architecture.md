@@ -181,7 +181,7 @@ sequenceDiagram
 - **A helper is a chat that nobody sees.** The engine runs it like any other, only with an id above those of all chats, and shows what it does inside the line in yours. It starts with nothing but its task, and no agent keeps a record of it.
 - **It ends there.** A helper can't ask others, and at most six work for one chat at a time.
 - **Stop ends them too**, and nobody gets their answers.
-- **Codex gives a chat its tools at the start.** So a chat that Codex began before Tyto had this tool can't ask others.
+- **Codex gives a chat its tools at the start.** It can't get more later. So when such a tool is new, a step for the database lets go of the threads that don't have it. The chat stays as it is, and its next message goes to a new thread that is told what was said.
 
 ## Three parts
 

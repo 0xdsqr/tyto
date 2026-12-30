@@ -37,7 +37,7 @@ priv struct ClaudeWish {
     text: str = ""
 }
 
-pub fn Claudes.new() -> engine.Claudes { engine.Claudes { runs: Vec.new_linear() } }
+pub fn Claudes.new() -> engine.Claudes { engine.Claudes { runs: Vec.new_linear(), tool: engine.ask_about([]) } }
 
 /// Says something in a chat that is not busy.
 pub fn Claudes.say(mut c: engine.Claudes, chat: u64, thread: str, choice: engine.Choice, text: str) {

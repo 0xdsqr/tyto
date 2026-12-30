@@ -105,7 +105,8 @@ priv enum Turn {
 
 /// For a process that is about to start in `folder`.
 pub fn Codex.new(folder: str) -> Codex {
-    let codex = Codex { folder: folder.clone() }
+    // Until the agents say which models they have, the tool can't list any.
+    let codex = Codex { folder: folder.clone(), tool: engine.ask_about([]) }
     codex.initialize()
     codex
 }

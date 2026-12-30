@@ -9,7 +9,7 @@ priv fn known_models() -> Vec<Model> {
 
 test "the tool says which agents, models and levels there are" {
     let about = ask_about(known_models())
-    assert about.contains("codex has: owl-1 (levels low, high).") && about.contains("claude has: wren.")
+    assert about.contains("codex has: owl-1 (levels low, high).") && about.contains("claude has: wren (which is Wren 2).")
     assert !ask_about([]).contains(" has:")
 }
 

@@ -5,7 +5,7 @@ pub linear struct Store { priv db: bsqlite.Database }
 
 /// What brings a file from each version to the next. `user_version` counts how many it has had, so to
 /// change the tables, add a step and leave the others as they are.
-const STEPS: [str; 7] = [
+const STEPS: [str; 8] = [
     "CREATE TABLE chat (id INTEGER PRIMARY KEY, name TEXT NOT NULL, thread TEXT NOT NULL);
      CREATE TABLE message (id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
      CREATE INDEX message_chat ON message (chat, id);"
@@ -25,6 +25,9 @@ const STEPS: [str; 7] = [
      ALTER TABLE message ADD COLUMN ended INTEGER NOT NULL DEFAULT 0;"
     "ALTER TABLE chat ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE chat ADD COLUMN most INTEGER NOT NULL DEFAULT 0;"
+    // Codex only takes tools when a thread starts, and those until then have none to ask other agents. With no
+    // thread, a chat goes on in a new one that is told what was said.
+    "UPDATE chat SET thread = '', tokens = 0, most = 0 WHERE thread_agent = 'codex';"
 ]
 
 /// Opens the file at `path`, or makes it. Only one Tyto can have it open.

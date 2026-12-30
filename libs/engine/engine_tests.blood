@@ -249,7 +249,8 @@ test "chats from the first version of the file are still there" {
         for _ in 0..2 {
             let store = engine.Store.open(path)?
             let kept = try store.kept()
-            assert kept is .Ok(all) && all.chats == [Chat { id: 4, name: "Owls", thread: "t4", used: 77 }]
+            // Its thread had no tool to ask other agents, so it goes on in a new one.
+            assert kept is .Ok(all) && all.chats == [Chat { id: 4, name: "Owls", used: 77 }]
             store.close()
         }
     }
