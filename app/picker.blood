@@ -12,12 +12,14 @@ pub struct Picker {
     pub at: Option<str> = .None
     /// Whether to scroll to that one, or else to the chosen one.
     pub jump: bool = false
-    /// What the chat had before another agent was chosen, for when you come back to the first.
-    pub before: Option<engine.Choice> = .None
+    /// Whose models are looked at, if that isn't the agent that is chosen.
+    pub agent: Option<engine.Agent> = .None
 }
 
 pub enum PickerMsg {
     Search(ui.FieldChange)
+    /// Shows the models of an agent. Only a click on one of them changes what answers.
+    LookAt(engine.Agent)
     ShowAll
     PointAt(str)
     /// The list was scrolled to where the arrow keys went.
@@ -37,6 +39,7 @@ pub fn Picker.update(mut picker: tyto.Picker, move msg: tyto.PickerMsg) {
             let _ = picker.search.apply_change(change)
             if picker.search.value != before { picker.at = .None }
         }
+        .LookAt(agent) => picker = tyto.Picker { agent: .Some(agent), jump: true }
         .ShowAll => picker.all = true
         .PointAt(id) => {
             picker.at = .Some(id)
@@ -46,13 +49,14 @@ pub fn Picker.update(mut picker: tyto.Picker, move msg: tyto.PickerMsg) {
     }
 }
 
-/// The favorites and the newest models of the agent that is chosen, and the chosen model. A search looks
+/// The favorites and the newest models of the agent that is looked at, and the chosen model. A search looks
 /// through all models of all agents.
 pub fn Picker.listed(picker: tyto.Picker, models: Vec<engine.Model>, favorites: Vec<str>, chosen: engine.Choice) -> tyto.Listed {
     let search = std.text.lower(picker.search.value.trim())
+    let looked_at = picker.agent ?? chosen.agent
     let out = tyto.Listed {}
     for agent in tyto.agents(models) {
-        if search == "" && agent != chosen.agent { continue }
+        if search == "" && agent != looked_at { continue }
         let found = [model.clone() for model in models if model.agent == agent && std.text.lower(tyto.model_name(model.name)).contains(search)]
         for model in found { if favorites.contains(model.id) { out.models.push(model.clone()) } }
         let shown = 0u64
@@ -72,8 +76,10 @@ pub fn agents(models: Vec<engine.Model>) -> Vec<engine.Agent> {
     all
 }
 
-/// Which of the listed models Return chooses: where the arrow keys went, the chosen one, or the first.
-pub fn Picker.place(picker: tyto.Picker, listed: Vec<engine.Model>, chosen: str) -> u64 {
-    if picker.at is .Some(id) && listed.find_index({ model => model.id == id }) is .Some(at) { return at }
-    listed.find_index({ model => model.id == chosen }) ?? 0
+/// Which of the listed models Return chooses: where the arrow keys went, the chosen one, or the first that a
+/// search found.
+pub fn Picker.place(picker: tyto.Picker, listed: Vec<engine.Model>, chosen: str) -> Option<u64> {
+    if picker.at is .Some(id) && listed.find_index({ model => model.id == id }) is .Some(at) { return .Some(at) }
+    if listed.find_index({ model => model.id == chosen }) is .Some(at) { return .Some(at) }
+    if picker.search.value.trim() == "" || listed.is_empty() { .None } else { .Some(0) }
 }

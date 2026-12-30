@@ -257,7 +257,7 @@ test "a button says what it does when it is pointed at" {
     assert window.scene.rect_of(tip.child("beside").child("box")) is .Some(box) && box.w > box.h
 }
 
-test "the panel shows every agent, also in a chat that has begun, and stays as it is when another is chosen" {
+test "the panel shows every agent, also in a chat that has begun, and only a click on a model chooses" {
     let window = window(.Quiet)
     let levels = [engine.Level { id: id.clone() } for id in ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]]
     window.app.chats.models = [engine.Model { id: "m${i}", name: "Owl ${i}", levels: levels.clone() } for i in 0..7]
@@ -271,15 +271,19 @@ test "the panel shows every agent, also in a chat that has begun, and stays as i
     let assert .Some(before) = window.scene.rect_of(panel)
     // Every level has room.
     for level in levels { assert window.scene.rect_of(level_part(level.id)) is .Some(part) && part.x >= before.x && part.x + part.w <= before.x + before.w }
+    window.point_at(agent_part(.Claude))
+    assert window.scene.rect_of(model_list().child("wren")) is .None
     window.click(agent_part(.Claude))
-    assert window.app.chats.orders == [.Choose { chat: 2, choice: engine.Choice { agent: .Claude } }]
-    window.app.chats.all[1].choice = engine.Choice { agent: .Claude }
-    window.redraw()
-    assert window.app.chats.picking
+    window.point_at(model_list().child("wren"))
+    // Return has nothing to choose yet.
+    window.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert window.app.chats.picking && window.app.chats.orders.is_empty()
     assert window.scene.rect_of(model_list().child("wren")) is .Some(_)
     assert window.scene.rect_of(model_list().child("m0")) is .None
     let assert .Some(after) = window.scene.rect_of(panel)
     assert after.w == before.w && after.h == before.h
+    window.click(model_list().child("wren"))
+    assert window.app.chats.orders == [.Choose { chat: 2, choice: engine.Choice { agent: .Claude, model: "wren" } }]
     type_in(mut window, "owl 3")
     assert window.scene.rect_of(model_list().child("m3")) is .Some(_)
     assert window.scene.rect_of(panel) is .Some(found) && found.h == before.h
@@ -639,7 +643,7 @@ test "cards take their room little by little, and never jump" {
 }
 
 /// Lets some frames of a sixtieth of a second go by.
-priv fn play(mut w: Window, frames: u64) {
+pub fn play(mut w: Window, frames: u64) {
     for _ in 0..frames {
         w.now += 16_666_667
         w.input(.Tick { now_ns: w.now })

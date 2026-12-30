@@ -105,20 +105,23 @@ test "the clock is looked at each second of an answer, and each minute otherwise
     assert busy.is_late(601) && !busy.is_late(600)
 }
 
-test "a chat can change its agent at any time, and goes back to the model it had" {
+test "looking at the models of another agent changes nothing, and choosing one does" {
     let chats = two_chats(.Quiet)
     chats.all[1].thread = "s1"
     // Claude can say what it has before Codex does.
-    hear(mut chats, .Models { agent: .Claude, all: [engine.Model { agent: .Claude, id: "wren", name: "Wren" }], usual: engine.Choice { agent: .Claude, model: "wren" } })
+    let levels: Vec<engine.Level> = [engine.Level { id: "low" }, engine.Level { id: "high" }]
+    hear(mut chats, .Models { agent: .Claude, all: [engine.Model { agent: .Claude, id: id.clone(), name: id.clone(), levels: levels.clone(), usual: "low" } for id in ["wren", "robin"]], usual: engine.Choice { agent: .Claude, model: "wren", level: "high" } })
     hear(mut chats, .Models { agent: .Codex, all: [engine.Model { id: "owl", name: "Owl" }, engine.Model { id: "kiwi", name: "Kiwi" }], usual: engine.Choice { model: "owl" } })
     assert agents(chats.models) == [.Codex, .Claude]
     chats.all[1].choice = engine.Choice { model: "kiwi", level: "low" }
-    tell(mut chats, .ChooseAgent(.Codex))
-    assert chats.orders.is_empty()
-    tell(mut chats, .ChooseAgent(.Claude))
-    assert chats.orders == [.Choose { chat: 2, choice: engine.Choice { agent: .Claude } }]
-    chats.all[1].choice = engine.Choice { agent: .Claude }
-    assert chats.choice(2) == engine.Choice { agent: .Claude, model: "wren" }
-    tell(mut chats, .ChooseAgent(.Codex))
-    assert chats.orders[1] == .Choose { chat: 2, choice: engine.Choice { model: "kiwi", level: "low" } }
+    tell(mut chats, .Picker(.LookAt(.Claude)))
+    assert chats.orders.is_empty() && chats.picker.agent == .Some(.Claude)
+    // The model of the user's settings comes with the level from there.
+    tell(mut chats, .ChooseModel("wren"))
+    tell(mut chats, .ChooseModel("robin"))
+    assert chats.orders == [
+        .Choose { chat: 2, choice: engine.Choice { agent: .Claude, model: "wren", level: "high" } }
+        .Choose { chat: 2, choice: engine.Choice { agent: .Claude, model: "robin", level: "low" } }
+    ]
+    assert chats.picker.agent == .Some(.Claude)
 }

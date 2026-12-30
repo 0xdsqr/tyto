@@ -97,15 +97,15 @@ priv fn panel(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, favorites: Vec<str>, 
     let chosen = chats.models.find({ model => model.id == choice.model && model.agent == choice.agent }) ?? engine.Model { id: "", name: "" }
     let listed = chats.picker.listed(chats.models, favorites, choice)
     let agents = tyto.agents(chats.models)
+    let looked_at = chats.picker.agent ?? choice.agent
     let searching = chats.picker.search.value.trim() != ""
     let agents_h = if agents.len() > 1 { AGENTS_H } else { 0.0 }
     let thinks = chats.models.any({ model => !model.levels.is_empty() })
     // The panel stays as wide and as high as it is, whatever is chosen or searched for in it.
     let (width, all_h) = (PANEL_W, MODEL_H)
     for model in chats.models { width = std.num.max(width, tyto.segments_width(mut v, [level_name(level.id) for level in model.levels]) + 2.0 * PANEL_PAD) }
-    let unsearched = tyto.Picker { all: chats.picker.all }
     for agent in agents {
-        let own = unsearched.listed(chats.models, favorites, chats.choice_of(agent))
+        let own = tyto.Picker { all: chats.picker.all, agent: .Some(agent) }.listed(chats.models, favorites, choice)
         all_h = std.num.max(all_h, (own.models.len() + if own.older > 0 { 1u64 } else { 0u64 }).to_f32() * MODEL_H)
     }
     let rest_h = SEARCH_H + 1.0 + agents_h + 2.0 * PANEL_PAD + if thinks { THINKING_H + 1.0 } else { 0.0 }
@@ -131,8 +131,8 @@ priv fn panel(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, favorites: Vec<str>, 
             // A search is through the models of all agents, and then the list says whose they are.
             if agents.len() > 1 && !searching {
                 v.col("agents", ui.Box { pad: ui.Insets { left: PANEL_PAD, top: PANEL_PAD, right: PANEL_PAD, bottom: 0.0 } }) { mut v =>
-                    let parts = [tyto.Segment { key: agent.name().clone(), name: agent.name().clone(), label: "Models of ${agent.name()}", agent: .Some(agent), msg: .Chat(.ChooseAgent(agent)) } for agent in agents]
-                    tyto.segments(mut v, "all", parts, agents.find_index({ agent => agent == choice.agent }) ?? 0, width - 2.0 * PANEL_PAD, look)
+                    let parts = [tyto.Segment { key: agent.name().clone(), name: agent.name().clone(), label: "Models of ${agent.name()}", agent: .Some(agent), msg: .Chat(.Picker(.LookAt(agent))) } for agent in agents]
+                    tyto.segments(mut v, "all", parts, agents.find_index({ agent => agent == looked_at }) ?? 0, width - 2.0 * PANEL_PAD, look)
                 }
             }
             v.spacer("over", .Fixed(1.0), .Fixed(PANEL_PAD))
@@ -140,7 +140,7 @@ priv fn panel(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, favorites: Vec<str>, 
             v.spacer("under", .Fixed(1.0), .Fixed(PANEL_PAD))
             if thinks {
                 tyto.line_h(mut v, "line below", look)
-                thinking(mut v, chosen, choice.level, width - 2.0 * PANEL_PAD, look)
+                thinking(mut v, chosen, choice.level, looked_at != choice.agent, width - 2.0 * PANEL_PAD, look)
             }
         }
         v.spacer("gap", .Fixed(1.0), .Fixed(PANEL_GAP))
@@ -157,10 +157,11 @@ priv fn find(mut v: ui.View<tyto.Msg>, picker: tyto.Picker, listed: Vec<engine.M
         // The caret is as high as the field.
         v.text_field("search", "Find a model", picker.search, ui.FieldSpec { h: .Fixed(18.0), style: words }, |move change| .Chat(.Picker(.Search(move change))))
         let place = picker.place(listed, chosen.id)
-        if place > 0 { v.on_key(.Up, ui.Mods {}, .Chat(.Picker(.PointAt(listed[place - 1].id.clone())))) }
-        if place + 1 < listed.len() { v.on_key(.Down, ui.Mods {}, .Chat(.Picker(.PointAt(listed[place + 1].id.clone())))) }
-        if place < listed.len() {
-            let id = listed[place].id
+        let next: u64 = if place is .Some(at) { at + 1 } else { 0 }
+        if next < listed.len() { v.on_key(.Down, ui.Mods {}, .Chat(.Picker(.PointAt(listed[next].id.clone())))) }
+        if place is .Some(at) {
+            if at > 0 { v.on_key(.Up, ui.Mods {}, .Chat(.Picker(.PointAt(listed[at - 1].id.clone())))) }
+            let id = listed[at].id
             v.on_key(.Enter, ui.Mods {}, if id == chosen.id { .Chat(.Pick(false)) } else { .Chat(.ChooseModel(id.clone())) })
         }
         // In what is being typed, they move the caret.
@@ -180,7 +181,7 @@ priv fn model_rows(mut v: ui.View<tyto.Msg>, picker: tyto.Picker, listed: tyto.L
     let place = picker.place(listed.models, choice.model)
     for i in 0..listed.models.len() {
         let model = listed.models[i]
-        model_row(mut v, model, i == place, model.id == choice.model, favorites.contains(model.id), marked, look)
+        model_row(mut v, model, place == .Some(i), model.id == choice.model, favorites.contains(model.id), marked, look)
     }
     if listed.older > 0 { older_button(mut v, listed.older, look) }
 }
@@ -190,7 +191,7 @@ priv fn model_row(mut v: ui.View<tyto.Msg>, model: engine.Model, lit: bool, chos
     let name = model_name(model.name)
     v.stack(model.id, ui.Box { h: .Fixed(MODEL_H), pad: ui.Insets.xy(PANEL_PAD, 0.0) }) { mut v =>
         let pointed = v.hover_within(v.scope_id())
-        line_button(mut v, "${name}. ${model.about}", if chosen || lit || pointed { look.on } else { ui.Color.clear() }, .Chat(.ChooseModel(model.id.clone())))
+        line_button(mut v, "${name}. ${model.about}", if chosen || lit { look.on } else { under_pointer(pointed, look) }, .Chat(.ChooseModel(model.id.clone())))
         if chosen { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
         v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { left: LINE_SIDE, top: 0.0, right: 5.0, bottom: 0.0 } }) { mut v =>
             if marked { tyto.agent_mark(mut v, model.agent, look.text, look) }
@@ -200,6 +201,9 @@ priv fn model_row(mut v: ui.View<tyto.Msg>, model: engine.Model, lit: bool, chos
         }
     }
 }
+
+/// The ground of a line that is only pointed at. It is fainter than that of the chosen one.
+priv fn under_pointer(pointed: bool, look: tyto.Palette) -> ui.Color { if pointed { ui.Color { a: 0.45, ..look.on } } else { ui.Color.clear() } }
 
 /// What lies under a line of the panel, and hears the click.
 priv fn line_button(mut v: ui.View<tyto.Msg>, label: str, ground: ui.Color, move msg: tyto.Msg) {
@@ -227,7 +231,7 @@ priv fn older_button(mut v: ui.View<tyto.Msg>, older: u64, look: tyto.Palette) {
     v.stack("older", ui.Box { h: .Fixed(MODEL_H), pad: ui.Insets.xy(PANEL_PAD, 0.0) }) { mut v =>
         let pointed = v.hover_within(v.scope_id())
         let ink = if pointed { look.text } else { look.quiet }
-        line_button(mut v, "Show ${words}", if pointed { look.on } else { ui.Color.clear() }, .Chat(.Picker(.ShowAll)))
+        line_button(mut v, "Show ${words}", under_pointer(pointed, look), .Chat(.Picker(.ShowAll)))
         v.row("inside", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: LINE_SIDE, top: 0.0, right: 5.0, bottom: 0.0 } }) { mut v =>
             v.decorative()
             tyto.words(mut v, "words", words, 13.0, ui.FACE_REGULAR, ink)
@@ -236,10 +240,11 @@ priv fn older_button(mut v: ui.View<tyto.Msg>, older: u64, look: tyto.Palette) {
     }
 }
 
-/// How long the chosen model thinks, in words.
-priv fn thinking(mut v: ui.View<tyto.Msg>, model: engine.Model, chosen: str, width: f32, look: tyto.Palette) {
+/// How long the chosen model thinks, in words. `named` is whether to say which model that is, because the list
+/// shows those of another agent.
+priv fn thinking(mut v: ui.View<tyto.Msg>, model: engine.Model, chosen: str, named: bool, width: f32, look: tyto.Palette) {
     v.col("thinking", ui.Box { h: .Fixed(THINKING_H), gap: THINKING_GAP, pad: ui.Insets { left: PANEL_PAD, top: PANEL_PAD + 2.0, right: PANEL_PAD, bottom: PANEL_PAD } }) { mut v =>
-        v.row("word", ui.Box { h: .Fixed(THINKING_WORD_H), align: .Center, pad: ui.Insets.xy(LINE_SIDE, 0.0) }) { mut v => tyto.words(mut v, "words", "Thinking", 12.0, ui.FACE_MEDIUM, look.quiet) }
+        v.row("word", ui.Box { h: .Fixed(THINKING_WORD_H), align: .Center, pad: ui.Insets.xy(LINE_SIDE, 0.0) }) { mut v => tyto.words(mut v, "words", if named { "Thinking of ${model_name(model.name)}" } else { "Thinking" }, 12.0, ui.FACE_MEDIUM, look.quiet) }
         if model.levels.is_empty() {
             v.row("none", ui.Box { h: .Fixed(tyto.SEGMENTS_H), align: .Center, pad: ui.Insets.xy(LINE_SIDE, 0.0) }) { mut v => tyto.words(mut v, "words", "There is nothing to choose for this model.", 12.0, ui.FACE_REGULAR, look.quiet) }
             return

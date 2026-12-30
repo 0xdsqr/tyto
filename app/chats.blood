@@ -75,7 +75,6 @@ pub enum ChatMsg {
     Paste(str)
     Pick(bool)
     Picker(tyto.PickerMsg)
-    ChooseAgent(engine.Agent)
     ChooseModel(str)
     ChooseLevel(str)
     Send
@@ -128,23 +127,20 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
             chats.picker = tyto.Picker { jump: picking }
             cmds.focus(if picking { tyto.model_search() } else { tyto.message_field() })
         }
-        .Picker(change) => chats.picker.update(move change)
-        .ChooseAgent(agent) => {
-            let now = chats.choice(chats.open.id)
-            if now.agent == agent { return }
-            let next = chats.choice_of(agent)
-            chats.picker = tyto.Picker { before: .Some(now), jump: true }
-            chats.choose(next.agent, next.model, next.level)
-            cmds.focus(tyto.model_search())
+        .Picker(change) => {
+            if change is .LookAt(_) { cmds.focus(tyto.model_search()) }
+            chats.picker.update(move change)
         }
         .ChooseModel(id) => {
             let .Some(model) = chats.models.find({ model => model.id == id }) else { return }
-            // The level stays, if this model has it. Another agent means something else by the same word.
+            // The level stays, if this model has it. Another agent means something else by the same word, so then it
+            // is what the user's settings for that one say.
             let before = chats.choice(chats.open.id)
-            let now = if before.agent == model.agent { before.level.clone() } else { "" }
-            if before.agent != model.agent { chats.picker = tyto.Picker { before: .Some(before), jump: true } }
+            let same = before.agent == model.agent
+            let own = if same { before } else { chats.usual.find({ usual => usual.agent == model.agent && usual.model == id }) ?? engine.Choice {} }
+            if !same { chats.picker = tyto.Picker { agent: .Some(model.agent), jump: true } }
             // The panel stays open to choose that next.
-            chats.choose(model.agent, id, if model.levels.any({ level => level.id == now }) { now } else { model.usual.clone() })
+            chats.choose(model.agent, id, if model.levels.any({ level => level.id == own.level }) { own.level } else { model.usual })
             cmds.focus(tyto.model_search())
         }
         .ChooseLevel(level) => {
@@ -240,12 +236,6 @@ pub fn Chats.choice(chats: tyto.Chats, id: u64) -> engine.Choice {
 pub fn Chats.model_name(chats: tyto.Chats, choice: engine.Choice) -> str {
     let known = chats.models.find({ model => model.agent == choice.agent && (model.id == choice.model || model.full == choice.model) })
     tyto.model_name(if known is .Some(model) { model.name } else { choice.model })
-}
-
-/// What the open chat would have if an agent were chosen in it: what it has, or had a moment ago, or the usual.
-pub fn Chats.choice_of(chats: tyto.Chats, agent: engine.Agent) -> engine.Choice {
-    let now = chats.choice(chats.open.id)
-    if now.agent == agent { now } else if chats.picker.before is .Some(before) && before.agent == agent { before.clone() } else { engine.Choice { agent } }
 }
 
 priv fn Chats.choose(mut chats: tyto.Chats, agent: engine.Agent, model: str, level: str) {

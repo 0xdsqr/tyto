@@ -89,7 +89,7 @@ flowchart TB
   end
 ```
 
-- **Every agent is always there**, also in a chat that has begun. Choosing one gives you its usual model, and going back gives you the one you had.
+- **Every agent is always there**, also in a chat that has begun. A click on one only shows its models. What answers changes with a click on a model, and never because something is pointed at or looked at.
 - **Names, and nothing else.** A check marks the chosen model, and a star shows on favorites and on what you point at.
 - **What is one of a few stands side by side**, in words, with a ground that slides to the chosen one: `app/segments.blood`. Words say more than a bar or a slider.
 - **It keeps its size** whatever you choose or search for, so nothing moves under the pointer.
