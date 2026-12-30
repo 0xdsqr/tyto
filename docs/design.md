@@ -76,6 +76,9 @@ flowchart TB
 
 - **A subagent is one line among the steps:** its agent's mark, its name, its model, and what it does now or how long it took. A click shows its task, its steps and its report, further in beside a thin line. They have the same looks as in the chat itself.
 
+- **Where a chat was compacted, a thin line goes from the words to the right edge.** It isn't folded away with the steps, because the agent only has a summary of what is above it. While it runs, the ring turns in the place of its icon.
+- **How full the context is shows as a small ring** beside the model, in the quiet colour, and in the colour of the text from 80%. The number is in its tip. It isn't there until the agent has said how full it is.
+
 ## The panel to choose a model
 
 ```mermaid

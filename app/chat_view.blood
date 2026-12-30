@@ -152,6 +152,7 @@ priv fn layout_row(mut v: ui.View<tyto.Msg>, at: u64, line: tyto.ChatRow, layout
         .Work { message, words, running, open: steps } => work(mut v, line.h, message, words, running, steps, look)
         .Step { message, author, line: words, more, open: all, live } => step(mut v, message, line, author, words, more, all, live, width, look)
         .Subagent { message, by, name, doing, more, open: all, live } => subagent(mut v, message, line, by, name, chats.model_name(by), doing, more, all, live, width, look)
+        .Compaction { words, live } => compaction(mut v, key, line, words, live, look)
         .Details { block } => {
             let text = layout.blocks[block]
             v.stack("details ${text.message}", box) { mut v => paint_text(mut v, text, line.y, open.selection, look.quiet, letters, look) }
@@ -242,6 +243,17 @@ priv fn subagent(mut v: ui.View<tyto.Msg>, message: u64, line: tyto.ChatRow, by:
             v.row("doing", ui.Box { w: .Fixed(words_w), align: .Center }) { mut v => tyto.one_line(mut v, "words", doing, 13.0, ui.FACE_REGULAR, look.quiet, words_w) }
             if more { tyto.small_icon(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, ink) }
         }
+    }
+}
+
+/// Where the agent compacted the chat, with a line to the right edge: it only has a summary of what is above.
+/// That the chat shows this is T3 Code's idea.
+priv fn compaction(mut v: ui.View<tyto.Msg>, key: str, line: tyto.ChatRow, words: str, live: bool, look: tyto.Palette) {
+    v.row(key, ui.Box { h: .Fixed(line.h), align: .Center, gap: tyto.STEP_GAP, pad: from_left(line.left) }) { mut v =>
+        if live { tyto.working(mut v, "ring", look.quiet) } else { tyto.icon(mut v, "icon", "rectangle.compress.vertical", look.quiet) }
+        v.text_box("text", words, .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(look.quiet) }))
+        v.spacer("gap", .Fixed(4.0), .Fixed(1.0))
+        tyto.line_h(mut v, "line", look)
     }
 }
 

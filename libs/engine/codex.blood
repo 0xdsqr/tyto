@@ -46,6 +46,7 @@ priv enum Request {
     ReadConfig
     ListModels
     OpenThread { chat: u64 }
+    /// Compacting is a turn too.
     StartTurn { chat: u64 }
     StopTurn
     OpenNamer { chat: u64 }
@@ -67,13 +68,16 @@ priv struct Talk {
     thread: str
     link: Link = .Closed
     turn: Turn = .None
-    /// What to say as soon as the thread is open.
-    waiting: Option<str> = .None
+    /// What to do as soon as the thread is open.
+    waiting: Option<Wish> = .None
     choice: engine.Choice = engine.Choice {}
     subagents: Vec<Subagent> = []
     /// Whether the chat was told in this turn that Codex has to try again.
     retrying: bool = false
 }
+
+@derive(Eq)
+priv enum Wish { Say(str), Compact }
 
 /// An agent that Codex started in a chat, which has a thread of its own. Codex may ask it again later.
 priv struct Subagent {
@@ -119,7 +123,12 @@ priv fn Codex.initialize(mut c: Codex) {
 }
 
 /// Says something in a chat that is not busy. `thread` is Codex's id for it, or "" for a new one.
-pub fn Codex.say(mut c: Codex, chat: u64, thread: str, choice: engine.Choice, text: str) {
+pub fn Codex.say(mut c: Codex, chat: u64, thread: str, choice: engine.Choice, text: str) { c.begin(chat, thread, choice, .Say(text.clone())) }
+
+/// Has Codex compact a chat that is not busy.
+pub fn Codex.compact(mut c: Codex, chat: u64, thread: str, choice: engine.Choice) { c.begin(chat, thread, choice, .Compact) }
+
+priv fn Codex.begin(mut c: Codex, chat: u64, thread: str, choice: engine.Choice, move wish: Wish) {
     let at = c.find(chat) ?? {
         c.talks.push(Talk { chat, thread: thread.clone() })
         c.talks.len() - 1
@@ -129,7 +138,7 @@ pub fn Codex.say(mut c: Codex, chat: u64, thread: str, choice: engine.Choice, te
         c.talks[at].thread = thread.clone()
         c.talks[at].link = .Closed
     }
-    c.talks[at].waiting = .Some(text.clone())
+    c.talks[at].waiting = .Some(move wish)
     c.talks[at].choice = choice.clone()
     c.talks[at].turn = .Starting { stop: false }
     c.talks[at].retrying = false
@@ -206,7 +215,7 @@ priv fn Codex.find_thread(c: Codex, params: std.json.DocNode) -> Option<u64> {
     c.talks.find_index({ talk => talk.link == .Open && talk.thread == thread })
 }
 
-/// Takes the next step to say what is waiting.
+/// Takes the next step to do what is waiting.
 priv fn Codex.advance(mut c: Codex, at: u64) {
     if !c.ready || c.talks[at].waiting is .None { return }
     let (chat, thread, folder, choice) = (c.talks[at].chat, c.talks[at].thread.clone(), c.folder.clone(), c.talks[at].choice.clone())
@@ -235,7 +244,8 @@ priv fn Codex.advance(mut c: Codex, at: u64) {
             }
         }
         .Open => {
-            let .Some(text) = std.mem.take(mut c.talks[at].waiting) else { return }
+            let .Some(wish) = std.mem.take(mut c.talks[at].waiting) else { return }
+            let .Say(text) = wish else { return c.request(.StartTurn { chat }, "thread/compact/start") { mut w => w.field_str("threadId", thread) } }
             c.request(.StartTurn { chat }, "turn/start") { mut w =>
                 w.field_str("threadId", thread)
                 w.field_array("input") { mut w =>
@@ -447,6 +457,8 @@ priv fn Codex.refused(mut c: Codex, about: Request, why: str) {
             if c.talks[at].thread == "" { return c.end(at, .Failed(why.clone())) }
             c.talks[at].thread = ""
             c.events.push(.Forgot { chat })
+            // A new thread has nothing to compact.
+            if c.talks[at].waiting == .Some(.Compact) { return c.end(at, .Done) }
             c.advance(at)
         }
         .StartTurn { chat } => if c.find(chat) is .Some(at) { c.end(at, .Failed(why.clone())) }
@@ -509,7 +521,11 @@ priv fn Codex.notified(mut c: Codex, method: str, params: std.json.DocNode) {
             c.events.push(.More { chat, item: text_at(params, "itemId"), author: .Thinking, text: "\n\n" })
         }
         "item/started" => if params.get("item") is .Some(item) {
-            if text_at(item, "type") == "commandExecution" { c.events.push(.Did { chat, author: .Command, text: bare_command(text_at(item, "command")) }) }
+            match text_at(item, "type") {
+                "commandExecution" => c.events.push(.Did { chat, author: .Command, text: bare_command(text_at(item, "command")) })
+                "contextCompaction" => c.events.push(.Compacting { chat })
+                _ => {}
+            }
         }
         "item/completed" => if params.get("item") is .Some(item) {
             match text_at(item, "type") {
@@ -517,8 +533,12 @@ priv fn Codex.notified(mut c: Codex, method: str, params: std.json.DocNode) {
                 "reasoning" => c.events.push(.Said { chat, item: text_at(item, "id"), author: .Thinking, text: thought(item) })
                 "commandExecution" | "dynamicToolCall" => c.events.push(.Returned { chat })
                 "subAgentActivity" | "collabAgentToolCall" => c.meet(at, thread, item)
+                "contextCompaction" => c.events.push(.Compacted { chat })
                 _ => {}
             }
+        }
+        "thread/tokenUsage/updated" => if params.get("tokenUsage") is .Some(usage) && usage.get("last") is .Some(last) {
+            c.events.push(.Filled { chat, context: engine.Context { tokens: number_at(last, "totalTokens"), most: number_at(usage, "modelContextWindow") } })
         }
         // It tries five times, which can take minutes. One line is enough.
         "error" => if flag_at(params, "willRetry") && !c.talks[at].retrying {

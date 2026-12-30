@@ -11,6 +11,9 @@ priv const BUTTON: f32 = 28.0
 /// How far the send button is from the edges. The corner of the box is round about the same point.
 priv const BUTTON_PAD: f32 = 8.0
 
+/// From how many percent on a context stands out.
+priv const NEARLY_FULL: i64 = 80
+
 /// How far the buttons are from the top of the box, when little is written in it, and from the bottom.
 pub const COMPOSER_TOP: f32 = TEXT_TOP + LINES_MIN.to_f32() * tyto.EDITOR_LINE_H + TEXT_GAP
 pub const COMPOSER_END: f32 = BUTTON + BUTTON_PAD
@@ -37,6 +40,7 @@ pub fn composer(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, favorites: Vec<str>
             }
             v.row("tools", ui.Box { align: .Center, gap: 5.0, pad: ui.Insets.xy(BUTTON_PAD, 0.0) }) { mut v =>
                 v.space()
+                if chats.fullness() is .Some(percent) { context_button(mut v, percent, chats.can_compact(), look) }
                 tyto.model_picker(mut v, chats, favorites, room, look)
                 if answering { round_button(mut v, "stop", "Stop", "stop.fill", look.text, look.main, .Chat(.Stop)) }
                 else {
@@ -46,6 +50,25 @@ pub fn composer(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, favorites: Vec<str>
                 }
             }
         }
+    }
+}
+
+/// How full the agent's context is, as a ring that fills. A click compacts the chat.
+priv fn context_button(mut v: ui.View<tyto.Msg>, percent: i64, ready: bool, look: tyto.Palette) {
+    let label = if ready { "Context ${percent}% full. Click to compact" } else { "Context ${percent}% full" }
+    v.stack("context", ui.Box { w: .Fixed(BUTTON), h: .Fixed(BUTTON) }) { mut v =>
+        let lit = ready && v.hover_within(v.scope_id())
+        let button = v.style(ui.Style { radius: 9.0, bg: .Some(if lit { look.on } else { ui.Color.clear() }), focus_for: v.scope_id().child("button") })
+        // While the agent works it only says how full it is.
+        if ready {
+            v.button_box("button", "", .Fill, .Fill, button, .Chat(.Compact))
+            v.describe_label(label)
+        }
+        v.col("symbol", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            tyto.gauge(mut v, "ring", percent.to_f32() / 100.0, ui.Color { a: 0.3, ..look.quiet }, if lit || percent >= NEARLY_FULL { look.text } else { look.quiet })
+        }
+        tyto.tip(mut v, label, .OverLeft, look)
     }
 }
 

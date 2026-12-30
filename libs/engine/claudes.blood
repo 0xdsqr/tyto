@@ -44,6 +44,9 @@ pub fn Claudes.say(mut c: engine.Claudes, chat: u64, thread: str, choice: engine
     c.waiting.push(ClaudeWish { job: .Chat(chat), thread: thread.clone(), choice: choice.clone(), text: text.clone() })
 }
 
+/// Has Claude compact a chat that is not busy.
+pub fn Claudes.compact(mut c: engine.Claudes, chat: u64, thread: str, choice: engine.Choice) { c.say(chat, thread, choice, engine.COMPACT) }
+
 /// Asks for a name for a chat, from the first thing that was said in it.
 pub fn Claudes.find_name(mut c: engine.Claudes, chat: u64, text: str) { c.waiting.push(ClaudeWish { job: .Name(chat), text: namer_text(text) }) }
 

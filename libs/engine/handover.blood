@@ -22,7 +22,7 @@ pub fn handover(before: Vec<engine.Message>, text: str) -> str {
             .Step => ("Step that was taken", HANDED_STEP_MAX)
             .Subagent => ("Subagent that was asked", HANDED_STEP_MAX)
             // How another agent came to its answer, and what Tyto says to you, are of no use to it.
-            .Thinking | .Task | .Tyto => continue
+            .Thinking | .Task | .Compaction | .Tyto => continue
         }
         let said = start_of(message.text, std.num.min(most, room))
         parts.push("${who}: ${said}")

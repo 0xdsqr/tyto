@@ -218,3 +218,54 @@ test "Claude finds the tool to ask other agents, and gets the answer to its call
     c.feed("{\"type\":\"control_request\",\"request_id\":\"r2\",\"request\":{\"subtype\":\"new\"}}\n")
     assert c.told().contains("\"subtype\":\"error\",\"request_id\":\"r2\"")
 }
+
+priv const BOUNDARY: str = "{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"compact_metadata\":{\"pre_tokens\":9}}\n"
+
+test "Claude compacts when it is told to, or says why not" {
+    let c = claude_in_turn()
+    c.feed("{\"type\":\"result\",\"result\":\"\"}\n")
+    let _ = c.heard()
+    c.say(COMPACT)
+    c.feed("{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"compacting\"}\n")
+    c.feed("{\"type\":\"system\",\"subtype\":\"status\",\"status\":null,\"compact_result\":\"success\"}\n")
+    c.feed(BOUNDARY)
+    // What it says about it in a terminal isn't an answer.
+    c.feed("{\"type\":\"result\",\"is_error\":false,\"result\":\"Compacted\"}\n")
+    assert c.heard() == [.Compacting { chat: 7 }, .Compacted { chat: 7 }, .Ended { chat: 7, how: .Done }]
+    c.say(COMPACT)
+    c.feed("{\"type\":\"result\",\"is_error\":false,\"result\":\"Error: No messages to compact\"}\n")
+    assert c.heard() == [.Ended { chat: 7, how: .Failed("No messages to compact") }]
+}
+
+test "Claude can be stopped while it compacts, before its turn has begun otherwise" {
+    let c = claude_in_turn()
+    c.feed("{\"type\":\"result\",\"result\":\"\"}\n")
+    c.say(COMPACT)
+    c.feed("{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"compacting\"}\n")
+    let _ = c.heard()
+    assert c.stop()
+    c.feed("{\"type\":\"system\",\"subtype\":\"status\",\"status\":null,\"compact_result\":\"failed\"}\n")
+    c.feed("{\"type\":\"result\",\"is_error\":false,\"result\":\"\"}\n")
+    assert c.heard() == [.Ended { chat: 7, how: .Stopped }]
+}
+
+test "Claude that gives up on compacting by itself goes on" {
+    let c = claude_in_turn()
+    c.feed("{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"compacting\"}\n")
+    c.feed("{\"type\":\"system\",\"subtype\":\"status\",\"status\":null,\"compact_result\":\"failed\",\"compact_error\":\"too_few_groups\"}\n")
+    assert c.heard() == [.Compacting { chat: 7 }, .NotCompacted { chat: 7 }]
+}
+
+test "Claude says how full its context is, for the model that answers" {
+    let c = claude_in_turn()
+    c.stream("{\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"wren\"}}")
+    c.stream("{\"type\":\"message_delta\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":30,\"cache_read_input_tokens\":400,\"output_tokens\":5000}}")
+    // Subagents have a context of their own.
+    c.feed("{\"type\":\"stream_event\",\"parent_tool_use_id\":\"t1\",\"event\":{\"type\":\"message_delta\",\"usage\":{\"input_tokens\":7}}}\n")
+    assert c.heard() == [.Filled { chat: 7, context: Context { tokens: 5432 } }]
+    for name in ["wren", "wren[1m]"] {
+        c.feed("{\"type\":\"result\",\"result\":\"\",\"modelUsage\":{\"owl\":{\"contextWindow\":1},\"${name}\":{\"contextWindow\":200000}}}\n")
+        assert c.heard()[0] == .Filled { chat: 7, context: Context { most: 200_000 } }
+        c.say("again")
+    }
+}

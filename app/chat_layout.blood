@@ -64,6 +64,8 @@ pub enum RowKind {
     Step { message: u64, author: engine.Author, line: str, more: bool, open: bool, live: bool }
     /// A subagent. `doing` is what it does now, or how long it took.
     Subagent { message: u64, by: engine.Choice, name: str, doing: str, more: bool, open: bool, live: bool }
+    /// Where the agent compacted the chat, or does now.
+    Compaction { words: str, live: bool }
     /// The rest of a step.
     Details { block: u64 }
     Foot { message: u64, yours: bool, time: str }
@@ -95,11 +97,32 @@ pub fn lay_out(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, width: f32, mut lett
         // A turn is a message of yours and all that the agent does with it.
         let end = at + 1
         while end < messages.len() && messages[end].message.author != .You { end += 1 }
-        layout.add_turn(mut v, chats, at, end, if end == messages.len() { doing } else { .Quiet }, width, mut letters)
+        let state: engine.ChatState = if end == messages.len() { doing } else { .Quiet }
+        // What you had compacted after an answer isn't a part of that.
+        let answered = if state == .Quiet || state == .Compacting { answer_end(messages[at..end]) + at } else { end }
+        if answered < end {
+            layout.add_turn(mut v, chats, at, answered, .Quiet, width, mut letters)
+            at = answered
+        }
+        layout.add_turn(mut v, chats, at, end, state, width, mut letters)
         at = end
     }
     if doing == .Thinking { layout.add(STEP_ROW_H, .Thinking) }
     layout
+}
+
+/// Where a turn ends without what was compacted after it.
+priv fn answer_end(turn: [tyto.ShownMessage]) -> u64 {
+    let end = turn.len
+    for back in 1..turn.len {
+        let at = turn.len - back
+        match turn[at].message.author {
+            .Compaction => end = at
+            .Tyto => {}
+            _ => break
+        }
+    }
+    end
 }
 
 priv fn ChatLayout.add_turn(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, chats: tyto.Chats, start: u64, end: u64, doing: engine.ChatState, width: f32, mut letters: tyto.LetterWidths) {
@@ -147,6 +170,10 @@ priv fn ChatLayout.add_said(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, op
                 l.left -= tyto.ICON + STEP_GAP
                 l.guides.push(tyto.Guide { h: l.height - guide.y, ..guide })
             }
+            .Compaction => {
+                let live = doing != .Quiet && message.ended == 0
+                l.add(STEP_ROW_H, .Compaction { words: compaction_words(message, live), live })
+            }
             .Tyto => {
                 let x = l.left + tyto.ICON + STEP_GAP
                 let block = l.add_text(mut v, message.id, 0, message.text, [], .Small, x, width - x, mut letters)
@@ -179,8 +206,18 @@ priv fn subagent_words(turn: [tyto.ShownMessage], subagent: engine.Message, live
     engine.how_long(std.num.max(subagent.ended - subagent.at, 0))
 }
 
-/// Whether it hides under "Worked for", which is all but answers and what Tyto says.
-pub fn is_step(author: engine.Author) -> bool { author != .You && author != .Agent && author != .Tyto }
+priv fn compaction_words(message: engine.Message, live: bool) -> str {
+    let what = if message.text == "" { "" } else { " ${message.text}" }
+    if live { "Compacting${what}…" } else if message.ended == 0 { "Not compacted" } else { "Compacted${what}" }
+}
+
+/// Whether it hides under "Worked for", which is all but answers, where the chat was compacted, and what Tyto says.
+pub fn is_step(author: engine.Author) -> bool {
+    match author {
+        .Thinking | .Command | .Step | .Subagent | .Task => true
+        .You | .Agent | .Compaction | .Tyto => false
+    }
+}
 
 priv fn ChatLayout.add_yours(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: engine.Message, width: f32, mut letters: tyto.LetterWidths) {
     let block = l.add_text(mut v, message.id, 0, message.text, [], .Plain, 0.0, std.num.min(BUBBLE_MAX, width) - 2.0 * BUBBLE_X, mut letters)
@@ -260,6 +297,7 @@ priv fn ChatLayout.add(mut l: tyto.ChatLayout, h: f32, move kind: tyto.RowKind) 
 priv fn gap(above: tyto.RowKind, below: tyto.RowKind) -> f32 {
     match (above, below) {
         (_, .Foot { .. }) => 4.0
+        (.Foot { .. }, .Compaction { .. }) => 8.0
         (.Foot { .. }, .Yours { .. }) => 20.0
         (.Foot { .. }, _) => 4.0
         (.Work { .. } | .Step { .. } | .Subagent { .. } | .Details { .. }, .Step { .. } | .Subagent { .. } | .Details { .. } | .Thinking) => 4.0
@@ -340,9 +378,15 @@ pub fn ChatLayout.pointer_at(l: tyto.ChatLayout, x: f32, y: f32) -> tyto.ChatPoi
     if l.block_at(y) is .Some(at) { pointer.on_text = y >= l.blocks[at].y && y <= l.blocks[at].y + l.blocks[at].height() && x >= l.blocks[at].x }
     // A message or an answer goes from the foot above it to its own.
     for line in l.rows {
-        if line.kind is .Foot { message, .. } && y <= line.y + line.h {
-            pointer.message = .Some(message)
-            break
+        if y > line.y + line.h { continue }
+        match line.kind {
+            .Foot { message, .. } => {
+                pointer.message = .Some(message)
+                break
+            }
+            // What comes next isn't pointed at yet.
+            .Compaction { .. } => break
+            _ => {}
         }
     }
     pointer

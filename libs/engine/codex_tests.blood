@@ -374,3 +374,33 @@ test "a chat says once that Codex has to try again" {
     notify(mut c, "error", "\"error\":{\"message\":\"no\"},\"willRetry\":false")
     assert happened(mut c) == [.Said { chat: 7, item: "retrying", author: .Tyto, text: RETRYING.clone() }]
 }
+
+test "Codex compacts in a turn of its own, and says how full its context is" {
+    let c = in_turn()
+    notify(mut c, "thread/tokenUsage/updated", "\"tokenUsage\":{\"total\":{\"totalTokens\":900},\"last\":{\"totalTokens\":300},\"modelContextWindow\":1000}")
+    notify(mut c, "turn/completed", "\"turn\":{\"id\":\"u1\",\"status\":\"completed\"}")
+    assert happened(mut c) == [.Filled { chat: 7, context: Context { tokens: 300, most: 1000 } }, .Ended { chat: 7, how: .Done }]
+    let _ = written(mut c)
+    c.compact(7, "t1", Choice {})
+    let lines = written(mut c)
+    assert lines.len() == 1 && lines[0].contains("thread/compact/start") && lines[0].contains("\"threadId\":\"t1\"")
+    // Its reply has no turn in it.
+    notify(mut c, "turn/started", "\"turn\":{\"id\":\"u2\"}")
+    notify(mut c, "item/started", "\"item\":{\"type\":\"contextCompaction\",\"id\":\"i\"}")
+    notify(mut c, "item/completed", "\"item\":{\"type\":\"contextCompaction\",\"id\":\"i\"}")
+    c.stop(7)
+    let stops = written(mut c)
+    assert stops.len() == 1 && stops[0].contains("\"turnId\":\"u2\"")
+    notify(mut c, "turn/completed", "\"turn\":{\"id\":\"u2\",\"status\":\"completed\"}")
+    assert happened(mut c) == [.Compacting { chat: 7 }, .Compacted { chat: 7 }, .Ended { chat: 7, how: .Done }]
+}
+
+test "Codex compacts nothing if it no longer has the thread" {
+    let c = Codex.new("/work")
+    reply(mut c, 1, "{}")
+    c.compact(7, "t0", Choice {})
+    let _ = written(mut c)
+    c.feed("{\"id\":4,\"error\":{\"message\":\"gone\"}}\n")
+    assert written(mut c).is_empty()
+    assert happened(mut c) == [.Forgot { chat: 7 }, .Ended { chat: 7, how: .Done }]
+}

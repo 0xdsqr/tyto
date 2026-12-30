@@ -33,6 +33,13 @@ pub enum AgentEvent {
     Finished { chat: u64, sub: str, why: str }
     /// It asks another agent, and waits for the answer to `call`. `within` is as in `Started`.
     Asked { chat: u64, call: str, within: str, what: engine.Asked }
+    /// How much of its context is in use now. `most` is 0 if it didn't say.
+    Filled { chat: u64, context: engine.Context }
+    /// It compacts its context: it writes a summary of the chat, and goes on with that instead.
+    Compacting { chat: u64 }
+    Compacted { chat: u64 }
+    /// It couldn't, and goes on as before.
+    NotCompacted { chat: u64 }
     /// A name for a chat, which was asked for.
     Named { chat: u64, name: str }
     /// The agent no longer has the thread, and goes on in a new one.
@@ -47,6 +54,7 @@ fn AgentEvent.chat(event: engine.AgentEvent) -> u64 {
     match event {
         .Opened { chat, .. } | .More { chat, .. } | .Said { chat, .. } | .Did { chat, .. } | .Returned { chat } | .Started { chat, .. } | .Inside { chat, .. } => chat
         .Finished { chat, .. } | .Asked { chat, .. } | .Named { chat, .. } | .Forgot { chat } | .Ended { chat, .. } => chat
+        .Filled { chat, .. } | .Compacting { chat } | .Compacted { chat } | .NotCompacted { chat } => chat
         .Models { .. } => 0
     }
 }

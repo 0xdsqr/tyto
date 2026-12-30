@@ -25,7 +25,24 @@ pub struct Chat {
     pub settled: i64 = 0
     /// Whose the subagents are that work in it now.
     pub subagents: Vec<engine.Agent> = []
+    pub context: engine.Context = engine.Context {}
 }
+
+/// How much an agent reads again for each step of an answer, and the most that its model can read. Both are in
+/// tokens, and 0 until the agent has said so.
+@derive(Copy, Eq, Show)
+pub struct Context {
+    pub tokens: i64 = 0
+    pub most: i64 = 0
+}
+
+/// How full the context is, in percent, if that is known.
+pub fn Context.percent(context: engine.Context) -> Option<i64> {
+    if context.tokens <= 0 || context.most <= 0 { .None } else { .Some(std.num.min((context.tokens * 100 + context.most / 2) / context.most, 100)) }
+}
+
+/// Whether the agent that would answer next has something to compact.
+pub fn Chat.can_compact(chat: engine.Chat) -> bool { chat.state == .Quiet && chat.thread != "" && chat.thread_agent == chat.choice.agent }
 
 /// What the agent is doing in a chat.
 @derive(Copy, Eq, Show)
@@ -37,6 +54,8 @@ pub enum ChatState {
     Running
     /// It writes an answer.
     Writing
+    /// It compacts because it was told to. When it does that by itself on the way to an answer, it is `Running`.
+    Compacting
 }
 
 /// Who answers in a chat, and how long it thinks. The model and the level are the agent's own names for
@@ -80,8 +99,10 @@ pub struct Message {
     pub zone: i64 = 0
     /// The message that stands for the subagent whose this is, or 0.
     pub within: u64 = 0
-    /// For a subagent, what it runs on, and when it was done, or 0. `at` is when it was started.
+    /// For a subagent, what it runs on.
     pub by: engine.Choice = engine.Choice {}
+    /// When a subagent was done, or the chat was compacted. It is 0 before that, and stays 0 if nothing came of it.
+    /// For a subagent, `at` is when it was started.
     pub ended: i64 = 0
 }
 
@@ -100,6 +121,8 @@ pub enum Author {
     Subagent
     /// What a subagent was told to do.
     Task
+    /// Where the agent compacted the chat. The text is how much there was of it, or "".
+    Compaction
     /// Tyto itself, when something went wrong.
     Tyto
 }
@@ -120,6 +143,8 @@ pub enum Order {
     Delete(u64)
     /// Does nothing while the chat is answering.
     Say { chat: u64, text: str }
+    /// Has the agent compact a chat, if it can.
+    Compact(u64)
     Stop(u64)
     Terminal(engine.TerminalOrder)
 }
@@ -135,6 +160,8 @@ pub enum News {
     More { chat: u64, message: u64, text: str }
     /// A message as it stays, in place of the one with its id.
     Finished { chat: u64, message: engine.Message }
+    /// Nothing came of a message that was added.
+    Removed { chat: u64, message: u64 }
     /// What a chat can choose from an agent, and what it has when it didn't.
     Models { agent: engine.Agent, all: Vec<engine.Model>, usual: engine.Choice }
     /// Chats aren't being saved, and why.
@@ -215,6 +242,9 @@ priv struct Helper {
 
 /// How many agents may work for others in one chat at a time.
 priv const HELPERS_MAX: u64 = 6
+
+/// What stands for a line of `Author.Compaction` where agents have ids for what they write.
+priv const COMPACTION: str = "compaction"
 
 /// How many letters of the first message name a chat.
 priv const NAME_LETTERS: u64 = 48
@@ -366,6 +396,7 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { pty.P
             if another {
                 e.chats[at].thread = ""
                 e.chats[at].thread_agent = choice.agent
+                e.chats[at].context = engine.Context {}
             }
             let thread = e.chats[at].thread.clone()
             let told = if thread == "" { engine.handover(e.messages(chat), text) } else { text.clone() }
@@ -381,6 +412,18 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { pty.P
                     e.claudes.say(chat, thread, choice, told)
                     if unnamed { e.claudes.find_name(chat, text) }
                 }
+            }
+        }
+        .Compact(chat) => {
+            let at = e.find(chat) ?? return
+            if !e.chats[at].can_compact() { return }
+            e.chats[at].state = .Compacting
+            e.save_chat(at)
+            e.add_compaction(chat)
+            let (thread, choice) = (e.chats[at].thread.clone(), e.chats[at].choice.clone())
+            match choice.agent {
+                .Codex => e.codex.compact(chat, thread, choice)
+                .Claude => e.claudes.compact(chat, thread, choice)
             }
         }
         .Stop(chat) => {
@@ -504,6 +547,31 @@ fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.sys.C
             e.count_subagents(chat)
         }
         .Asked { chat, call, within, what } => e.help(chat, call, within, what)
+        .Filled { chat, context } => {
+            let at = e.find(chat) ?? return
+            if context.tokens > 0 { e.chats[at].context.tokens = context.tokens }
+            if context.most > 0 { e.chats[at].context.most = context.most }
+            e.news.push(.Chats(e.chats.clone()))
+        }
+        .Compacting { chat } => {
+            e.now_doing(chat, .Running)
+            e.add_compaction(chat)
+        }
+        .Compacted { chat } => {
+            let at = e.find(chat) ?? return
+            // Agents only guess how much is left. The next answer tells.
+            e.chats[at].context.tokens = 0
+            e.save_chat(at)
+            e.now_doing(chat, .Thinking)
+            let line = e.find_writing(chat, COMPACTION) ?? return
+            e.writing[line].message.ended = seconds()
+            e.finish(line)
+        }
+        .NotCompacted { chat } => {
+            e.now_doing(chat, .Thinking)
+            let .Ok(writing) = try e.writing.remove(e.find_writing(chat, COMPACTION) ?? return) else { return }
+            e.news.push(.Removed { chat, message: writing.message.id })
+        }
         .Named { chat, name } => {
             let .Ok((_, first)) = try e.naming.remove(e.naming.find_index({ naming => naming.0 == chat }) ?? return) else { return }
             let at = e.find(chat) ?? return
@@ -512,7 +580,12 @@ fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.sys.C
             e.chats[at].name = first_line(name)
             e.save_chat(at)
         }
-        .Forgot { chat } => if e.find(chat) is .Some(at) { e.add(chat, .Tyto, "${e.chats[at].thread_agent.name()} no longer has this chat, so it doesn't know what was said before.") }
+        .Forgot { chat } => {
+            let at = e.find(chat) ?? return
+            e.chats[at].thread = ""
+            e.chats[at].context = engine.Context {}
+            e.add(chat, .Tyto, "${e.chats[at].thread_agent.name()} no longer has this chat, so it doesn't know what was said before.")
+        }
         .Ended { chat, how } => {
             let at = e.find(chat) ?? return
             e.finish_all(chat)
@@ -522,6 +595,8 @@ fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.sys.C
             e.chats[at].subagents = []
             match how {
                 .Done => {}
+                // Its line says that nothing came of it.
+                .Stopped if e.chats[at].state == .Compacting => {}
                 .Stopped => e.add(chat, .Tyto, "Stopped.")
                 .Failed(why) => e.add(chat, .Tyto, why)
             }
@@ -614,6 +689,16 @@ priv fn Engine.find(e: engine.Engine, chat: u64) -> Option<u64> { e.chats.find_i
 
 priv fn Engine.find_subagent(e: engine.Engine, chat: u64, sub: str) -> Option<u64> { e.subagents.find_index({ working => working.chat == chat && working.sub == sub }) }
 
+/// Adds the line that shows that the agent compacts a chat, unless there is one.
+priv fn Engine.add_compaction(mut e: engine.Engine, chat: u64) needs { std.sys.Clock } {
+    let at = e.find(chat) ?? return
+    if e.find_writing(chat, COMPACTION) is .Some(_) { return }
+    let tokens = e.chats[at].context.tokens
+    let message = e.next_message(.Compaction, if tokens == 0 { "" } else { "${engine.how_many(tokens)} tokens" })
+    e.news.push(.Added { chat, message: message.clone() })
+    e.writing.push(Writing { chat, item: COMPACTION.clone(), told: message.text.len(), message })
+}
+
 /// Saves what is known of a subagent now, and tells it.
 priv fn Engine.tell_subagent(mut e: engine.Engine, at: u64) needs { std.sys.Fs } {
     let (chat, message) = (e.subagents[at].chat, e.subagents[at].message.clone())
@@ -633,7 +718,8 @@ priv fn Engine.now_doing(mut e: engine.Engine, chat: u64, wanted: engine.ChatSta
     let at = e.find(chat) ?? return
     // It isn't what the agent thinks about that one waits for while its subagents work.
     let state: engine.ChatState = if wanted == .Thinking && !e.chats[at].subagents.is_empty() { .Running } else { wanted }
-    if e.chats[at].state == state { return }
+    // It has nothing to do but that.
+    if e.chats[at].state == state || e.chats[at].state == .Compacting { return }
     e.chats[at].state = state
     e.news.push(.Chats(e.chats.clone()))
 }
@@ -716,6 +802,11 @@ priv fn zone_at(at: i64) -> i64 needs { std.sys.Clock } {
 /// A time as people say it, such as "1m 5s".
 pub fn how_long(seconds: i64) -> str {
     if seconds < 60 { "${seconds}s" } else if seconds < 3600 { "${seconds / 60}m ${seconds % 60}s" } else { "${seconds / 3600}h ${seconds % 3600 / 60}m" }
+}
+
+/// A number as people say it when it is large, such as "167k".
+pub fn how_many(count: i64) -> str {
+    if count < 1000 { "${count}" } else if count < 999_500 { "${(count + 500) / 1000}k" } else { "${(count + 50_000) / 1_000_000}.${(count + 50_000) / 100_000 % 10}M" }
 }
 
 /// The start of a message, to name its chat until there is a better name.

@@ -49,11 +49,39 @@ Something is always lost, so every harness does it as late as it dares.
 
 **In Tyto the agent does it**, as in T3 Code. Codex and Claude know their own models best, and only they can change their own context. Tyto does three things around it:
 
-- shows how full the context is,
-- puts a line in the chat where the agent made room, and has a button to do it now,
+- shows how full the context is, as a ring in the box you write in,
+- puts a line in the chat where the agent compacted it. A click on the ring compacts it now, and so does `/compact`,
 - keeps the whole chat in its own database. What the agent forgets, you can still read.
 
-Codex only says *that* it made room. It doesn't show the summary, so Tyto can't either.
+```mermaid
+sequenceDiagram
+  participant W as Window
+  participant E as Engine
+  participant A as Codex or Claude
+  W->>E: order: Compact
+  E-->>W: news: a line, "Compacting 167k tokens…"
+  E->>A: thread/compact/start, or /compact
+  A-->>E: it has begun
+  A->>A: has its model write a summary
+  A-->>E: it is done
+  E-->>W: news: "Compacted 167k tokens", saved
+```
+
+When an agent does it by itself on the way to an answer, the same line stands among its steps.
+
+| | Codex | Claude |
+|---|---|---|
+| **How it is asked** | A request, `thread/compact/start` | The message `/compact` |
+| **How it says so** | An item, `contextCompaction`, that starts and completes | `status` with `compacting`, then `compact_boundary` |
+| **How full it is** | After each answer of its model, with the most it can read | The tokens after each answer of its model, the most at the end of a turn |
+| **Stopped halfway** | Goes on as before | Goes on as before |
+
+- **The ring goes away after compacting** until the next answer, because agents only guess what is left.
+- **Claude tries by itself again and again** when a chat is full, and may give up at once because there is too little to leave out. That leaves no line.
+- **Codex only says *that* it compacted.** It doesn't show the summary, so Tyto doesn't show Claude's either.
+- **Another agent starts afresh** with what [Tyto tells it](architecture.md#today), so there is nothing to compact until it has answered.
+
+T3 Code also offers to compact a long chat with Claude when you come back to it late. Anthropic no longer has it in its cache then, so reading all of it again costs more. Tyto doesn't yet.
 
 ## Harness or wrapper
 

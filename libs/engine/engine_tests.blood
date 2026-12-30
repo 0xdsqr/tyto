@@ -518,3 +518,66 @@ test "a subagent is kept with what it did and what it ran on, and counts while i
         e.close()
     }
 }
+
+/// A chat with Codex in which something was said, and which is `tokens` full.
+priv fn told_chat(mut e: Engine, tokens: i64) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs } {
+    e.send(.New)
+    e.send(.Rename { chat: 1, name: "Owls" })
+    e.hear(.Opened { chat: 1, thread: "t1" })
+    e.hear(.Filled { chat: 1, context: Context { tokens, most: 200_000 } })
+}
+
+test "a chat is compacted once at a time, and keeps a line where that was" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\nexit 127\n")?
+        told_chat(mut e, 167_400)
+        for _ in 0..2 { e.send(.Compact(1)) }
+        e.hear(.Compacting { chat: 1 })
+        assert e.chats[0].state == .Compacting && e.writing.len() == 1
+        // Codex's own guess of what is left comes first.
+        e.hear(.Filled { chat: 1, context: Context { tokens: 9 } })
+        e.hear(.Compacted { chat: 1 })
+        assert e.chats[0].state == .Compacting && e.chats[0].context == Context { tokens: 0, most: 200_000 }
+        e.hear(.Ended { chat: 1, how: .Done })
+        let kept = e.messages(1)
+        assert kept.len() == 1 && kept[0].author == .Compaction && kept[0].text == "167k tokens" && kept[0].ended > 0
+        let saved = try e.store.kept()
+        assert saved is .Ok(all) && all.chats[0].context.most == 200_000
+        e.close()
+    }
+}
+
+test "compacting that is stopped leaves its line, and one that an agent gave up leaves none" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\nexit 127\n")?
+        told_chat(mut e, 0)
+        e.send(.Compact(1))
+        e.hear(.Ended { chat: 1, how: .Stopped })
+        let kept = e.messages(1)
+        assert kept.len() == 1 && kept[0].author == .Compaction && kept[0].text == "" && kept[0].ended == 0
+        let _ = e.take_news()
+        e.hear(.Compacting { chat: 1 })
+        assert e.chats[0].state == .Running
+        e.hear(.NotCompacted { chat: 1 })
+        assert e.take_news().any({ news => news == .Removed { chat: 1, message: 2 } })
+        assert e.messages(1).len() == 1 && e.writing.is_empty()
+        e.close()
+    }
+}
+
+test "only what the next agent has itself can be compacted" {
+    let chat = Chat { id: 1, thread: "t1" }
+    assert chat.can_compact()
+    assert !Chat { thread: "", ..chat.clone() }.can_compact() && !Chat { state: .Writing, ..chat.clone() }.can_compact()
+    assert !Chat { choice: Choice { agent: .Claude }, ..chat.clone() }.can_compact()
+}
+
+test "large numbers are short, and a context is never more than full" {
+    for (count, words) in [(999i64, "999"), (1000, "1k"), (167_400, "167k"), (999_499, "999k"), (999_500, "1.0M"), (1_260_000, "1.3M")] { assert how_many(count) == words }
+    assert Context { tokens: 5, most: 0 }.percent() is .None && Context { tokens: 0, most: 5 }.percent() is .None
+    assert Context { tokens: 383, most: 1000 }.percent() == .Some(38) && Context { tokens: 9, most: 5 }.percent() == .Some(100)
+}

@@ -13,7 +13,7 @@ flowchart LR
   subgraph app[Tyto]
     window["<b>Window</b><br><code>app/</code>"]
     engine["<b>Engine</b><br><code>libs/engine</code>"]
-    window -- "Open, New, Rename, Settle,<br>Choose, Say, Stop, Terminal" --> engine
+    window -- "Open, New, Rename, Settle,<br>Choose, Say, Compact, Stop, Terminal" --> engine
     engine -- "Models, Chats, Opened,<br>Added, More, Finished, Terminal" --> window
   end
   engine --- db[("tyto.db")]
@@ -73,9 +73,10 @@ sequenceDiagram
 - **The agents say which models there are**, and how long each can think. Asking costs nothing. Tyto has no list of its own, and only keeps which ones you gave a star, in the settings. A chat starts with what your settings for that agent say, or with what you chose in the chat before it. Tyto keeps your choice for each chat, and sends it with every message.
 - **What the agent does on the way** shows in the chat, one line each: what it thought, the commands it ran, and the files it read. A line with more to it unfolds. Codex often says only that it thought and not what, and then the line says for how long. Above them stands how long it has been working. Once the answer is there, only that line stays, and a click on it brings the others back.
 - **An agent can start others**, which work for it. Each is one line in the chat, and [Subagents](#subagents) says more.
+- **An agent's context can be compacted**, by itself when it is full, or when you click the ring that shows how full it is. [Compaction](agents.md#compaction) says how.
 - **A chat names itself.** It starts with the first words you said. Tyto asks the same agent for a title too, apart from the chat and with no record of it: Codex with the least thinking the model has, and Claude with Haiku, its smallest model. A name you typed always stays.
 - **Copying.** Point at a message of yours or an answer to see its time and a button that copies all of it, an answer as the Markdown that the agent wrote. You can also select text across messages and copy that.
-- **Each chat is quiet, thinking, running a command or writing.** The engine says so with the list of chats. In the sidebar a ring turns while a chat works, and a dot stays until you have looked at what it did.
+- **Each chat is quiet, thinking, running a command, writing or compacting.** The engine says so with the list of chats. In the sidebar a ring turns while a chat works, and a dot stays until you have looked at what it did.
 - **A new chat isn't in the sidebar** until its first message, which names it. Tyto keeps one such chat at most.
 - **Chats can't be deleted in the window yet.** The engine can, and the agent would keep its own record of the thread.
 - **Agents can only read.** They work in an empty folder of their own, and can't change a file or ask you a question yet. [What each may do](agents.md#what-they-may-do-today) says more.
@@ -97,17 +98,19 @@ erDiagram
     text level "how long it thinks"
     int used "when something last happened"
     int settled "when it was put away, or 0"
+    int tokens "how much of its context is in use, or 0 if that isn't known"
+    int most "how much its model can read, or 0"
   }
   MESSAGE {
     int id
     int chat
-    text author "you, agent, thinking, command, step, subagent, task or tyto"
+    text author "you, agent, thinking, command, step, subagent, task, compaction or tyto"
     text text
     int at "when it was finished"
     int within "the subagent whose this is, or 0"
     text agent "for a subagent: codex or claude"
     text model "for a subagent"
-    int ended "for a subagent: when it was done, or 0 if it was stopped"
+    int ended "for a subagent or a compaction: when it was done, or 0 if it was stopped"
   }
 ```
 
@@ -223,10 +226,10 @@ These are plain data, the same for every agent.
 | Say something, now or after this turn | More text for an item |
 | Stop | A question for you, or one that is settled |
 | Answer a question | How full the agent's context is |
-| Make room (compact) | An agent started, stopped or failed |
+| Compact the agent's context | An agent started, stopped or failed |
 | Open, type in, resize or close a terminal | Bytes from a terminal, or that it ended |
 
-An **item** is one thing in a chat: a message, thinking, a command, an edit, a tool, a plan, or a line that says the agent made room. A **turn** is everything an agent does with one message from you.
+An **item** is one thing in a chat: a message, thinking, a command, an edit, a tool, a plan, or a line that says the agent compacted its context. A **turn** is everything an agent does with one message from you.
 
 ## Sending a message
 

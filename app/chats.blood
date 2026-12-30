@@ -79,6 +79,8 @@ pub enum ChatMsg {
     ChooseModel(str)
     ChooseLevel(str)
     Send
+    /// Has the agent compact the chat now.
+    Compact
     Stop
     Hear(engine.News)
     JumpTo(u64)
@@ -155,9 +157,18 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
             let (chat, text) = (chats.open.id, chats.draft.text())
             // The message stays in the box while an answer is coming.
             if chat == 0 || chats.is_answering(chat) || text.trim() == "" { return }
+            // People who know the agents from a terminal type this.
+            if text.trim() == "/compact" {
+                if chats.can_compact() {
+                    chats.orders.push(.Compact(chat))
+                    chats.draft.set("")
+                }
+                return
+            }
             chats.orders.push(.Say { chat, text })
             chats.draft.set("")
         }
+        .Compact => if chats.can_compact() { chats.orders.push(.Compact(chats.open.id)) }
         .Stop => chats.orders.push(.Stop(chats.open.id))
         .Hear(news) => chats.hear(move news, mut cmds)
         .JumpTo(message) => chats.open.jump = .Some(message)
@@ -195,6 +206,16 @@ pub fn Chats.agent(chats: tyto.Chats, id: u64) -> engine.Agent {
 }
 
 pub fn Chats.is_answering(chats: tyto.Chats, id: u64) -> bool { chats.doing(id) != .Quiet }
+
+pub fn Chats.can_compact(chats: tyto.Chats) -> bool {
+    if chats.find(chats.open.id) is .Some(chat) { chat.can_compact() } else { false }
+}
+
+/// How full the context of the open chat is, in percent, if the agent that answers next has one and said so.
+pub fn Chats.fullness(chats: tyto.Chats) -> Option<i64> {
+    let chat = chats.find(chats.open.id)?
+    if chat.thread_agent == chat.choice.agent { chat.context.percent() } else { .None }
+}
 
 pub fn Chats.doing(chats: tyto.Chats, id: u64) -> engine.ChatState {
     if chats.find(id) is .Some(chat) { chat.state } else { .Quiet }
@@ -261,6 +282,7 @@ priv fn Chats.hear(mut chats: tyto.Chats, move news: engine.News, mut cmds: ui.C
             chats.open.messages[at].write("${chats.open.messages[at].message.text}${text}")
         }
         .Finished { chat, message } => if chats.open.find(chat, message.id) is .Some(at) { chats.open.messages[at] = tyto.show_message(message) }
+        .Removed { chat, message } => if chat == chats.open.id { chats.open.messages.retain({ shown => shown.message.id != message }) }
         .Models { agent, all, usual } => {
             chats.models.retain({ model => model.agent != agent })
             for model in move all { chats.models.push(move model) }

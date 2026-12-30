@@ -25,6 +25,9 @@ priv const TITLE: str = "{\"type\":\"object\",\"properties\":{\"title\":{\"type\
 /// How Claude writes that a message isn't from a model but from the program itself.
 priv const ITSELF: str = "<synthetic>"
 
+/// What Claude Code compacts for. More can follow, about what to keep.
+const COMPACT: str = "/compact"
+
 pub const SIGN_IN_CLAUDE: str = "Claude isn't signed in. Run `claude` in a terminal and sign in there, then try again."
 
 pub struct Claude {
@@ -48,6 +51,10 @@ pub struct Claude {
     /// Whether anything was said in this turn, and whether Claude isn't signed in.
     priv said: bool = false
     priv signed_out: bool = false
+    /// Whether it was told to compact, and hasn't.
+    priv to_compact: bool = false
+    /// The model that answered last, by its full name.
+    priv model: str = ""
     /// What the tool to ask other agents says of itself, or "" if there is none.
     pub tool: str = ""
     /// The subagents that use it, each after the id of that step.
@@ -120,6 +127,7 @@ pub fn Claude.say(mut c: engine.Claude, text: str) {
     c.turn = .Asked
     c.said = false
     c.signed_out = false
+    c.to_compact = text.starts_with(COMPACT)
     c.steps = 0
     c.subagents.clear()
     c.askers.clear()
@@ -200,7 +208,16 @@ priv fn Claude.read(mut c: engine.Claude, line: [u8]) {
         return
     }
     match text_at(message, "type") {
-        "system" => if text_at(message, "subtype") == "init" { c.began(text_at(message, "session_id")) }
+        "system" => match text_at(message, "subtype") {
+            "init" => c.began(text_at(message, "session_id"))
+            "status" => c.status(message)
+            "compact_boundary" => {
+                c.to_compact = false
+                c.said = true
+                if c.job is .Chat(chat) { c.events.push(.Compacted { chat }) }
+            }
+            _ => {}
+        }
         "stream_event" => if message.get("event") is .Some(event) { c.wrote(event) }
         "assistant" => {
             if text_at(message, "error") == "authentication_failed" { c.signed_out = true }
@@ -302,11 +319,31 @@ priv fn Claude.began(mut c: engine.Claude, thread: str) {
     c.events.push(.Opened { chat, thread: thread.clone() })
 }
 
+/// Claude says when it starts to compact, and when it didn't get that done. If it was told to, the result says
+/// why. By itself it tries again and again when a chat is full, and mostly gives up at once.
+priv fn Claude.status(mut c: engine.Claude, message: std.json.DocNode) {
+    let .Chat(chat) = c.job else { return }
+    if text_at(message, "status") == "compacting" {
+        // It begins with this, and listens from here on.
+        if c.turn == .Asked { c.turn = .Running }
+        c.events.push(.Compacting { chat })
+    } else if text_at(message, "compact_result") == "failed" && !c.to_compact && c.turn != .Stopping { c.events.push(.NotCompacted { chat }) }
+}
+
 /// A little more of an answer, as the model writes it.
 priv fn Claude.wrote(mut c: engine.Claude, event: std.json.DocNode) {
     let .Chat(chat) = c.job else { return }
     match text_at(event, "type") {
-        "message_start" => if event.get("message") is .Some(message) { c.answer = text_at(message, "id") }
+        "message_start" => if event.get("message") is .Some(message) {
+            c.answer = text_at(message, "id")
+            c.model = text_at(message, "model")
+        }
+        // The next request has all of this in it.
+        "message_delta" => if event.get("usage") is .Some(usage) {
+            let tokens: i64 = 0
+            for part in ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"] { tokens += number_at(usage, part) }
+            c.events.push(.Filled { chat, context: engine.Context { tokens } })
+        }
         "content_block_start" => {
             let kind = if event.get("content_block") is .Some(block) { text_at(block, "type") } else { "" }
             c.item = "${c.answer} ${number_at(event, "index")}"
@@ -424,6 +461,11 @@ priv fn Claude.result(mut c: engine.Claude, result: std.json.DocNode) {
             if result.get("structured_output") is .Some(named) && !failed { c.events.push(.Named { chat, name: text_at(named, "title") }) }
         }
         .Chat(chat) => {
+            if result.get("modelUsage") is .Some(usage) {
+                // It has this at the end of its name when it takes a million tokens.
+                let used: Option<std.json.DocNode> = if usage.get(c.model) is .Some(own) { .Some(own) } else { usage.get("${c.model}[1m]") }
+                if used is .Some(own) { c.events.push(.Filled { chat, context: engine.Context { most: number_at(own, "contextWindow") } }) }
+            }
             if c.turn == .Stopping { return c.end(.Stopped) }
             if text_at(result, "startup_failure_reason") == "resume_target_not_found" {
                 c.turn = .None
@@ -433,6 +475,7 @@ priv fn Claude.result(mut c: engine.Claude, result: std.json.DocNode) {
                 return
             }
             if failed { return c.end(.Failed(c.failure(result))) }
+            if c.to_compact { return c.end(.Failed(text.replace("Error: ", ""))) }
             // Claude's own commands, such as /cost, answer without a model.
             if !c.said && text != "" { c.say_part(chat, "result", .Agent, text) }
             c.end(.Done)

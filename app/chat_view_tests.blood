@@ -613,3 +613,54 @@ test "subagents at work stand after the name of their chat, before its terminals
     window.click(after.child("helpers"))
     assert window.app.chats.orders == [.Open(1)]
 }
+
+priv fn compact_chat(state: engine.ChatState, tokens: i64) -> Window {
+    let window = window(state)
+    window.app.chats.all[1].thread = "t1"
+    window.app.chats.all[1].context = engine.Context { tokens, most: 100 }
+    window.redraw()
+    window
+}
+
+test "the ring compacts a chat, and only shows how full it is while the agent works" {
+    let ring = card().child("tools").child("context")
+    assert compact_chat(.Quiet, 0).scene.rect_of(ring) is .None
+    let window = compact_chat(.Quiet, 38)
+    window.click(ring)
+    assert window.app.chats.orders == [.Compact(2)]
+    let working = compact_chat(.Writing, 38)
+    working.click(ring)
+    assert working.scene.rect_of(ring) is .Some(_) && working.app.chats.orders.is_empty()
+}
+
+test "/compact is an order, and stays in the box without anything to compact" {
+    for (thread, orders, left) in [("t1", [engine.Order.Compact(2)].to_vec(), ""), ("", [], "/compact")] {
+        let window = compact_chat(.Quiet, 38)
+        window.app.chats.all[1].thread = thread.clone()
+        window.click(message_field())
+        type_in(mut window, "/compact")
+        window.input(.Key { key: .Enter, mods: ui.Mods {} })
+        assert window.app.chats.orders == orders && window.app.chats.draft.text() == left
+    }
+}
+
+test "compacting after an answer isn't a part of it, and on the way to one it is" {
+    let window = window(.Compacting)
+    add(mut window, 2, .Command, "ls", 0)
+    add(mut window, 3, .Agent, "Two", 5)
+    add(mut window, 4, .Compaction, "167k tokens", 500)
+    // The command under "Worked for" is folded.
+    let foot = in_column("foot 3")
+    assert window.scene.rect_of(foot) is .Some(above) && window.scene.rect_of(in_column("row 5")) is .Some(line) && line.y > above.y
+    window.app.chats.all[1].state = .Running
+    window.redraw()
+    assert window.scene.rect_of(foot) is .None
+}
+
+test "the line of a compaction says how much there was, unless nothing came of it" {
+    let message = engine.Message { id: 1, author: .Compaction, text: "167k tokens" }
+    assert compaction_words(message, true) == "Compacting 167k tokens…"
+    assert compaction_words(message, false) == "Not compacted"
+    assert compaction_words(engine.Message { ended: 9, ..message.clone() }, false) == "Compacted 167k tokens"
+    assert compaction_words(engine.Message { ended: 9, text: "", ..message.clone() }, false) == "Compacted"
+}
