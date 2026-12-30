@@ -1,7 +1,8 @@
 namespace engine
 
-/// Speaks like Codex for one turn, names the chat, and then ends when its input does.
+/// Speaks like Codex for one turn, names the chat, and then ends when its input does. There is no Claude.
 priv const STAND_IN: str = "#!/bin/sh
+case \"$$*\" in *claude*) exit 127;; esac
 echo 'Welcome to your shell'
 read -r line; echo '{\"id\":1,\"result\":{}}'
 read -r line; read -r line; echo '{\"id\":2,\"result\":{\"config\":{}}}'
@@ -154,7 +155,7 @@ test "Codex says what it can do before anything is said" {
         defer std.r#test.TempDir.close_quiet(move temp)
         let e = open_with(std.r#test.TempDir.path(temp), STAND_IN)?
         finish(mut e)
-        assert e.take_news()[1] == .Models { all: [Model { id: "owl", name: "Owl" }], usual: Choice { model: "owl" } }
+        assert e.take_news()[1] == .Models { agent: .Codex, all: [Model { id: "owl", name: "Owl" }], usual: Choice { model: "owl" } }
         e.close()
     }
 }
@@ -218,7 +219,7 @@ test "a chat says what its agent is doing" {
         e.send(.Say { chat: 1, text: "Hello" })
         let states: Vec<ChatState> = [e.chats[0].state]
         for event in [
-            CodexEvent.Ran { chat: 1, command: "ls" }, .Returned { chat: 1 }, .More { chat: 1, item: "m", author: .Agent, text: "Hi" }
+            AgentEvent.Did { chat: 1, author: .Command, text: "ls" }, .Returned { chat: 1 }, .More { chat: 1, item: "m", author: .Agent, text: "Hi" }
             .Said { chat: 1, item: "m", author: .Agent, text: "Hi" }, .Said { chat: 1, item: "r", author: .Thinking, text: "" }, .Ended { chat: 1, how: .Done }
         ] {
             e.codex.events.push(event.clone())
@@ -287,4 +288,158 @@ test "messages keep the time they were finished" {
 
 test "how long something took is said in two parts at most" {
     assert how_long(0) == "0s" && how_long(59) == "59s" && how_long(65) == "1m 5s" && how_long(2 * 3600 + 61) == "2h 1m"
+}
+
+/// Speaks like Claude: says which models there are, names a chat, and answers in one, but for the thread
+/// `gone`, which it doesn't have. It answers with what it was started with. There is no Codex.
+priv const CLAUDE_STAND_IN: str = "#!/bin/sh
+echo 'Welcome to your shell'
+case \"$$*\" in
+*app-server*) exit 127;;
+*persistence*settings*)
+  echo '{\"type\":\"control_response\",\"response\":{\"request_id\":\"models\",\"response\":{\"models\":[{\"value\":\"owl\",\"displayName\":\"Owl\"}]}}}'
+  echo '{\"type\":\"control_response\",\"response\":{\"request_id\":\"settings\",\"response\":{\"applied\":{\"model\":\"owl\"}}}}';;
+*safe-mode*)
+  read -r line; echo '{\"type\":\"result\",\"structured_output\":{\"title\":\"Saying hello\"}}';;
+*resume*gone*)
+  echo '{\"type\":\"result\",\"is_error\":true,\"startup_failure_reason\":\"resume_target_not_found\"}';;
+*)
+  how=new; case \"$$*\" in *resume*) how=resumed;; esac
+  case \"$$*\" in *wren*) how=\"$$how wren\";; esac
+  while read -r line; do
+    echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}'
+    echo '{\"type\":\"assistant\",\"message\":{\"id\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"I am '\"$$how\"'\"}]}}'
+    echo '{\"type\":\"result\",\"result\":\"\"}'
+    how=\"$$how, again\"
+  done;;
+esac
+cat > /dev/null
+"
+
+test "Claude answers in a process that goes on, until the chat wants another model" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), CLAUDE_STAND_IN)?
+        e.send(.New)
+        e.send(.Choose { chat: 1, choice: Choice { agent: .Claude } })
+        for text in ["Hello", "More"] {
+            e.send(.Say { chat: 1, text: text.clone() })
+            finish(mut e)
+        }
+        // A chat that has begun stays with its agent, but can take another of its models.
+        e.send(.Choose { chat: 1, choice: Choice { agent: .Codex } })
+        e.send(.Choose { chat: 1, choice: Choice { agent: .Claude, model: "wren" } })
+        e.send(.Say { chat: 1, text: "Last" })
+        finish(mut e)
+        assert messages(mut e, 1) == [(.You, "Hello"), (.Agent, "I am new"), (.You, "More"), (.Agent, "I am new, again"), (.You, "Last"), (.Agent, "I am resumed wren")]
+        let kept = try e.store.kept()
+        assert kept is .Ok(all) && timeless(all.chats) == [Chat { id: 1, name: "Saying hello", thread: "s1", choice: Choice { agent: .Claude, model: "wren" } }]
+        e.close()
+    }
+}
+
+test "Claude says which models it has, before anything is said" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), CLAUDE_STAND_IN)?
+        finish(mut e)
+        assert e.take_news()[1] == .Models { agent: .Claude, all: [Model { agent: .Claude, id: "owl", name: "Owl" }], usual: Choice { agent: .Claude, model: "owl" } }
+        assert !e.is_busy()
+        e.close()
+    }
+}
+
+test "a chat that Claude forgot goes on in a new thread" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), CLAUDE_STAND_IN)?
+        e.send(.New)
+        e.send(.Rename { chat: 1, name: "Mine" })
+        e.send(.Choose { chat: 1, choice: Choice { agent: .Claude } })
+        e.chats[0].thread = "gone"
+        e.send(.Say { chat: 1, text: "Hello" })
+        finish(mut e)
+        assert messages(mut e, 1) == [(.You, "Hello"), (.Tyto, "Claude no longer has this chat, so it doesn't know what was said before."), (.Agent, "I am new")]
+        assert e.chats[0].thread == "s1"
+        e.close()
+    }
+}
+
+test "what was said to a Claude that forgot isn't said again once it is stopped" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        // It says so, and then takes its time to end.
+        let forgetful = "#!/bin/sh\ncase \"$$*\" in *partial*) echo '{\"type\":\"result\",\"is_error\":true,\"startup_failure_reason\":\"resume_target_not_found\"}'; exec sleep 60;; esac\nexit 127\n"
+        let e = open_with(std.r#test.TempDir.path(temp), forgetful)?
+        e.send(.New)
+        e.send(.Rename { chat: 1, name: "Mine" })
+        e.send(.Choose { chat: 1, choice: Choice { agent: .Claude } })
+        e.send(.Say { chat: 1, text: "Hello" })
+        run_for(mut e, 1)
+        // Until it is to be said again.
+        for _ in 0..1000 { if e.claudes.waiting.is_empty() { run_for(mut e, 1) } }
+        assert e.chats[0].state != .Quiet
+        e.send(.Stop(1))
+        run_for(mut e, 2)
+        assert e.chats[0].state == .Quiet
+        assert e.claudes.waiting.is_empty()
+        assert messages(mut e, 1).len() == 3
+        e.close()
+    }
+}
+
+test "the next Claude of a chat waits until the last one is gone, and the window doesn't" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let slow = CLAUDE_STAND_IN.replace("cat > /dev/null\n", "cat > /dev/null\nexec > /dev/null\nsleep 0.4\n")
+        let e = open_with(std.r#test.TempDir.path(temp), slow)?
+        e.send(.New)
+        e.send(.Rename { chat: 1, name: "Mine" })
+        e.send(.Choose { chat: 1, choice: Choice { agent: .Claude } })
+        e.send(.Say { chat: 1, text: "Hello" })
+        while e.is_answering() { run_for(mut e, 1) }
+        e.send(.Choose { chat: 1, choice: Choice { agent: .Claude, model: "wren" } })
+        e.send(.Say { chat: 1, text: "More" })
+        let (longest, most) = (0u64, 0u64)
+        while e.is_answering() {
+            let start = std.sys.Clock.now()
+            run_for(mut e, 1)
+            longest = std.num.max(longest, std.sys.Clock.now() - start)
+            let running = 0u64
+            for at in 0..e.claudes.runs.len() { if e.claudes.runs[at].job == .Chat(1) { running += 1 } }
+            most = std.num.max(most, running)
+        }
+        assert most == 1
+        assert longest < 300_000_000
+        let said = messages(mut e, 1)
+        assert said[said.len() - 1] == (.Agent, "I am resumed wren")
+        e.close()
+    }
+}
+
+test "a Claude that hasn't begun is stopped by ending it" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\ncase \"$$*\" in *partial*) sleep 60;; esac\nexit 127\n")?
+        e.send(.New)
+        e.send(.Choose { chat: 1, choice: Choice { agent: .Claude } })
+        // Before it was even started, and then while it starts.
+        for rounds in [0u64, 20] {
+            e.send(.Say { chat: 1, text: "Hello" })
+            run_for(mut e, rounds)
+            e.send(.Stop(1))
+            run_for(mut e, 5)
+            assert e.chats[0].state == .Quiet
+        }
+        finish(mut e)
+        assert !e.is_busy()
+        assert messages(mut e, 1) == [(.You, "Hello"), (.Tyto, "Stopped."), (.You, "Hello"), (.Tyto, "Stopped.")]
+        e.close()
+    }
 }

@@ -1,12 +1,12 @@
 # How Tyto is built
 
-Tyto is one window for terminals and coding agents. It runs the agents you already have, such as Codex, and doesn't replace them. [Agents](agents.md) explains what that means and how other projects do it.
+Tyto is one window for terminals and coding agents. It runs the agents you already have, Codex and Claude, and doesn't replace them. [Agents](agents.md) explains what that means and how other projects do it.
 
 **Most of this page is the plan.** [What works today](#what-works-today) says how far it is. Each step at the end adds a part, and this page changes with it.
 
 ## What works today
 
-You can chat with Codex, choose its model and how long it thinks, keep several chats and rename them, settle the ones that are done, and come back to them after you quit. Opening a settled chat takes it back. You can also open terminals, on their own or beside a chat. [Terminals](#terminals) says how those work.
+You can chat with Codex and Claude, choose the model and how long it thinks, keep several chats and rename them, settle the ones that are done, and come back to them after you quit. Opening a settled chat takes it back. You can also open terminals, on their own or beside a chat. [Terminals](#terminals) says how those work.
 
 ```mermaid
 flowchart LR
@@ -17,11 +17,12 @@ flowchart LR
     engine -- "Models, Chats, Opened,<br>Added, More, Finished, Terminal" --> window
   end
   engine --- db[("tyto.db")]
-  engine -- "JSON lines" --- codex["codex app-server"]
+  engine -- "JSON lines" --- codex["codex app-server<br>one for all chats"]
+  engine -- "JSON lines" --- claude["claude -p<br>one for each chat"]
   engine -- "bytes" --- shells["your shells"]
 ```
 
-A message today, in a new chat:
+A message today, in a new chat with Codex:
 
 ```mermaid
 sequenceDiagram
@@ -46,18 +47,37 @@ sequenceDiagram
   E-->>W: Chats: this one is quiet
 ```
 
-The title can come before, during or after the answer.
+The title can come before, during or after the answer. With Claude it is the same for the window and the engine. Only the end is different, because a `claude` has one chat:
 
-- **The engine runs inside the app**, on the same loop as the window. Each time round it takes what Codex has written so far, and never waits for more. While Codex answers, the loop looks every 30 ms. What a terminal prints wakes it at once.
+```mermaid
+sequenceDiagram
+  participant E as Engine
+  participant C as claude, for this chat
+  participant N as claude, for its name
+  E->>C: start it, and say the message
+  E->>N: start it: find a title
+  C-->>E: its id for the chat
+  C-->>E: thinking, steps, text
+  N-->>E: "Barn owl facts"
+  N-->>E: ends
+  C-->>E: result: the turn is over
+  E->>C: your next message
+  Note over C: ends after five minutes without one
+  E->>C: start it again with --resume and that id
+```
+
+- **The engine runs inside the app**, on the same loop as the window. Each time round it takes what the agents have written so far, and never waits for more. While an agent answers, the loop looks every 30 ms. What a terminal prints wakes it at once.
 - **One Codex for all chats.** It starts with Tyto, through your login shell, so it is the Codex you have in a terminal.
-- **Codex says which models there are**, and how long each can think. Tyto has no list of its own, and only keeps which ones you gave a star, in the settings. A chat starts with what your Codex settings say, or with what you chose in the chat before it. Tyto keeps your choice for each chat, and sends it with every message.
-- **What the agent does on the way** shows in the chat, one line each: what it thought, and the commands it ran. A line with more to it unfolds. Codex often says only that it thought and not what, and then the line says for how long. Above them stands how long it has been working. Once the answer is there, only that line stays, and a click on it brings the others back.
-- **A chat names itself.** It starts with the first words you said. As soon as Codex is at work on the answer, Tyto asks it for a title too, in a thread of its own that Codex keeps no record of, with the least thinking the model has. A name you typed always stays.
+- **One Claude for each chat**, because that is how `claude` works. It starts with your message and stays for the next one. After five minutes without one it ends, since each takes a few hundred megabytes. The next message starts it again in under a second, and Claude has its own record of the chat to go on with. The same happens when you choose another model, which `claude` is only told at its start. A chat never has two at once.
+- **A chat stays with its agent** once it has begun, as the other one doesn't know what was said. A new chat can have either.
+- **The agents say which models there are**, and how long each can think. Asking costs nothing. Tyto has no list of its own, and only keeps which ones you gave a star, in the settings. A chat starts with what your settings for that agent say, or with what you chose in the chat before it. Tyto keeps your choice for each chat, and sends it with every message.
+- **What the agent does on the way** shows in the chat, one line each: what it thought, the commands it ran, and the files it read. A line with more to it unfolds. Codex often says only that it thought and not what, and then the line says for how long. Above them stands how long it has been working. Once the answer is there, only that line stays, and a click on it brings the others back.
+- **A chat names itself.** It starts with the first words you said. Tyto asks the same agent for a title too, apart from the chat and with no record of it: Codex with the least thinking the model has, and Claude with Haiku, its smallest model. A name you typed always stays.
 - **Copying.** Point at a message of yours or an answer to see its time and a button that copies all of it, an answer as the Markdown that the agent wrote. You can also select text across messages and copy that.
 - **Each chat is quiet, thinking, running a command or writing.** The engine says so with the list of chats. In the sidebar a ring turns while a chat works, and a dot stays until you have looked at what it did.
 - **A new chat isn't in the sidebar** until its first message, which names it. Tyto keeps one such chat at most.
-- **Chats can't be deleted in the window yet.** The engine can, and Codex would keep its own record of the thread.
-- **Codex can only read.** It works in an empty folder of its own, and can't change a file or ask you a question yet.
+- **Chats can't be deleted in the window yet.** The engine can, and the agent would keep its own record of the thread.
+- **Agents can only read.** They work in an empty folder of their own, and can't change a file or ask you a question yet. [What each may do](agents.md#what-they-may-do-today) says more.
 - **Two tables**, which are below. The larger ones in [What is kept](#what-is-kept) come with the things they hold.
 - **One Tyto at a time saves.** A second one says so, and its new chats are gone when it quits.
 - **Tyto breaks a chat into lines itself.** `app/chat_layout.blood` gives everything its place before it is drawn. That is how it knows which letter is under the pointer, which Blood's own text doesn't say.
@@ -69,7 +89,8 @@ erDiagram
   CHAT {
     int id
     text name
-    text thread "Codex's own id for it"
+    text agent "codex or claude"
+    text thread "the agent's own id for it"
     text model
     text level "how long it thinks"
     int used "when something last happened"
@@ -78,7 +99,7 @@ erDiagram
   MESSAGE {
     int id
     int chat
-    text author "you, agent, thinking, command or tyto"
+    text author "you, agent, thinking, command, step or tyto"
     text text
     int at "when it was finished"
   }
@@ -115,10 +136,10 @@ flowchart LR
     engine --- db
     engine --- shells
     engine --- codex
-    engine -.- claude
+    engine --- claude
   end
   codex --- openai[OpenAI]
-  claude -.- anthropic[Anthropic]
+  claude --- anthropic[Anthropic]
 ```
 
 | Part | What it does | What it never does |
@@ -208,7 +229,7 @@ sequenceDiagram
   W->>W: the emulator changes a cell, and the window draws
 ```
 
-- **On its own or in a chat.** One on its own has a row in the sidebar, as a chat has, and can be renamed and settled. A settled one goes on running. The ones in a chat are tabs below or beside it.
+- **On its own or in a chat.** One on its own has a row in the sidebar, as a chat has, and can be renamed and settled. A settled one goes on running. The ones in a chat are tabs below or beside it. Under the chat's name in the sidebar stand their symbols, stacked, and a click there brings them back.
 - **The shell starts with the first Resize**, when the window knows how large the terminal is. So nothing is ever printed for the wrong size. It is a login shell in your home folder.
 - **A lot of output stays smooth.** macOS hands it over 1 KB at a time, and drawing after each piece would take minutes for a large file. So once a whole piece came, the engine reads on for up to 8 ms, and then the window draws. A key you type arrives alone and never waits for that. The idea is from Blood's own terminal app, `bterm`.
 - **A terminal that nobody sees** still takes in what its shell prints, but nothing is drawn for it.
@@ -296,7 +317,20 @@ Anything beyond that becomes a question in the chat. Codex holds to it with macO
 
 Blood checks what a package may do: one that didn't declare a permission doesn't compile when it uses it. While the engine is inside the app, the app has to declare the engine's permissions too. That ends when the engine runs by itself.
 
-An agent is one file in `libs/engine`, such as `codex.blood`, that turns the agent's words into events and touches nothing else. Orders and news get a package of their own when the engine does, because then two programs need them.
+An agent is one file in `libs/engine` that turns its words into events and touches nothing else. Both give the same events, so the rest of the engine doesn't care which one it was:
+
+```mermaid
+flowchart LR
+  p1["codex app-server"] --> process["<b>process.blood</b><br>starts, reads, writes, ends"]
+  p2["claude"] --> process
+  process -- bytes --> codex["<b>codex.blood</b>"]
+  process -- bytes --> claude["<b>claude.blood</b>"]
+  codex -- "AgentEvent" --> engine["<b>engine.blood</b><br>saves, and tells the window"]
+  claude --> claudes["<b>claudes.blood</b><br>which chat has which process"]
+  claudes -- "AgentEvent" --> engine
+```
+
+`lines.blood` cuts bytes into lines of JSON for both. To add an agent, write such a file and add it to `Agent` in `agent.blood`. Orders and news get a package of their own when the engine does, because then two programs need them.
 
 ## Later: more machines, and Discord
 
@@ -318,16 +352,17 @@ flowchart LR
 
 ## The steps
 
-1. **Codex.** Chats that are kept, answers and stop work. Projects, edits, questions and [skills](skills.md) come after Claude, one by one, for both.
+1. **Codex.** Chats that are kept, answers and stop work.
 2. **A terminal**, in the same window and beside a chat. This works.
-3. **Claude**, through your own `claude`. It comes early, so that what the agents share is built for two and not only for Codex.
-4. **The engine by itself**, in the background, on a private socket. Now everything goes on when you quit the window.
-5. **Other machines**, over Tailscale.
-6. **The gateway**, and Discord.
+3. **Claude**, through your own `claude`. This works. It came early, so that what the agents share is built for two and not only for Codex.
+4. **Agents that start agents**, with what each of them does shown inside the chat. Then projects, edits, questions and [skills](skills.md), one by one, for both.
+5. **The engine by itself**, in the background, on a private socket. Now everything goes on when you quit the window.
+6. **Other machines**, over Tailscale.
+7. **The gateway**, and Discord.
 
 Each step works by itself, gets tested, and ends with this page brought up to date.
 
 ## Not decided
 
-- **Who starts the engine** in step 4: the window when it needs one, or macOS when you sign in. It has to be one of them, so that there are never two.
+- **Who starts the engine** in step 5: the window when it needs one, or macOS when you sign in. It has to be one of them, so that there are never two.
 - **Whether shells outlive an engine update.** That takes one more small process that only holds shells. It is worth it only if updates turn out to hurt.

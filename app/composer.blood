@@ -11,7 +11,12 @@ priv const BUTTON: f32 = 28.0
 /// How far the send button is from the edges. The corner of the box is round about the same point.
 priv const BUTTON_PAD: f32 = 8.0
 
-pub fn composer(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, favorites: Vec<str>, width: f32, look: tyto.Palette) {
+/// How far the buttons are from the top of the box, when little is written in it, and from the bottom.
+pub const COMPOSER_TOP: f32 = TEXT_TOP + LINES_MIN.to_f32() * tyto.EDITOR_LINE_H + TEXT_GAP
+pub const COMPOSER_END: f32 = BUTTON + BUTTON_PAD
+
+/// `room` is what is free over the buttons, for the panel that opens there.
+pub fn composer(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, favorites: Vec<str>, width: f32, room: f32, look: tyto.Palette) {
     let draft = chats.draft
     let answering = chats.is_answering(chats.open.id)
     v.col("composer", ui.Box { w: .Fixed(width) }) { mut v =>
@@ -26,13 +31,13 @@ pub fn composer(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, favorites: Vec<str>
         })
         v.col("card", ui.Box { style: card, pad: ui.Insets { left: 0.0, top: TEXT_TOP, right: 0.0, bottom: BUTTON_PAD }, gap: TEXT_GAP }) { mut v =>
             v.row("words", ui.Box { pad: ui.Insets.xy(TEXT_SIDE, 0.0) }) { mut v =>
-                tyto.editor_view(mut v, "message", "Message Codex", "Ask for anything", draft, LINES_MIN, width - 2.0 * TEXT_SIDE, look) { change => .Chat(.EditDraft(change.clone())) }
+                tyto.editor_view(mut v, "message", "Message ${chats.agent(chats.open.id).name()}", "Ask for anything", draft, LINES_MIN, width - 2.0 * TEXT_SIDE, look) { change => .Chat(.EditDraft(change.clone())) }
                 // Return sends, unless it ends what an input method composes.
                 if draft.marked == "" { v.on_key(.Enter, ui.Mods {}, .Chat(.Send)) }
             }
             v.row("tools", ui.Box { align: .Center, gap: 5.0, pad: ui.Insets.xy(BUTTON_PAD, 0.0) }) { mut v =>
                 v.space()
-                tyto.model_picker(mut v, chats, favorites, look)
+                tyto.model_picker(mut v, chats, favorites, room, look)
                 if answering { round_button(mut v, "stop", "Stop", "stop.fill", look.text, look.main, .Chat(.Stop)) }
                 else {
                     // It turns purple as soon as there is something to send.

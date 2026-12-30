@@ -2,7 +2,7 @@
 /// height, so that it knows which letter is under the pointer. `chat_view.blood` draws the rows.
 namespace tyto
 
-/// A line of thinking or a command.
+/// A line of thinking or of another step.
 pub const STEP_ROW_H: f32 = 22.0
 /// Between an icon and the words beside it.
 pub const STEP_GAP: f32 = 6.0
@@ -47,7 +47,7 @@ pub enum RowKind {
     /// How long the agent took for a message of yours. It shows the steps or hides them, but not while
     /// the agent still works.
     Work { message: u64, words: str, running: bool, open: bool }
-    /// Thinking or a command. `live` is whether the command still runs.
+    /// Thinking, a command or another step. `live` is whether it still runs.
     Step { message: u64, author: engine.Author, line: str, more: bool, open: bool, live: bool }
     /// The rest of a step.
     Details { block: u64 }
@@ -111,8 +111,8 @@ priv fn ChatLayout.add_turn(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, ch
                 answer = .Some(message.clone())
                 for part in 0..turn[i].passages.len() { l.add_passage(mut v, message.id, part, turn[i].passages[part], width, mut letters) }
             }
-            // The last command is the one that still runs.
-            .Thinking | .Command => if steps_open { l.add_step(mut v, message, open.unfolded.contains(message.id), doing == .Running && i + 1 == turn.len, width, mut letters) }
+            // The last one is the one that still runs.
+            .Thinking | .Command | .Step => if steps_open { l.add_step(mut v, message, open.unfolded.contains(message.id), doing == .Running && i + 1 == turn.len, width, mut letters) }
             .Tyto => {
                 let x = tyto.ICON + STEP_GAP
                 let block = l.add_text(mut v, message.id, 0, message.text, [], .Small, x, width - x, mut letters)
@@ -123,7 +123,7 @@ priv fn ChatLayout.add_turn(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, ch
     if !running && answer is .Some(message) { l.add(FOOT_H, .Foot { message: message.id, yours: false, time: tyto.told_time(message.at, message.zone, chats.now) }) }
 }
 
-pub fn is_step(author: engine.Author) -> bool { author == .Thinking || author == .Command }
+pub fn is_step(author: engine.Author) -> bool { author == .Thinking || author == .Command || author == .Step }
 
 priv fn ChatLayout.add_yours(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: engine.Message, width: f32, mut letters: tyto.LetterWidths) {
     let block = l.add_text(mut v, message.id, 0, message.text, [], .Plain, 0.0, std.num.min(BUBBLE_MAX, width) - 2.0 * BUBBLE_X, mut letters)
@@ -137,12 +137,13 @@ priv fn ChatLayout.add_yours(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, m
 
 priv fn ChatLayout.add_step(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: engine.Message, open: bool, live: bool, width: f32, mut letters: tyto.LetterWidths) {
     let first = tyto.head_line(message.text)
-    let line = if message.author == .Thinking { first.clone() } else if live { "Running ${first}" } else { "Ran ${first}" }
+    let command = message.author == .Command
+    let line = if !command { first.clone() } else if live { "Running ${first}" } else { "Ran ${first}" }
     let more = first != message.text.trim() || v.measure_text(line, tyto.TextFace.Small.font()) > width - tyto.ICON - STEP_GAP - STEP_END
     l.add(STEP_ROW_H, .Step { message: message.id, author: message.author, line, more, open, live })
     if !more || !open { return }
     let x = tyto.ICON + STEP_GAP
-    let (text, face): (str, tyto.TextFace) = if message.author == .Thinking { (tyto.below_head(message.text), .Small) } else { (message.text.clone(), .Mono) }
+    let (text, face): (str, tyto.TextFace) = if command { (message.text.clone(), .Mono) } else { (tyto.below_head(message.text), .Small) }
     let block = l.add_text(mut v, message.id, 0, text, [], face, x, width - x - STEP_END, mut letters)
     l.add_block(block, 0.0, .Details { block })
 }

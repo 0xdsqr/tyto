@@ -9,6 +9,11 @@ priv const SIDE_PAD: f32 = 40.0
 
 /// How far down an empty chat starts, as a part of its height. It stays there while the box grows.
 priv const WELCOME_TOP: f32 = 0.3
+priv const WELCOME_H: f32 = 34.0
+priv const WELCOME_GAP: f32 = 16.0
+/// Between the parts at the bottom of a chat, and below them.
+priv const WRITE_GAP: f32 = 8.0
+priv const WRITE_END: f32 = 16.0
 
 priv const RAIL_W: f32 = 28.0
 priv const TICK_GAP: f32 = 12.0
@@ -32,16 +37,18 @@ pub fn chat_page(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, favorites: Vec<str
     v.col("chat", ui.Box { h: .Fill }) { mut v =>
         if !empty { said(mut v, chats, column_w, look) }
         let above = if empty { height * WELCOME_TOP } else { 8.0 }
-        let area = ui.Box { h: if empty { .Fill } else { .Hug }, align: .Center, gap: 8.0, pad: ui.Insets { left: 0.0, top: above, right: 0.0, bottom: 16.0 } }
+        let area = ui.Box { h: if empty { .Fill } else { .Hug }, align: .Center, gap: WRITE_GAP, pad: ui.Insets { left: 0.0, top: above, right: 0.0, bottom: WRITE_END } }
+        // What the chat has over the buttons of the box.
+        let room = if empty { above + WELCOME_H + WELCOME_GAP + 2.0 * WRITE_GAP + tyto.COMPOSER_TOP } else { height - WRITE_END - tyto.COMPOSER_END }
         v.col("write", area) { mut v =>
             if empty {
-                let words = v.style(ui.Style { font: ui.Font { line_height: 34.0, ..ui.Font.sized(26.0, ui.FACE_SEMIBOLD) }, color: .Some(look.text) })
+                let words = v.style(ui.Style { font: ui.Font { line_height: WELCOME_H, ..ui.Font.sized(26.0, ui.FACE_SEMIBOLD) }, color: .Some(look.text) })
                 v.text_box("welcome", "What are we working on?", .Hug, .Hug, words)
                 v.describe_heading()
-                v.spacer("gap", .Fill, .Fixed(16.0))
+                v.spacer("gap", .Fill, .Fixed(WELCOME_GAP))
             }
             if chats.unsaved is .Some(why) { v.text_box("unsaved", why, .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(look.quiet) })) }
-            tyto.composer(mut v, chats, favorites, column_w, look)
+            tyto.composer(mut v, chats, favorites, column_w, room, look)
         }
     }
 }
@@ -191,7 +198,7 @@ priv fn fold_button(mut v: ui.View<tyto.Msg>, label: str, message: u64) {
     v.describe_label(label)
 }
 
-/// Thinking or a command, on one line. With more to it, a click shows all of it. The idea is T3 Code's.
+/// Thinking or another step, on one line. With more to it, a click shows all of it. The idea is T3 Code's.
 priv fn step(mut v: ui.View<tyto.Msg>, message: u64, h: f32, author: engine.Author, words: str, more: bool, open: bool, live: bool, width: f32, look: tyto.Palette) {
     v.stack_ix(message, ui.Box { h: .Fixed(h) }) { mut v =>
         let ink = if more && v.hover_within(v.scope_id()) { look.text } else { look.quiet }
@@ -199,7 +206,7 @@ priv fn step(mut v: ui.View<tyto.Msg>, message: u64, h: f32, author: engine.Auth
         v.row("inside", ui.Box { h: .Fill, align: .Center, gap: tyto.STEP_GAP }) { mut v =>
             if more { v.decorative() }
             if live { tyto.working(mut v, "ring", look.quiet) }
-            else { tyto.icon(mut v, "icon", if author == .Thinking { "brain" } else { "terminal" }, ink) }
+            else { tyto.icon(mut v, "icon", match author { .Thinking => "brain", .Command => "terminal", _ => "magnifyingglass" }, ink) }
             tyto.one_line(mut v, "text", words, 13.0, ui.FACE_REGULAR, ink, width - tyto.ICON - tyto.STEP_GAP - tyto.STEP_END)
             if more { tyto.small_icon(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, ink) }
         }

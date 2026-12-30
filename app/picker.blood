@@ -1,8 +1,8 @@
 /// What the panel to choose a model lists. `model_picker.blood` draws it.
 namespace tyto
 
-/// How many models show before the older ones, beside the favorites.
-priv const MODELS_FIRST: u64 = 5
+/// How many models of each agent show before the older ones, beside the favorites.
+priv const MODELS_FIRST: u64 = 4
 
 pub struct Picker {
     pub search: ui.TextField = ui.TextField {}
@@ -10,7 +10,7 @@ pub struct Picker {
     pub all: bool = false
     /// The model that the arrow keys went to.
     pub at: Option<str> = .None
-    /// Whether to scroll to that one.
+    /// Whether to scroll to that one, or else to the chosen one.
     pub jump: bool = false
 }
 
@@ -22,7 +22,7 @@ pub enum PickerMsg {
     Jumped
 }
 
-/// The models to show, with the favorites first, and how many older ones don't.
+/// The models to show, with the favorites first and then those of each agent, and how many older ones don't.
 pub struct Listed {
     pub models: Vec<engine.Model> = []
     pub favorites: u64 = 0
@@ -45,15 +45,26 @@ pub fn Picker.update(mut picker: tyto.Picker, move msg: tyto.PickerMsg) {
     }
 }
 
+/// Whether the model at a place is the first of its section, which are the favorites and then each agent.
+pub fn Listed.starts_section(listed: tyto.Listed, at: u64) -> bool {
+    at == 0 || at == listed.favorites || at > listed.favorites && listed.models[at].agent != listed.models[at - 1].agent
+}
+
 /// What a search finds among all models. Without one, the favorites, the newest, and the one that is `chosen`.
 pub fn Picker.listed(picker: tyto.Picker, models: Vec<engine.Model>, favorites: Vec<str>, chosen: str) -> tyto.Listed {
     let search = std.text.lower(picker.search.value.trim())
     let found = [model.clone() for model in models if std.text.lower(tyto.model_name(model.name)).contains(search)]
     let out = tyto.Listed { models: [model.clone() for model in found if favorites.contains(model.id)] }
     out.favorites = out.models.len()
+    let (agent, shown) = (engine.Agent.Codex, 0u64)
     for model in found {
         if favorites.contains(model.id) { continue }
-        if search != "" || picker.all || out.models.len() - out.favorites < MODELS_FIRST || model.id == chosen {
+        if model.agent != agent {
+            agent = model.agent
+            shown = 0
+        }
+        shown += 1
+        if search != "" || picker.all || shown <= MODELS_FIRST || model.id == chosen {
             out.models.push(model.clone())
         } else {
             out.older = out.older + 1

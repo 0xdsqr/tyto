@@ -12,7 +12,7 @@ font = "" # such as "Menlo", or "" for SF Mono
 font_size = 13 # points, from 8 to 32
 
 [models]
-favorites = [] # such as ["gpt-6.3-astra"]
+favorites = [] # such as ["gpt-6.3-astra", "opus"]
 
 [keyboard]
 left_sidebar = "cmd+b"
@@ -28,7 +28,7 @@ You can also write the file yourself. Tyto reads it when it starts, and changes 
 
 ## Favorite models
 
-Point at a model in the panel that chooses one, and click its star. Favorites stand at the top of the panel. In the file they are the ids that Codex gives its models, and one that Codex no longer has does nothing.
+Point at a model in the panel that chooses one, and click its star. Favorites stand at the top of the panel. In the file they are the ids that Codex and Claude give their models, such as `gpt-6.3-astra` and `opus`. One that they no longer have does nothing.
 
 In the panel you can type to find a model, go up and down with the arrow keys, and choose with Return. Left and right change how long it thinks. These keys work only while the panel is open, and can't be changed.
 

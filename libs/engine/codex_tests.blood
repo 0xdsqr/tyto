@@ -14,7 +14,7 @@ priv fn written(mut c: Codex) -> Vec<str> {
     [line.clone() for line in text.split("\n") if line != ""]
 }
 
-priv fn happened(mut c: Codex) -> Vec<CodexEvent> { std.mem.take(mut c.events) }
+priv fn happened(mut c: Codex) -> Vec<AgentEvent> { std.mem.take(mut c.events) }
 
 /// Codex in the turn `u1` of chat 7.
 priv fn in_turn() -> Codex {
@@ -89,7 +89,7 @@ test "thinking shows what Codex says about it, or how long it took" {
 test "commands show without the shell around them" {
     let c = in_turn()
     notify(mut c, "item/started", "\"item\":{\"type\":\"commandExecution\",\"id\":\"r\",\"command\":\"/bin/zsh -lc 'ls -a'\"}")
-    assert happened(mut c) == [.Ran { chat: 7, command: "ls -a" }]
+    assert happened(mut c) == [.Did { chat: 7, author: .Command, text: "ls -a" }]
 }
 
 test "stopping interrupts the turn" {
@@ -179,7 +179,7 @@ test "the models come in pages, and the user's settings for Codex say which is u
     assert lines[lines.len() - 1].contains("\"cursor\":\"n\"")
     reply(mut c, 4, "{\"data\":[{\"model\":\"owl\",\"displayName\":\"Owl\",\"description\":\"Sees at night\",\"supportedReasoningEfforts\":[{\"reasoningEffort\":\"high\",\"description\":\"Slow\"}],\"defaultReasoningEffort\":\"low\"}],\"nextCursor\":null}")
     let owl = Model { id: "owl", name: "Owl", about: "Sees at night", levels: [Level { id: "high", about: "Slow" }], usual: "low" }
-    assert happened(mut c) == [.Models { all: [Model { id: "wren", name: "Wren", usual: "low" }, owl], usual: Choice { model: "owl", level: "high" } }]
+    assert happened(mut c) == [.Models { agent: .Codex, all: [Model { id: "wren", name: "Wren", usual: "low" }, owl], usual: Choice { model: "owl", level: "high" } }]
 }
 
 test "without settings Codex's own default is the usual one" {
@@ -187,7 +187,7 @@ test "without settings Codex's own default is the usual one" {
     reply(mut c, 1, "{}")
     reply(mut c, 2, "{\"config\":{\"model\":null}}")
     reply(mut c, 3, "{\"data\":[{\"model\":\"wren\",\"displayName\":\"Wren\",\"isDefault\":true,\"defaultReasoningEffort\":\"low\"}]}")
-    assert happened(mut c) == [.Models { all: [Model { id: "wren", name: "Wren", usual: "low" }], usual: Choice { model: "wren", level: "low" } }]
+    assert happened(mut c) == [.Models { agent: .Codex, all: [Model { id: "wren", name: "Wren", usual: "low" }], usual: Choice { model: "wren", level: "low" } }]
 }
 
 test "the settings may come after the models, and either may be refused" {
@@ -198,15 +198,15 @@ test "the settings may come after the models, and either may be refused" {
     reply(mut c, 3, list)
     assert happened(mut c).is_empty()
     reply(mut c, 2, "{\"config\":{\"model\":\"owl\",\"model_reasoning_effort\":\"high\"}}")
-    assert happened(mut c) == [.Models { all: [wren.clone()], usual: Choice { model: "owl", level: "high" } }]
+    assert happened(mut c) == [.Models { agent: .Codex, all: [wren.clone()], usual: Choice { model: "owl", level: "high" } }]
     let d = Codex.new("/work")
     reply(mut d, 1, "{}")
     d.feed("{\"id\":2,\"error\":{\"code\":1,\"message\":\"no\"}}\n")
     reply(mut d, 3, list)
-    assert happened(mut d) == [.Models { all: [wren], usual: Choice { model: "wren", level: "low" } }]
+    assert happened(mut d) == [.Models { agent: .Codex, all: [wren], usual: Choice { model: "wren", level: "low" } }]
     let e = Codex.new("/work")
     e.feed("{\"id\":1,\"error\":{\"code\":1,\"message\":\"no\"}}\n")
-    assert happened(mut e) == [.Models { all: [], usual: Choice {} }]
+    assert happened(mut e) == [.Models { agent: .Codex, all: [], usual: Choice {} }]
 }
 
 test "a turn says what the chat chose" {

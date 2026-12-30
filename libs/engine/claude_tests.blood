@@ -1,0 +1,162 @@
+namespace engine
+
+/// Claude in a turn of chat 7, in the thread `s1`.
+priv fn claude_in_turn() -> Claude {
+    let c = Claude.new(.Chat(7), "")
+    c.say("hello")
+    c.feed("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}\n")
+    let _ = c.told()
+    let _ = c.heard()
+    c
+}
+
+/// The lines written since the last time.
+priv fn Claude.told(mut c: Claude) -> str {
+    let text = std.text.from_utf8_lossy(c.output.view_of())
+    c.output.clear()
+    text
+}
+
+priv fn Claude.heard(mut c: Claude) -> Vec<AgentEvent> { std.mem.take(mut c.events) }
+
+/// What the model writes, as it comes.
+priv fn Claude.stream(mut c: Claude, event: str) { c.feed("{\"type\":\"stream_event\",\"parent_tool_use_id\":null,\"event\":${event}}\n") }
+
+priv fn Claude.write_part(mut c: Claude, index: u64, kind: str, key: str, texts: [str]) {
+    c.stream("{\"type\":\"content_block_start\",\"index\":${index},\"content_block\":{\"type\":\"${kind}\"}}")
+    for text in texts { c.stream("{\"type\":\"content_block_delta\",\"index\":${index},\"delta\":{\"type\":\"${key}_delta\",\"${key}\":\"${text}\"}}") }
+    c.stream("{\"type\":\"content_block_stop\",\"index\":${index}}")
+}
+
+test "Claude can only look, and is started as the chat wants" {
+    let plain = claude_command(.Chat(7), "", Choice { agent: .Claude })
+    assert plain[0] == "claude" && plain[1] == "-p"
+    assert std.text.join(plain, " ").contains("\"disableAllHooks\":true")
+    assert plain.contains("dontAsk") && plain.contains("--strict-mcp-config")
+    let tools = plain.find_index({ word => word == "--tools" }) ?? 0
+    assert plain[tools + 1] == "Read,Glob,Grep,WebSearch"
+    assert !plain.contains("--model") && !plain.contains("--effort") && !plain.contains("--resume")
+    let chosen = claude_command(.Chat(7), "s1", Choice { agent: .Claude, model: "opus", level: "high" })
+    assert std.text.join(chosen, " ").ends_with("--model opus --effort high --resume s1")
+}
+
+test "what is said to Claude is one line, and the thread is told once" {
+    let c = Claude.new(.Chat(7), "")
+    c.say("two\nlines")
+    assert c.told() == "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"two\\nlines\"}]},\"parent_tool_use_id\":null}\n"
+    for _ in 0..2 { c.feed("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}\n") }
+    assert c.heard() == [.Opened { chat: 7, thread: "s1" }]
+}
+
+test "Claude thinks, looks something up and answers" {
+    let c = claude_in_turn()
+    c.stream("{\"type\":\"message_start\",\"message\":{\"id\":\"m1\"}}")
+    c.write_part(0, "thinking", "thinking", ["Which ", "owl?\\n\\n"])
+    c.feed("{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Which owl?\"}]}}\n")
+    c.feed("{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"/owls/note.txt\"}}]}}\n")
+    c.feed("{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"Strix\"}]}}\n")
+    c.stream("{\"type\":\"message_start\",\"message\":{\"id\":\"m2\"}}")
+    c.write_part(0, "text", "text", ["It is ", "Strix."])
+    c.feed("{\"type\":\"assistant\",\"message\":{\"id\":\"m2\",\"content\":[{\"type\":\"text\",\"text\":\"It is Strix.\"}]}}\n")
+    c.feed("{\"type\":\"result\",\"is_error\":false,\"result\":\"It is Strix.\"}\n")
+    assert c.heard() == [
+        .More { chat: 7, item: "m1 0", author: .Thinking, text: "Which " }
+        .More { chat: 7, item: "m1 0", author: .Thinking, text: "owl?\n\n" }
+        .Said { chat: 7, item: "m1 0", author: .Thinking, text: "Which owl?" }
+        .Did { chat: 7, author: .Step, text: "Read note.txt\n/owls/note.txt" }
+        .Returned { chat: 7 }
+        .More { chat: 7, item: "m2 0", author: .Agent, text: "It is " }
+        .More { chat: 7, item: "m2 0", author: .Agent, text: "Strix." }
+        .Said { chat: 7, item: "m2 0", author: .Agent, text: "It is Strix." }
+        .Ended { chat: 7, how: .Done }
+    ]
+    assert !c.is_busy()
+}
+
+test "steps say what they did, and return together" {
+    let c = claude_in_turn()
+    let steps = [
+        ("Glob", "\"pattern\":\"*.txt\"", "Looked for *.txt"), ("Grep", "\"pattern\":\"owl\",\"path\":\"/a\"", "Searched for owl\nin /a")
+        ("WebSearch", "\"query\":\"barn owls\"", "Searched the web for barn owls"), ("New", "", "Used New")
+    ]
+    for (tool, input, words) in steps {
+        c.feed("{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"content\":[{\"type\":\"tool_use\",\"name\":\"${tool}\",\"input\":{${input}}}]}}\n")
+        assert c.heard() == [.Did { chat: 7, author: .Step, text: words.clone() }]
+    }
+    for left in 0..4 {
+        assert c.heard().is_empty()
+        c.feed("{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\"}]}}\n")
+        if left == 3 { assert c.heard() == [.Returned { chat: 7 }] }
+    }
+}
+
+test "what Claude's helpers write isn't taken for its own" {
+    let c = claude_in_turn()
+    c.feed("{\"type\":\"assistant\",\"parent_tool_use_id\":\"t1\",\"message\":{\"id\":\"m1\",\"content\":[{\"type\":\"text\",\"text\":\"Hm\"}]}}\n")
+    assert c.heard().is_empty()
+}
+
+test "stopping asks Claude once, and then takes its process" {
+    let c = claude_in_turn()
+    assert c.stop()
+    assert c.told().contains("\"subtype\":\"interrupt\"")
+    assert !c.stop()
+    c.feed("{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"errors\":[\"aborted\"]}\n")
+    assert c.heard() == [.Ended { chat: 7, how: .Stopped }]
+    // One that hasn't begun can't be asked.
+    c.say("again")
+    assert !c.stop()
+    c.gone("It broke.")
+    assert c.heard() == [.Ended { chat: 7, how: .Stopped }]
+}
+
+test "a turn of Claude's fails with the reason, or with how to sign in" {
+    let c = claude_in_turn()
+    c.feed("{\"type\":\"result\",\"is_error\":true,\"result\":\"You've hit your limit\"}\n")
+    assert c.heard() == [.Ended { chat: 7, how: .Failed("You've hit your limit") }]
+    c.say("again")
+    c.feed("{\"type\":\"assistant\",\"error\":\"authentication_failed\",\"message\":{\"id\":\"x\",\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"Not logged in\"}]}}\n")
+    c.feed("{\"type\":\"result\",\"is_error\":true,\"result\":\"Not logged in\"}\n")
+    assert c.heard() == [.Ended { chat: 7, how: .Failed(SIGN_IN_CLAUDE.clone()) }]
+    c.say("again")
+    c.gone("Claude stopped by itself.")
+    c.gone("Claude stopped by itself.")
+    assert c.heard() == [.Ended { chat: 7, how: .Failed("Claude stopped by itself.") }]
+}
+
+test "one of Claude's own commands answers without a model" {
+    let c = claude_in_turn()
+    c.feed("{\"type\":\"result\",\"is_error\":false,\"result\":\"Compacted.\"}\n")
+    assert c.heard() == [.Said { chat: 7, item: "result", author: .Agent, text: "Compacted." }, .Ended { chat: 7, how: .Done }]
+}
+
+test "the models are Claude's, and its settings say which is usual" {
+    let answers = [
+        "{\"type\":\"control_response\",\"response\":{\"request_id\":\"models\",\"response\":{\"models\":[{\"value\":\"default\",\"resolvedModel\":\"owl-2\"},{\"value\":\"wren\",\"resolvedModel\":\"wren-1\",\"displayName\":\"Wren\",\"supportedEffortLevels\":[\"low\",\"high\"]},{\"value\":\"owl\",\"resolvedModel\":\"owl-2\",\"displayName\":\"Owl 2\"}]}}}\n"
+        "{\"type\":\"control_response\",\"response\":{\"request_id\":\"settings\",\"response\":{\"applied\":{\"model\":\"wren-1\",\"effort\":\"high\"}}}}\n"
+        "{\"type\":\"control_response\",\"response\":{\"request_id\":\"settings\",\"error\":\"unknown\"}}\n"
+    ]
+    for (first, second, model, level) in [(0u64, 1u64, "wren", "high"), (1, 0, "wren", "high"), (0, 2, "owl", "")] {
+        let c = Claude.new(.Models, "")
+        assert c.told().contains("\"subtype\":\"initialize\"")
+        c.feed(answers[first])
+        assert !c.is_done()
+        c.feed(answers[second])
+        assert c.is_done() && !c.is_busy()
+        let assert .Models { agent: .Claude, all, usual } = c.heard()[0]
+        assert [known.id.clone() for known in all] == ["wren", "owl"]
+        assert usual == Choice { agent: .Claude, model: model.clone(), level: level.clone() }
+    }
+}
+
+test "Claude names a chat, or leaves it" {
+    let c = Claude.new(.Name(7), "")
+    c.say("hello")
+    c.feed("{\"type\":\"result\",\"is_error\":false,\"result\":\"\",\"structured_output\":{\"title\":\"Barn owls\"}}\n")
+    assert c.heard() == [.Named { chat: 7, name: "Barn owls" }]
+    assert c.is_done()
+    let d = Claude.new(.Name(7), "")
+    d.say("hello")
+    d.feed("{\"type\":\"result\",\"is_error\":true,\"result\":\"No\"}\n")
+    assert d.heard().is_empty() && d.is_done()
+}

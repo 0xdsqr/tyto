@@ -101,7 +101,7 @@ pub fn Terminals.find(t: tyto.Terminals, id: u64) -> Option<engine.Terminal> { t
 
 pub fn Terminals.pane(t: tyto.Terminals, id: u64) -> Option<u64> { t.panes.find_index({ pane => pane.id == id }) }
 
-/// The terminals in a chat, in the order in which they were opened.
+/// The terminals in a chat, or those on their own for 0, in the order in which they were opened.
 pub fn Terminals.in_chat(t: tyto.Terminals, chat: u64) -> Vec<u64> { [terminal.id for terminal in t.all if terminal.chat == chat] }
 
 /// The terminal in front in a chat, if the chat shows its terminals.
@@ -114,7 +114,21 @@ pub fn Terminals.front(t: tyto.Terminals, chat: u64) -> Option<u64> {
 pub fn Terminals.title(t: tyto.Terminals, id: u64) -> str {
     if t.find(id) is .Some(terminal) && terminal.name != "" { return terminal.name.clone() }
     let title = if t.pane(id) is .Some(at) { tyto.short_title(t.panes[at].state.published_title()) } else { "" }
-    if title == "" { "Terminal" } else { title }
+    if title != "" { return title }
+    // Those that say nothing about themselves are told apart by a number.
+    let chat = if t.find(id) is .Some(terminal) { terminal.chat } else { 0 }
+    let beside = t.in_chat(chat)
+    if beside.len() < 2 { "Terminal" } else { "Terminal ${(beside.find_index({ other => other == id }) ?? 0) + 1}" }
+}
+
+/// What the terminals of a chat are called together: what runs in the only one, or how many there are.
+pub fn Terminals.summary(t: tyto.Terminals, chat: u64) -> str {
+    let inside = t.in_chat(chat)
+    match inside.len() {
+        0 => ""
+        1 => t.title(inside[0])
+        count => "${count} terminals"
+    }
 }
 
 /// The useful part of the title that a program gave its terminal. Shells often say `user@host: folder`, and
@@ -226,7 +240,8 @@ pub fn App.leave_terminal(mut app: tyto.App) {
     app.chats.orders.push(if app.chats.find(back) is .Some(_) && !app.chats.is_settled(back) { .Open(back) } else { .OpenLast })
 }
 
-priv fn App.show_in_chat(mut app: tyto.App, chat: u64, terminal: u64, mut cmds: ui.Cmds<tyto.Msg>) {
+/// Shows the terminals of a chat, with this one in front.
+pub fn App.show_in_chat(mut app: tyto.App, chat: u64, terminal: u64, mut cmds: ui.Cmds<tyto.Msg>) {
     app.terminals.bring_to_front(chat, terminal)
     if chat == app.chats.open.id { cmds.focus(tyto.panel_screen(terminal)) }
 }

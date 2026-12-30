@@ -72,8 +72,23 @@ Tyto is a wrapper because the agents people pay for are the ones they already ha
 | Agent | How | Made for this? |
 |---|---|---|
 | **Codex** | `codex app-server`: JSON lines over stdin and stdout. One process has all the chats | Yes. OpenAI calls it the way to put Codex in your own product |
-| **Claude** | Your own `claude`, with `stream-json` in and out. One process for each chat | Partly. The messages are documented. Questions and stop are only partly, so they can change |
+| **Claude** | Your own `claude -p`, with `stream-json` in and out. One process for each chat | Partly. The messages are documented. Stopping and asking for the models are only in Anthropic's own SDK, so they can change |
 | **Others** | ACP, for agents that speak it | Yes |
+
+### What they may do today
+
+Tyto can't show you a question yet, so agents can only do what needs none:
+
+| | Codex | Claude |
+|---|---|---|
+| **Reads** | Files, through commands in macOS's sandbox | Files, with its tools `Read`, `Glob` and `Grep` |
+| **Searches the web** | If your Codex settings say so | Yes, but it can't open a page |
+| **Changes files, runs other things** | No | No |
+| **Your `AGENTS.md` or `CLAUDE.md`** | Yes | Yes |
+| **Your skills** | Yes | Not by itself, as its tool for them is off |
+| **Your MCP servers and hooks** | As your Codex settings say | No, as they can do anything |
+
+Claude can't open a page because the address alone could give away what it has read in a file.
 
 ### Why not ACP for everything
 
@@ -92,9 +107,10 @@ Skills belong to the agent. Tyto will list the ones your agent has and pass on t
 ### Claude and your plan
 
 - Anthropic doesn't let other apps offer a Claude login, or send requests with your plan's credentials. It does let you sign in to the unmodified `claude` with your plan.
-- So Tyto will only start the `claude` you installed. It won't sign you in, read your login, or change the program.
+- So Tyto only starts the `claude` you installed. It doesn't sign you in, read your login, or change the program. If you aren't signed in, the chat says how to do that in a terminal.
 - `claude -p` counts against your plan's limits. Anthropic planned to change that, and paused the change in June 2026.
-- No text says plainly that a window around `claude` is fine. This is the most careful way to do it, not a promise from Anthropic. We check again before that step.
+- Anthropic's logo and the name "Claude Code" aren't ours to use as a brand. A chat with Claude has one of Apple's symbols, and the plain word Claude.
+- No text says plainly that a window around `claude` is fine. This is the most careful way to do it, not a promise from Anthropic. We read the terms again on 30 December 2026, and nothing had changed.
 
 ### A harness of our own
 

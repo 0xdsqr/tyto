@@ -1,0 +1,68 @@
+/// Reads what an agent writes: one JSON object on each line.
+namespace engine
+
+/// The longest line that is read. A longer one is skipped.
+priv const LINE_MAX: u64 = 32 << 20
+
+/// Puts lines together that come in pieces.
+struct Lines {
+    /// The start of a line that isn't whole yet, and whether that line is being skipped.
+    priv part: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv skipping: bool = false
+}
+
+/// Takes what was written, wherever it is cut, and gives the lines that are whole now.
+fn Lines.feed(mut l: Lines, bytes: [u8]) -> Vec<std.bytes.Bytes> {
+    let whole: Vec<std.bytes.Bytes> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.bytes.find_byte(bytes, at, bytes.len(), '\n')
+        if l.part.len() + end - at > LINE_MAX {
+            l.part.clear()
+            l.skipping = true
+        }
+        if !l.skipping { l.part.push_bytes(bytes[at..end]) }
+        if end == bytes.len() { break }
+        at = end + 1
+        let line = std.mem.replace(mut l.part, std.bytes.Bytes.new())
+        if !std.mem.take(mut l.skipping) { whole.push(line) }
+    }
+    whole
+}
+
+/// A line to write, with what `body` puts in its object.
+fn json_line(body: |mut std.json.Writer| -> ()) -> std.bytes.Bytes {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    body(mut w)
+    w.end_object()
+    let line = std.bytes.Bytes.new()
+    line.push_bytes(w.view_of())
+    line.push_byte('\n')
+    line
+}
+
+fn text_at(node: std.json.DocNode, key: str) -> str {
+    if node.get(key) is .Some(value) { value.as_str() ?? "" } else { "" }
+}
+
+fn number_at(node: std.json.DocNode, key: str) -> i64 {
+    if node.get(key) is .Some(value) { value.as_i64() ?? 0 } else { 0 }
+}
+
+fn flag_at(node: std.json.DocNode, key: str) -> bool {
+    if node.get(key) is .Some(value) { value.as_bool() ?? false } else { false }
+}
+
+/// Goes through a list, if there is one.
+fn each_at(node: std.json.DocNode, key: str, take: |std.json.DocNode| -> ()) {
+    let .Some(list) = node.get(key) else { return }
+    for i in 0..list.len() { if list.at(i) is .Some(item) { take(item) } }
+}
+
+/// The texts in a list.
+fn texts_at(node: std.json.DocNode, key: str) -> Vec<str> {
+    let all: Vec<str> = []
+    each_at(node, key) { item => all.push((item.as_str() ?? "").clone()) }
+    all
+}

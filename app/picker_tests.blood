@@ -13,8 +13,8 @@ priv fn searching(text: str) -> Picker {
 test "the newest models show first, and always the chosen one" {
     let picker = Picker {}
     let listed = picker.listed(birds(9), [], "m7")
-    assert ids(listed) == ["m0", "m1", "m2", "m3", "m4", "m7"]
-    assert listed.older == 3
+    assert ids(listed) == ["m0", "m1", "m2", "m3", "m7"]
+    assert listed.older == 4
     picker.update(.ShowAll)
     assert picker.listed(birds(9), [], "m7").models.len() == 9
     assert picker.listed(birds(9), [], "m7").older == 0
@@ -22,9 +22,9 @@ test "the newest models show first, and always the chosen one" {
 
 test "favorites stand above the others, and only once" {
     let listed = Picker {}.listed(birds(8), ["m7", "gone", "m2"], "m0")
-    assert ids(listed) == ["m2", "m7", "m0", "m1", "m3", "m4", "m5"]
+    assert ids(listed) == ["m2", "m7", "m0", "m1", "m3", "m4"]
     assert listed.favorites == 2
-    assert listed.older == 1
+    assert listed.older == 2
 }
 
 test "a search looks through all models, by the name that shows" {
@@ -39,4 +39,13 @@ test "return chooses where the arrow keys went, or else the chosen model, or the
     picker.update(.PointAt("m2"))
     assert picker.place(birds(3), "m1") == 2
     assert picker.place(birds(2), "gone") == 0
+}
+
+test "each agent shows its newest models, in a section of its own" {
+    let models = birds(6)
+    for i in 0..6 { models.push(engine.Model { agent: .Claude, id: "c${i}", name: "Wren ${i}" }) }
+    let listed = Picker {}.listed(models, ["c5"], "m0")
+    assert ids(listed) == ["c5", "m0", "m1", "m2", "m3", "c0", "c1", "c2", "c3"]
+    assert [at for at in 0..listed.models.len() if listed.starts_section(at)] == [0, 1, 5]
+    assert listed.older == 3
 }

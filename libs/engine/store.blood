@@ -5,7 +5,7 @@ pub linear struct Store { priv db: bsqlite.Database }
 
 /// What brings a file from each version to the next. `user_version` counts how many it has had, so to
 /// change the tables, add a step and leave the others as they are.
-const STEPS: [str; 3] = [
+const STEPS: [str; 4] = [
     "CREATE TABLE chat (id INTEGER PRIMARY KEY, name TEXT NOT NULL, thread TEXT NOT NULL);
      CREATE TABLE message (id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
      CREATE INDEX message_chat ON message (chat, id);"
@@ -14,6 +14,8 @@ const STEPS: [str; 3] = [
     "ALTER TABLE chat ADD COLUMN used INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE chat ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
      UPDATE chat SET used = coalesce((SELECT max(at) FROM message WHERE message.chat = chat.id), 0);"
+    // Until then there was only Codex.
+    "ALTER TABLE chat ADD COLUMN agent TEXT NOT NULL DEFAULT 'codex';"
 ]
 
 /// Opens the file at `path`, or makes it. Only one Tyto can have it open.
@@ -60,16 +62,16 @@ pub struct Kept {
 
 pub fn Store.kept(mut s: engine.Store) -> engine.Kept needs { std.sys.Fs } fails { bsqlite.Error } {
     let chats = [
-        engine.Chat { id: number(row, 0), name: text(row, 1), thread: text(row, 2), choice: engine.Choice { model: text(row, 3), level: text(row, 4) }, used: time(row, 5), settled: time(row, 6) }
-        for row in s.db.query("SELECT id, name, thread, model, level, used, settled FROM chat ORDER BY id")?.rows
+        engine.Chat { id: number(row, 0), name: text(row, 1), thread: text(row, 2), choice: engine.Choice { agent: agent(text(row, 3)), model: text(row, 4), level: text(row, 5) }, used: time(row, 6), settled: time(row, 7) }
+        for row in s.db.query("SELECT id, name, thread, agent, model, level, used, settled FROM chat ORDER BY id")?.rows
     ]
     let last = s.db.query("SELECT max(id) FROM message")?
     engine.Kept { chats, last_message: if last.rows.is_empty() { 0 } else { number(last.rows[0], 0) } }
 }
 
 pub fn Store.save_chat(mut s: engine.Store, chat: engine.Chat) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let row: [bsqlite.OwnedVal] = [.Int(chat.id.to_i64()), .text(chat.name), .text(chat.thread), .text(chat.choice.model), .text(chat.choice.level), .Int(chat.used), .Int(chat.settled)]
-    let _ = s.db.exec_params("INSERT OR REPLACE INTO chat (id, name, thread, model, level, used, settled) VALUES (?, ?, ?, ?, ?, ?, ?)", row)?
+    let row: [bsqlite.OwnedVal] = [.Int(chat.id.to_i64()), .text(chat.name), .text(chat.thread), .text(agent_name(chat.choice.agent)), .text(chat.choice.model), .text(chat.choice.level), .Int(chat.used), .Int(chat.settled)]
+    let _ = s.db.exec_params("INSERT OR REPLACE INTO chat (id, name, thread, agent, model, level, used, settled) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", row)?
 }
 
 /// Deletes a chat with everything that was said in it.
@@ -97,6 +99,7 @@ priv fn author_name(author: engine.Author) -> str {
         .Agent => "agent"
         .Thinking => "thinking"
         .Command => "command"
+        .Step => "step"
         .Tyto => "tyto"
     }
 }
@@ -107,7 +110,22 @@ priv fn author(name: str) -> engine.Author {
         "agent" => .Agent
         "thinking" => .Thinking
         "command" => .Command
+        "step" => .Step
         _ => .Tyto
+    }
+}
+
+priv fn agent_name(agent: engine.Agent) -> str {
+    match agent {
+        .Codex => "codex"
+        .Claude => "claude"
+    }
+}
+
+priv fn agent(name: str) -> engine.Agent {
+    match name {
+        "claude" => .Claude
+        _ => .Codex
     }
 }
 

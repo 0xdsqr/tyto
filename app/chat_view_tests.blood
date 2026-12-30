@@ -152,7 +152,7 @@ test "a model and how long it thinks are chosen in one panel" {
     let owl = engine.Model { id: "owl", name: "Owl", levels: [engine.Level { id: "low" }, engine.Level { id: "high" }], usual: "low" }
     let wren = engine.Model { id: "wren", name: "Wren", levels: [engine.Level { id: "low" }], usual: "low" }
     window.app.chats.models = [owl, wren]
-    window.app.chats.usual = engine.Choice { model: "owl", level: "low" }
+    window.app.chats.usual = [engine.Choice { model: "owl", level: "low" }]
     window.redraw()
     let picker = card().child("tools").child("picker")
     let panel = picker.child("above").child("panel")
@@ -260,7 +260,7 @@ test "a button says what it does when it is pointed at" {
 test "the panel finds a model by its name, and the keys choose it" {
     let window = window(.Quiet)
     window.app.chats.models = [engine.Model { id: id.clone(), name: id.clone() } for id in ["owl", "wren", "snowy owl"]]
-    window.app.chats.usual = engine.Choice { model: "wren" }
+    window.app.chats.usual = [engine.Choice { model: "wren" }]
     window.redraw()
     window.click(card().child("tools").child("picker").child("choice"))
     type_in(mut window, "Owl")
@@ -273,6 +273,27 @@ test "the panel finds a model by its name, and the keys choose it" {
     assert window.app.chats.draft.text() == ""
     window.input(.Key { key: .Escape, mods: ui.Mods {} })
     assert !window.app.chats.picking
+}
+
+test "the panel of models fits over its button, in every window and with every chat" {
+    let window = window(.Quiet)
+    window.app.chats.models = [engine.Model { id: "m${i}", name: "Owl ${i}", levels: [engine.Level { id: "low" }] } for i in 0..12]
+    window.app.chats.usual = [engine.Choice { model: "m0", level: "low" }]
+    window.app.chats.picking = true
+    window.app.chats.picker.all = true
+    for messages in [0u64, 4] {
+        if messages > 0 { talk(mut window, messages) }
+        for height in [400.0f32, 780.0, 1200.0] {
+            window.input(.Resize { width: 1200.0, height })
+            window.redraw()
+            let picker = card().child("tools").child("picker")
+            let assert .Some(panel) = window.scene.rect_of(picker.child("above").child("panel"))
+            let assert .Some(button) = window.scene.rect_of(picker.child("choice"))
+            assert panel.y >= 52.0 && panel.y + panel.h <= button.y
+            let assert .Some(list) = window.scene.rect_of(model_list())
+            assert list.h >= 14.0
+        }
+    }
 }
 
 test "the star of a model makes it a favorite" {
@@ -291,6 +312,20 @@ test "the star of a model makes it a favorite" {
     window.point_at(wren)
     window.click(wren.child("inside").child("star"))
     assert window.app.settings.favorites.is_empty()
+}
+
+test "the panel opens where the chosen model is" {
+    let window = window(.Quiet)
+    window.app.chats.models = [engine.Model { id: "m${i}", name: "Owl ${i}" } for i in 0..30]
+    window.app.chats.usual = [engine.Choice { model: "m9" }]
+    window.app.settings.favorites = ["m${i}" for i in 10..30]
+    window.redraw()
+    window.click(card().child("tools").child("picker").child("choice"))
+    assert show_pointed(window.app.chats, mut window.scene)
+    window.redraw()
+    let assert .Some(list) = window.scene.rect_of(model_list())
+    let assert .Some(chosen) = window.scene.rect_of(model_list().child("m9"))
+    assert chosen.y >= list.y && chosen.y + chosen.h <= list.y + list.h
 }
 
 test "the arrow keys bring a model into view" {
@@ -318,14 +353,14 @@ test "the icons of the sidebar stand in two columns" {
     let window = window(.Running)
     let left = ui.key("window").child("panes").child("left")
     let bar = ui.key("window").child("titlebar").child("chats")
-    assert window.middle_of(row(2).child("inside").child("codex")) == window.middle_of(left.child("bottom").child("settings"))
+    assert window.middle_of(row(2).child("inside").child("mark")) == window.middle_of(left.child("bottom").child("settings"))
     assert window.middle_of(row(2).child("inside").child("state")) == window.middle_of(bar.child("new"))
 }
 
 test "left and right change how long to think, unless there is a search" {
     let window = window(.Quiet)
     window.app.chats.models = [engine.Model { id: "owl", name: "Owl", levels: [engine.Level { id: "low" }, engine.Level { id: "high" }], usual: "low" }]
-    window.app.chats.usual = engine.Choice { model: "owl", level: "low" }
+    window.app.chats.usual = [engine.Choice { model: "owl", level: "low" }]
     window.redraw()
     window.click(card().child("tools").child("picker").child("choice"))
     window.input(.Key { key: .Left, mods: ui.Mods {} })
@@ -461,4 +496,28 @@ test "the time and the copy button belong to what the pointer is on" {
     assert window.scene.rect_of(message_row(2, 3)) == .Some(before)
     window.input(.Move { x: 10.0, y: 300.0 })
     assert window.app.chats.open.pointer == ChatPointer {}
+}
+
+test "what an agent looked up shows in words, with the rest of it when it is clicked" {
+    let window = window(.Quiet)
+    window.app.chats.open.messages.push(show_message(engine.Message { id: 9, author: .Step, text: "Read note.txt\n/owls/note.txt" }))
+    window.redraw()
+    window.click(in_column("work 1"))
+    assert window.scene.rect_of(message_row(2, 9)) is .Some(_) && window.scene.rect_of(in_column("details 9")) is .None
+    window.click(message_row(2, 9))
+    assert window.scene.rect_of(in_column("details 9")) is .Some(_)
+}
+
+test "a chat with terminals has them below its name, in the same box" {
+    let window = window(.Quiet)
+    let assert .Some(alone) = window.scene.rect_of(row(1))
+    window.app.terminals.all = [engine.Terminal { id: 1, chat: 1 }, engine.Terminal { id: 2, chat: 1 }]
+    window.redraw()
+    let line = row(1).child("below").child("terminals")
+    let assert .Some(all) = window.scene.rect_of(row(1))
+    let assert .Some(inside) = window.scene.rect_of(line)
+    assert inside.y > all.y + alone.h / 2.0 && inside.y + inside.h < all.y + all.h
+    window.click(line)
+    assert window.app.chats.orders == [.Open(1)]
+    assert window.app.terminals.front(1) == .Some(2)
 }

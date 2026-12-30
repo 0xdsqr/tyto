@@ -2,9 +2,13 @@ namespace engine
 
 priv const GRID: Grid = Grid { rows: 24, cols: 80 }
 
-/// An empty engine in `folder`, with `sh` as the shell of its terminals.
+/// An empty engine in `folder`, with `sh` as the shell of its terminals. It doesn't ask the agents of this
+/// machine for their models.
 priv fn open_plain(folder: str) -> Engine needs { std.sys.Fs } fails { std.sys.IoError } {
-    Engine.open(Place { shell: "/bin/sh", folder: folder.clone(), home: folder.clone() })?
+    let e = Engine.open(Place { shell: "/bin/sh", folder: folder.clone(), home: folder.clone() })?
+    e.curious = false
+    e.claudes.waiting.clear()
+    e
 }
 
 /// What terminal 1 prints until `text` is in it, for ten seconds at most.

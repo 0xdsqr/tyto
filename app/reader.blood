@@ -7,6 +7,8 @@ namespace tyto
 priv const END_REACH: f32 = 24.0
 /// How far below the top a message starts when a tick goes to it.
 priv const TOP_GAP: f32 = 12.0
+/// How much shows of the model after the one that is brought into view, so that one sees there are more.
+priv const NEXT_MODEL: f32 = 14.0
 
 @derive(Copy, Eq)
 pub struct Reader {
@@ -25,13 +27,15 @@ pub fn follow(mut reader: tyto.Reader, chats: tyto.Chats, mut runner: ui.app.Run
     move msg
 }
 
-/// Brings the model that the arrow keys went to into view.
+/// Brings the model that the arrow keys went to into view, or the chosen one when the panel opens.
 pub fn show_pointed(chats: tyto.Chats, mut scene: ui.Scene<tyto.Msg>) -> bool {
     if !chats.picking || !chats.picker.jump { return false }
     let list = tyto.model_list()
-    let .Some(id) = chats.picker.at else { return true }
-    if scene.rect_of(list) is .Some(view) && scene.rect_of(list.child(id)) is .Some(row) && scene.scroll_range_of(list) is .Some(range) {
-        let past = std.num.max(row.y + row.h - view.y - view.h, 0.0) + std.num.min(row.y - view.y, 0.0)
+    // It isn't drawn yet right after the click.
+    let .Some(view) = scene.rect_of(list) else { return false }
+    let id = chats.picker.at ?? chats.choice(chats.open.id).model
+    if scene.rect_of(list.child(id)) is .Some(row) && scene.scroll_range_of(list) is .Some(range) {
+        let past = std.num.max(row.y + row.h + NEXT_MODEL - view.y - view.h, 0.0) + std.num.min(row.y - NEXT_MODEL - view.y, 0.0)
         let _ = scene.eph.scroll_by(list, past, range.most, scene.now_ns)
     }
     true

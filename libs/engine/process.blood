@@ -1,33 +1,50 @@
-/// The agent's program while it runs. Reading and writing never wait.
+/// An agent's program while it runs. Reading and writing never wait.
 namespace engine
 
-/// How long the program may take to end by itself when Tyto quits.
-priv const GRACE_NS: u64 = 1_000_000_000
+/// How long a program may take to end by itself when Tyto quits.
+pub const GRACE_NS: u64 = 1_000_000_000
+
+/// How long one may take to end when it is no longer needed.
+pub const LEAVE_NS: u64 = 5_000_000_000
+
+/// How much is read at once at most, so that a program that never stops writing doesn't stop the window.
+priv const READ_MAX: u64 = 262_144
 
 /// The shell's exit code when there is no such program.
 priv const NOT_INSTALLED: u8 = 127
 
 pub linear struct Process {
+    priv agent: engine.Agent
     priv child: std.sys.IoChild
     /// What the program hasn't taken yet.
     priv unsent: std.bytes.Bytes = std.bytes.Bytes.new()
     /// The last line of what it complained about.
     priv complaint: str = ""
+    /// When to end it by force, once it is no longer needed.
+    priv until: Option<u64> = .None
 }
 
 @derive(Copy, Eq, Show)
-pub enum Reading { Open, Ended }
-
-/// Starts Codex as the user's shell would. An app opened from the Finder doesn't know where programs
-/// are, and zsh and bash only learn that when they are interactive.
-pub fn Process.start(shell: str, folder: str) -> engine.Process needs { std.sys.Process } fails { std.sys.IoError } {
-    let command = std.sys.command(shell)
-    command.args = if shell.ends_with("/zsh") || shell.ends_with("/bash") { ["-ilc"] } else { ["-l", "-c"] }
-    command.args.push("exec codex app-server")
-    command.cwd = folder.clone()
-    // In a session of its own the shell can't take over the terminal that Tyto was started from.
-    engine.Process { child: std.sys.spawn_io(command, std.sys.SpawnOptions { detached: true, ..std.sys.SpawnOptions.piped() })? }
+pub enum Reading {
+    /// More can come.
+    Open
+    /// Nothing more comes: it has ended, or had long enough to.
+    Ended
 }
+
+/// Starts an agent as the user's shell would, with a program and what follows it. An app opened from the
+/// Finder doesn't know where programs are, and zsh and bash only learn that when they are interactive.
+pub fn Process.start(agent: engine.Agent, place: engine.Place, program: Vec<str>) -> engine.Process needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command(place.shell)
+    command.args = if place.shell.ends_with("/zsh") || place.shell.ends_with("/bash") { ["-ilc"] } else { ["-l", "-c"] }
+    command.args.push("exec ${std.text.join([quoted(word) for word in program], " ")}")
+    command.cwd = place.work()
+    // In a session of its own the shell can't take over the terminal that Tyto was started from.
+    engine.Process { agent, child: std.sys.spawn_io(command, std.sys.SpawnOptions { detached: true, ..std.sys.SpawnOptions.piped() })? }
+}
+
+/// A word that every shell takes as it is, unless there is a backslash in it: fish reads those in quotes too.
+priv fn quoted(word: str) -> str { "'${word.replace("'", "'\\''")}'" }
 
 /// Hands over `bytes` and what was left from before, as far as the program takes it now.
 pub fn Process.write(mut p: engine.Process, bytes: [u8]) {
@@ -49,22 +66,47 @@ pub fn Process.write(mut p: engine.Process, bytes: [u8]) {
     p.unsent = left
 }
 
-/// Adds everything that the program has written by now.
-pub fn Process.read(mut p: engine.Process, mut into: std.bytes.Bytes) -> engine.Reading {
+/// Adds what the program has written by now, and finds out whether that was all. `now` is the time of the
+/// machine's steady clock.
+pub fn Process.read(mut p: engine.Process, mut into: std.bytes.Bytes, now: u64) -> engine.Reading needs { std.sys.Process } {
+    if p.until is .Some(_) { p.child.close_stdin() }
+    // Asked first, so that nothing comes after what is read below.
+    let state = try p.child.try_wait()
+    let gone = state is .Ok(.Some(_)) || state is .Err(_)
     p.listen()
-    loop {
+    while into.len() < READ_MAX {
         match try p.child.read_stdout_within(mut into, 0) {
-            .Ok(0) => return .Ended
+            .Ok(0) => {
+                p.end_by(now + LEAVE_NS)
+                return p.reading(gone, now)
+            }
             .Ok(_) => {}
-            .Err(error) => return if error.kind is .TimedOut { .Open } else { .Ended }
+            .Err(error) => {
+                if !(error.kind is .TimedOut) { p.end_by(now + LEAVE_NS) }
+                return p.reading(gone, now)
+            }
         }
     }
+    p.reading(false, now)
 }
+
+priv fn Process.reading(p: engine.Process, gone: bool, now: u64) -> engine.Reading {
+    let late = if p.until is .Some(until) { now >= until } else { false }
+    if gone || late { .Ended } else { .Open }
+}
+
+/// Lets the program end by itself, as it does when nothing more can come, but not later than `when`.
+pub fn Process.end_by(mut p: engine.Process, when: u64) {
+    p.until = .Some(if p.until is .Some(until) { std.num.min(until, when) } else { when })
+}
+
+/// Whether it is no longer needed.
+pub fn Process.is_leaving(p: engine.Process) -> bool { p.until is .Some(_) }
 
 /// Keeps the last line of what the program complained about.
 priv fn Process.listen(mut p: engine.Process) {
     let said = std.bytes.Bytes.new()
-    loop {
+    while said.len() < READ_MAX {
         match try p.child.read_stderr_within(mut said, 0) {
             .Ok(0) | .Err(_) => break
             .Ok(_) => {}
@@ -75,13 +117,18 @@ priv fn Process.listen(mut p: engine.Process) {
     }
 }
 
-/// Ends the program and everything it runs, and says why it ended if it did that by itself.
-pub fn Process.close(move p: engine.Process) -> str needs { std.sys.Process } {
+/// Says that nothing more comes. An agent that has nothing to do ends then.
+pub fn Process.finish(mut p: engine.Process) needs { std.sys.Process } { p.child.close_stdin() }
+
+/// Ends the program and everything it runs, by force after `grace_ns`. Says why it ended if it did that by
+/// itself.
+pub fn Process.close(move p: engine.Process, grace_ns: u64) -> str needs { std.sys.Process } {
     p.child.close_stdin()
-    let ended = try p.child.wait_within(GRACE_NS)
+    let ended = try p.child.wait_within(grace_ns)
     p.listen()
-    let engine.Process { child, complaint, .. } = move p
+    let engine.Process { agent, child, complaint, .. } = move p
+    let name = agent.name()
     child.abort()
-    if ended is .Ok(.Some(.Code { code })) && code == NOT_INSTALLED { return "Codex isn't installed, or your shell can't find it." }
-    if complaint == "" { "Codex stopped by itself. Your next message starts it again." } else { "Codex stopped by itself: ${complaint}" }
+    if ended is .Ok(.Some(.Code { code })) && code == NOT_INSTALLED { return "${name} isn't installed, or your shell can't find it." }
+    if complaint == "" { "${name} stopped by itself. Your next message starts it again." } else { "${name} stopped by itself: ${complaint}" }
 }

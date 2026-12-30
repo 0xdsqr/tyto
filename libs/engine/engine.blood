@@ -1,4 +1,4 @@
-/// The engine owns the chats, the agent that answers in them, and the terminals. The window sends it orders
+/// The engine owns the chats, the agents that answer in them, and the terminals. The window sends it orders
 /// and shows its news:
 ///
 /// ```blood
@@ -14,7 +14,7 @@ pub struct Chat {
     pub id: u64
     /// Empty until something was said or the user named it.
     pub name: str = ""
-    /// Codex's own id for it, or "".
+    /// The agent's own id for it, or "".
     pub thread: str = ""
     pub choice: engine.Choice = engine.Choice {}
     pub state: engine.ChatState = .Quiet
@@ -24,29 +24,36 @@ pub struct Chat {
     pub settled: i64 = 0
 }
 
+/// Whether its agent knows it. Then no other can go on with it.
+pub fn Chat.is_started(chat: engine.Chat) -> bool { chat.thread != "" || chat.state != .Quiet }
+
 /// What the agent is doing in a chat.
 @derive(Copy, Eq, Show)
 pub enum ChatState {
     /// Nothing: the next message is yours.
     Quiet
     Thinking
-    /// It runs a command.
+    /// It runs a command, or takes another step.
     Running
     /// It writes an answer.
     Writing
 }
 
-/// Who answers in a chat, and how long it thinks. Each is the agent's own name for it, or "" for what
-/// the user's settings for that agent say.
+/// Who answers in a chat, and how long it thinks. The model and the level are the agent's own names for
+/// them, or "" for what the user's settings for that agent say.
 @derive(Eq, Show)
 pub struct Choice {
+    pub agent: engine.Agent = .Codex
     pub model: str = ""
     pub level: str = ""
 }
 
 @derive(Eq, Show)
 pub struct Model {
+    pub agent: engine.Agent = .Codex
     pub id: str
+    /// Its name with the version, for a model that `id` is only short for.
+    pub full: str = ""
     pub name: str
     pub about: str = ""
     /// How long it can think, from short to long.
@@ -81,6 +88,9 @@ pub enum Author {
     Thinking
     /// A command that the agent ran.
     Command
+    /// Something else that the agent did, such as reading a file, in words. More of it can follow on
+    /// other lines.
+    Step
     /// Tyto itself, when something went wrong.
     Tyto
 }
@@ -93,7 +103,7 @@ pub enum Order {
     /// Opens the newest chat with something in it that isn't settled, or a new one if there is none.
     OpenLast
     Rename { chat: u64, name: str }
-    /// Counts from the next message on.
+    /// Counts from the next message on. A chat that has begun stays with its agent.
     Choose { chat: u64, choice: engine.Choice }
     /// Puts a chat away until it is opened again. One in which nothing was said is deleted instead.
     Settle(u64)
@@ -116,8 +126,8 @@ pub enum News {
     More { chat: u64, message: u64, text: str }
     /// A message as it stays, in place of the one with its id.
     Finished { chat: u64, message: engine.Message }
-    /// What a chat can choose, and what it has when it didn't.
-    Models { all: Vec<engine.Model>, usual: engine.Choice }
+    /// What a chat can choose from an agent, and what it has when it didn't.
+    Models { agent: engine.Agent, all: Vec<engine.Model>, usual: engine.Choice }
     /// Chats aren't being saved, and why.
     Unsaved(str)
     Terminal(engine.TerminalNews)
@@ -136,18 +146,22 @@ pub struct Place {
     pub language: str = "en_US.UTF-8"
 }
 
+/// The folder that agents work in, which is empty until chats can have a project.
+fn Place.work(place: engine.Place) -> str { "${place.folder}/work" }
+
 pub linear struct Engine {
     priv place: engine.Place
     priv store: engine.Store
     priv codex: engine.Codex
-    /// None or one.
+    /// None or one, which is Codex's.
     priv running: Vec<engine.Process>
+    priv claudes: engine.Claudes
     priv terminals: engine.Terminals
     /// Whether to start Codex to hear what it can do, before anything is said.
     priv curious: bool = true
     priv chats: Vec<engine.Chat>
     priv writing: Vec<Writing> = []
-    /// The chats that Codex is finding a name for, with the start of the message that names them so far.
+    /// The chats that an agent is finding a name for, with the start of the message that names them so far.
     priv naming: Vec<(u64, str)> = []
     /// The highest ids so far. One that was deleted isn't used again.
     priv last_chat: u64
@@ -172,8 +186,7 @@ priv const ONLY_YOU: u32 = 0o700
 
 /// Opens the chats in `place`. If that can't be done the engine works without keeping any, and says so.
 pub fn Engine.open(move place: engine.Place) -> engine.Engine needs { std.sys.Fs } fails { std.sys.IoError } {
-    // Codex works in an empty folder, until chats can have a project.
-    let work = "${place.folder}/work"
+    let work = place.work()
     std.sys.Fs.make_dir_all(work)?
     let (store, kept, unsaved) = open_store("${private_folder("${place.folder}/chats")?}/tyto.db")?
     let news: Vec<engine.News> = [.Chats(kept.chats.clone())]
@@ -183,6 +196,7 @@ pub fn Engine.open(move place: engine.Place) -> engine.Engine needs { std.sys.Fs
         place
         store: move store
         running: Vec.new_linear()
+        claudes: engine.Claudes.new()
         terminals: engine.Terminals.new()
         last_chat: if kept.chats.is_empty() { 0 } else { kept.chats[kept.chats.len() - 1].id }
         chats: kept.chats
@@ -221,19 +235,20 @@ priv fn open_store(path: str) -> (engine.Store, engine.Kept, Option<str>) needs 
 pub fn Engine.close(move e: engine.Engine) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     // Keeps what the agent has written so far.
     for chat in e.chats.clone() { e.finish_all(chat.id) }
-    let engine.Engine { store, running, terminals, .. } = move e
+    let engine.Engine { store, running, claudes, terminals, .. } = move e
     terminals.close()
-    running.drain_with { move process => let _ = process.close() }
+    claudes.close()
+    running.drain_with { move process => let _ = process.close(engine.GRACE_NS) }
     store.close()
 }
 
 /// Whether to call `run` often.
-pub fn Engine.is_busy(e: engine.Engine) -> bool { e.wants_codex() || e.terminals.is_busy() }
+pub fn Engine.is_busy(e: engine.Engine) -> bool { e.wants_codex() || e.claudes.is_busy() || e.terminals.is_busy() }
 
 /// What to call `run` for as soon as one of them can be read, busy or not.
 pub fn Engine.descriptors(e: engine.Engine) -> Vec<i32> { e.terminals.descriptors() }
 
-priv fn Engine.wants_codex(e: engine.Engine) -> bool { e.is_answering() || e.curious || e.codex.is_naming() }
+priv fn Engine.wants_codex(e: engine.Engine) -> bool { e.curious || e.codex.is_naming() || e.chats.any({ chat => chat.state != .Quiet && chat.choice.agent == .Codex }) }
 
 pub fn Engine.is_answering(e: engine.Engine) -> bool { e.chats.any({ chat => chat.state != .Quiet }) }
 
@@ -276,6 +291,7 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { pty.P
         }
         .Choose { chat, choice } => {
             let at = e.find(chat) ?? return
+            if choice.agent != e.chats[at].choice.agent && e.chats[at].is_started() { return }
             e.chats[at].choice = choice
             e.save_chat(at)
         }
@@ -288,6 +304,7 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { pty.P
         .Delete(chat) => {
             if e.find(chat) is .None { return }
             e.codex.stop(chat)
+            e.claudes.forget(chat)
             e.terminals.close_chat(chat)
             e.writing.retain({ writing => writing.chat != chat })
             e.chats.retain({ kept => kept.id != chat })
@@ -307,19 +324,31 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { pty.P
             e.chats[at].used = seconds()
             e.save_chat(at)
             e.add(chat, .You, text)
-            e.codex.say(chat, e.chats[at].thread, e.chats[at].choice, text)
-            if unnamed { e.codex.find_name(chat, e.chats[at].choice, text) }
+            let (thread, choice) = (e.chats[at].thread.clone(), e.chats[at].choice.clone())
+            match choice.agent {
+                .Codex => {
+                    e.codex.say(chat, thread, choice, text)
+                    if unnamed { e.codex.find_name(chat, choice, text) }
+                }
+                .Claude => {
+                    e.claudes.say(chat, thread, choice, text)
+                    if unnamed { e.claudes.find_name(chat, text) }
+                }
+            }
         }
-        .Stop(chat) => e.codex.stop(chat)
+        .Stop(chat) => {
+            e.codex.stop(chat)
+            e.claudes.stop(chat)
+        }
         .Terminal(terminal) => e.terminals.send(e.place, move terminal)
     }
 }
 
-/// Does what there is to do now: gives the agent its orders, and hears what it and the shells did.
+/// Does what there is to do now: gives the agents their orders, and hears what they and the shells did.
 pub fn Engine.run(mut e: engine.Engine) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     e.terminals.run()
     if e.running.is_empty() && e.wants_codex() {
-        match move try engine.Process.start(e.place.shell, "${e.place.folder}/work") {
+        match move try engine.Process.start(.Codex, e.place, ["codex", "app-server"]) {
             .Ok(process) => e.running.push(move process)
             .Err(error) => {
                 e.curious = false
@@ -331,16 +360,18 @@ pub fn Engine.run(mut e: engine.Engine) needs { pty.PtySys, std.os.Libc, std.sys
         let output = std.mem.replace(mut e.codex.output, std.bytes.Bytes.new())
         e.running[0].write(output.view_of())
         let read = std.bytes.Bytes.new()
-        let reading = e.running[0].read(mut read)
+        let reading = e.running[0].read(mut read, std.sys.Clock.now())
         e.codex.feed(read.view_of())
         if reading == .Ended {
             let .Ok(process) = move try e.running.pop_linear() else { return }
             e.curious = false
-            e.codex.gone(process.close())
+            e.codex.gone(process.close(0))
         }
     }
+    e.claudes.run(e.place)
     for event in std.mem.take(mut e.codex.events) { e.hear(event) }
-    // Codex writes a few letters at a time, so all of them are told at once.
+    for event in std.mem.take(mut e.claudes.events) { e.hear(event) }
+    // Agents write a few letters at a time, so all of them are told at once.
     for at in 0..e.writing.len() {
         let (chat, message, told) = (e.writing[at].chat, e.writing[at].message.clone(), e.writing[at].told)
         if message.text.len() == told { continue }
@@ -349,11 +380,11 @@ pub fn Engine.run(mut e: engine.Engine) needs { pty.PtySys, std.os.Libc, std.sys
     }
 }
 
-priv fn Engine.hear(mut e: engine.Engine, event: engine.CodexEvent) needs { std.sys.Clock, std.sys.Fs } {
+priv fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.sys.Clock, std.sys.Fs } {
     match event {
-        .Models { all, usual } => {
-            e.curious = false
-            e.news.push(.Models { all: all.clone(), usual: usual.clone() })
+        .Models { agent, all, usual } => {
+            if agent == .Codex { e.curious = false }
+            e.news.push(.Models { agent, all: all.clone(), usual: usual.clone() })
         }
         .Opened { chat, thread } => {
             let at = e.find(chat) ?? return
@@ -376,10 +407,10 @@ priv fn Engine.hear(mut e: engine.Engine, event: engine.CodexEvent) needs { std.
                 e.finish(at)
             } else if text != "" && e.find(chat) is .Some(_) { e.add(chat, author, text) }
         }
-        .Ran { chat, command } => {
+        .Did { chat, author, text } => {
             if e.find(chat) is .None { return }
             e.now_doing(chat, .Running)
-            e.add(chat, .Command, command)
+            e.add(chat, author, text)
         }
         .Returned { chat } => e.now_doing(chat, .Thinking)
         .Named { chat, name } => {
@@ -390,7 +421,7 @@ priv fn Engine.hear(mut e: engine.Engine, event: engine.CodexEvent) needs { std.
             e.chats[at].name = first_line(name)
             e.save_chat(at)
         }
-        .Forgot { chat } => if e.find(chat) is .Some(_) { e.add(chat, .Tyto, "Codex no longer has this chat, so it doesn't know what was said before.") }
+        .Forgot { chat } => if e.find(chat) is .Some(at) { e.add(chat, .Tyto, "${e.chats[at].choice.agent.name()} no longer has this chat, so it doesn't know what was said before.") }
         .Ended { chat, how } => {
             let at = e.find(chat) ?? return
             e.finish_all(chat)

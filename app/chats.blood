@@ -9,9 +9,9 @@ pub struct Chats {
     pub draft: tyto.Editor = tyto.Editor {}
     /// Chats that were answered while another was open.
     pub unseen: Vec<u64> = []
-    /// What can answer, and what does in a chat that didn't choose.
+    /// What can answer, and for each agent what does in a chat that didn't choose.
     pub models: Vec<engine.Model> = []
-    pub usual: engine.Choice = engine.Choice {}
+    pub usual: Vec<engine.Choice> = []
     /// Whether the panel to choose from is open.
     pub picking: bool = false
     pub picker: tyto.Picker = tyto.Picker {}
@@ -122,20 +122,22 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
         .Paste(text) => chats.draft.insert(text)
         .Pick(picking) => {
             chats.picking = picking
-            chats.picker = tyto.Picker {}
+            chats.picker = tyto.Picker { jump: picking }
             cmds.focus(if picking { tyto.model_search() } else { tyto.message_field() })
         }
         .Picker(change) => chats.picker.update(move change)
         .ChooseModel(id) => {
             let .Some(model) = chats.models.find({ model => model.id == id }) else { return }
-            // The level stays, if this model has it.
-            let now = chats.choice(chats.open.id).level
+            // The level stays, if this model has it. Another agent means something else by the same word.
+            let before = chats.choice(chats.open.id)
+            let now = if before.agent == model.agent { before.level } else { "" }
             // The panel stays open to choose that next.
-            chats.choose(id, if model.levels.any({ level => level.id == now }) { now } else { model.usual.clone() })
+            chats.choose(model.agent, id, if model.levels.any({ level => level.id == now }) { now } else { model.usual.clone() })
         }
         .ChooseLevel(level) => {
             // The panel stays open here too, and shows how far the bar is.
-            chats.choose(chats.choice(chats.open.id).model, level)
+            let now = chats.choice(chats.open.id)
+            chats.choose(now.agent, now.model, level)
         }
         .Send => {
             let (chat, text) = (chats.open.id, chats.draft.text())
@@ -176,6 +178,10 @@ pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.
     }
 }
 
+pub fn Chats.agent(chats: tyto.Chats, id: u64) -> engine.Agent {
+    if chats.find(id) is .Some(chat) { chat.choice.agent } else { .Codex }
+}
+
 pub fn Chats.is_answering(chats: tyto.Chats, id: u64) -> bool { chats.doing(id) != .Quiet }
 
 pub fn Chats.doing(chats: tyto.Chats, id: u64) -> engine.ChatState {
@@ -188,14 +194,25 @@ pub fn Chats.is_late(chats: tyto.Chats, now: i64) -> bool { now != chats.now && 
 /// What answers in a chat, with the usual filled in.
 pub fn Chats.choice(chats: tyto.Chats, id: u64) -> engine.Choice {
     let own = if chats.find(id) is .Some(chat) { chat.choice } else { engine.Choice {} }
-    if own.model == "" { return engine.Choice { model: chats.usual.model.clone(), level: if own.level == "" { chats.usual.level.clone() } else { own.level.clone() } } }
+    if own.model == "" {
+        let usual = chats.usual.find({ usual => usual.agent == own.agent }) ?? engine.Choice { agent: own.agent }
+        return engine.Choice { level: if own.level == "" { usual.level.clone() } else { own.level.clone() }, ..usual.clone() }
+    }
     if own.level != "" { return own.clone() }
     let level = if chats.models.find({ model => model.id == own.model }) is .Some(model) { model.usual.clone() } else { "" }
-    engine.Choice { model: own.model.clone(), level }
+    engine.Choice { level, ..own.clone() }
 }
 
-priv fn Chats.choose(mut chats: tyto.Chats, model: str, level: str) {
-    chats.orders.push(.Choose { chat: chats.open.id, choice: engine.Choice { model: model.clone(), level: level.clone() } })
+/// The models that can answer in the open chat. Once it has begun it stays with its agent, as no other knows
+/// what was said.
+pub fn Chats.open_models(chats: tyto.Chats) -> Vec<engine.Model> {
+    let bound = if chats.find(chats.open.id) is .Some(chat) { chat.is_started() } else { false }
+    let agent = chats.agent(chats.open.id)
+    [model.clone() for model in chats.models if !bound || model.agent == agent]
+}
+
+priv fn Chats.choose(mut chats: tyto.Chats, agent: engine.Agent, model: str, level: str) {
+    chats.orders.push(.Choose { chat: chats.open.id, choice: engine.Choice { agent, model: model.clone(), level: level.clone() } })
 }
 
 /// Shows no chat. The draft stays for the next one.
@@ -228,9 +245,13 @@ priv fn Chats.hear(mut chats: tyto.Chats, move news: engine.News, mut cmds: ui.C
             chats.open.messages[at].write("${chats.open.messages[at].message.text}${text}")
         }
         .Finished { chat, message } => if chats.open.find(chat, message.id) is .Some(at) { chats.open.messages[at] = tyto.show_message(message) }
-        .Models { all, usual } => {
-            chats.models = all
-            chats.usual = usual
+        .Models { agent, all, usual } => {
+            chats.models.retain({ model => model.agent != agent })
+            for model in move all { chats.models.push(move model) }
+            // Codex stands first, whichever says so first.
+            chats.models.sort_by_key({ model => model.agent == .Claude })
+            chats.usual.retain({ other => other.agent != agent })
+            chats.usual.push(usual)
         }
         .Unsaved(why) => chats.unsaved = .Some(why)
         // `App.update` hears these.

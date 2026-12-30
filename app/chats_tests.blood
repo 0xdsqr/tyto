@@ -50,7 +50,7 @@ test "a message waits in the box while an answer is coming" {
 test "a model that can't think that long gets its own usual level" {
     let chats = two_chats(.Quiet)
     let levels: Vec<engine.Level> = [engine.Level { id: "low" }]
-    hear(mut chats, .Models { all: [engine.Model { id: "wren", name: "Wren", levels, usual: "low" }], usual: engine.Choice { model: "owl", level: "ultra" } })
+    hear(mut chats, .Models { agent: .Codex, all: [engine.Model { id: "wren", name: "Wren", levels, usual: "low" }], usual: engine.Choice { model: "owl", level: "ultra" } })
     assert chats.choice(2) == engine.Choice { model: "owl", level: "ultra" }
     tell(mut chats, .ChooseModel("wren"))
     assert chats.orders == [.Choose { chat: 2, choice: engine.Choice { model: "wren", level: "low" } }]
@@ -103,4 +103,18 @@ test "the clock is looked at each second of an answer, and each minute otherwise
     tell(mut busy, .Clock(600))
     assert !quiet.is_late(601) && quiet.is_late(660)
     assert busy.is_late(601) && !busy.is_late(600)
+}
+
+test "a chat that has begun stays with its agent, and a new one can have any" {
+    let chats = two_chats(.Quiet)
+    // Claude can say what it has before Codex does.
+    hear(mut chats, .Models { agent: .Claude, all: [engine.Model { agent: .Claude, id: "wren", name: "Wren" }], usual: engine.Choice { agent: .Claude, model: "wren" } })
+    hear(mut chats, .Models { agent: .Codex, all: [engine.Model { id: "owl", name: "Owl" }], usual: engine.Choice { model: "owl" } })
+    assert [model.id.clone() for model in chats.open_models()] == ["owl", "wren"]
+    tell(mut chats, .ChooseModel("wren"))
+    assert chats.orders == [.Choose { chat: 2, choice: engine.Choice { agent: .Claude, model: "wren" } }]
+    chats.all[1].choice = engine.Choice { agent: .Claude }
+    assert chats.choice(2) == engine.Choice { agent: .Claude, model: "wren" }
+    chats.all[1].thread = "s1"
+    assert [model.id.clone() for model in chats.open_models()] == ["wren"]
 }

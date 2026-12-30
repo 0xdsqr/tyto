@@ -1,6 +1,6 @@
 # Skills
 
-**This is a plan. Tyto doesn't show skills yet.** The skills you have for Codex already work in a chat, because Tyto runs your own Codex.
+**This is a plan. Tyto doesn't show skills yet.** The skills you have for Codex already work in a chat, because Tyto runs your own Codex. Claude can't use its skills in Tyto yet.
 
 A skill is a folder with a `SKILL.md`: a name, one sentence on when to use it, and instructions. The agent usually sees only the name and the sentence, and reads the rest only when it needs the skill. Codex and Claude Code both use this format, which is an [open standard](https://agentskills.io).
 

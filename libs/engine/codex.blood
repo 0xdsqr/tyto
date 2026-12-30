@@ -5,20 +5,11 @@
 /// README.
 namespace engine
 
-/// The longest line that is read. A longer one is skipped.
-priv const LINE_MAX: u64 = 32 << 20
-
 /// JSON-RPC's code for a method that isn't there.
 priv const METHOD_NOT_FOUND: i64 = -32601
 
 /// Thinking that took less isn't worth a line.
 priv const THOUGHT_MIN_S: i64 = 2
-
-/// How much of a message Codex reads to name a chat.
-priv const NAMER_READS: u64 = 2000
-
-/// What Codex is told instead of its usual instructions when it names a chat.
-priv const NAMER: str = "You name chats. The user's message is the first one of a chat. Don't answer it and don't use tools. Reply with a title of two to five words that says what the chat is about, in the language of the message. Only its first word and names start with a capital. It has no quotes and no full stop."
 
 pub const SIGN_IN: str = "Codex isn't signed in. Run `codex login` in a terminal, then try again."
 
@@ -26,12 +17,10 @@ pub struct Codex {
     /// What Codex is to be given.
     pub output: std.bytes.Bytes = std.bytes.Bytes.new()
     /// What happened, in order.
-    pub events: Vec<CodexEvent> = []
+    pub events: Vec<engine.AgentEvent> = []
     /// Where it works.
     priv folder: str
-    /// The start of a line that isn't whole yet, and whether that line is being skipped.
-    priv line: std.bytes.Bytes = std.bytes.Bytes.new()
-    priv skipping: bool = false
+    priv lines: Lines = Lines {}
     priv requests: Vec<(u64, Request)> = []
     priv last_request: u64 = 0
     priv ready: bool = false
@@ -45,29 +34,6 @@ pub struct Codex {
     /// How many of the two answers, the settings and the models, are still to come.
     priv unanswered: u64 = 0
 }
-
-@derive(Eq, Show)
-pub enum CodexEvent {
-    /// Codex's own id for a chat. With it the chat can go on in another process.
-    Opened { chat: u64, thread: str }
-    /// More of a text that is still being written.
-    More { chat: u64, item: str, author: engine.Author, text: str }
-    /// A text that is finished. It is empty if Codex thought, but not for long, and didn't say about what.
-    Said { chat: u64, item: str, author: engine.Author, text: str }
-    Ran { chat: u64, command: str }
-    /// A command is finished.
-    Returned { chat: u64 }
-    /// A name for a chat, which it asked for with `Codex.find_name`.
-    Named { chat: u64, name: str }
-    /// Codex no longer has the thread, and goes on in a new one.
-    Forgot { chat: u64 }
-    Ended { chat: u64, how: Ending }
-    /// What can answer, and what does when a chat didn't choose.
-    Models { all: Vec<engine.Model>, usual: engine.Choice }
-}
-
-@derive(Eq, Show)
-pub enum Ending { Done, Stopped, Failed(str) }
 
 /// What was asked of Codex.
 @derive(Copy, Eq)
@@ -146,12 +112,12 @@ pub fn Codex.say(mut c: Codex, chat: u64, thread: str, choice: engine.Choice, te
 /// Asks for a name for a chat, from the first thing that was said in it. That waits until Codex is at
 /// work on the answer, which is more urgent.
 pub fn Codex.find_name(mut c: Codex, chat: u64, choice: engine.Choice, text: str) {
-    c.namers.push(Namer { chat, choice: choice.clone(), text: text[..std.text.floor_char_boundary(text, std.num.min(text.len(), NAMER_READS))].clone() })
+    c.namers.push(Namer { chat, choice: choice.clone(), text: namer_text(text) })
 }
 
 pub fn Codex.is_naming(c: Codex) -> bool { !c.namers.is_empty() }
 
-/// Stops what runs in a chat. It has ended when `CodexEvent.Ended` says so.
+/// Stops what runs in a chat. It has ended when `AgentEvent.Ended` says so.
 pub fn Codex.stop(mut c: Codex, chat: u64) {
     let at = c.find(chat) ?? return
     match c.talks[at].turn {
@@ -164,27 +130,12 @@ pub fn Codex.stop(mut c: Codex, chat: u64) {
 }
 
 /// Takes what Codex wrote, wherever it is cut.
-pub fn Codex.feed(mut c: Codex, bytes: [u8]) {
-    let at: u64 = 0
-    while at < bytes.len() {
-        let end = std.bytes.find_byte(bytes, at, bytes.len(), '\n')
-        if c.line.len() + end - at > LINE_MAX {
-            c.line.clear()
-            c.skipping = true
-        }
-        if !c.skipping { c.line.push_bytes(bytes[at..end]) }
-        if end == bytes.len() { return }
-        at = end + 1
-        let line = std.mem.replace(mut c.line, std.bytes.Bytes.new())
-        if !std.mem.take(mut c.skipping) { c.read(line.view_of()) }
-    }
-}
+pub fn Codex.feed(mut c: Codex, bytes: [u8]) { for line in c.lines.feed(bytes) { c.read(line.view_of()) } }
 
 /// Codex's process is gone. What is said after this goes to a new one.
 pub fn Codex.gone(mut c: Codex, why: str) {
     c.output.clear()
-    c.line.clear()
-    c.skipping = false
+    c.lines = Lines {}
     c.requests.clear()
     c.namers.clear()
     c.ready = false
@@ -308,7 +259,7 @@ priv fn Codex.named(mut c: Codex, chat: u64, method: str, params: std.json.DocNo
     }
 }
 
-priv fn Codex.end(mut c: Codex, at: u64, move how: Ending) {
+priv fn Codex.end(mut c: Codex, at: u64, move how: engine.Ending) {
     // Nothing came of what would name it, if Codex didn't get to that.
     if c.talks[at].turn is .Starting { .. } { c.drop_namer(c.talks[at].chat) }
     c.talks[at].turn = .None
@@ -342,12 +293,7 @@ priv fn Codex.refuse(mut c: Codex, id: std.json.DocNode, method: str) {
 
 /// Writes a line.
 priv fn Codex.write(mut c: Codex, body: |mut std.json.Writer| -> ()) {
-    let w = std.json.Writer.new()
-    w.begin_object()
-    body(mut w)
-    w.end_object()
-    c.output.push_bytes(w.view_of())
-    c.output.push_byte('\n')
+    c.output.push_bytes(json_line(body).view_of())
 }
 
 /// Reads a line. What Tyto doesn't know is skipped, as Codex says more with each version.
@@ -385,11 +331,7 @@ priv fn Codex.answered(mut c: Codex, about: Request, result: std.json.DocNode) {
             c.tell_models()
         }
         .ListModels => {
-            if result.get("data") is .Some(models) {
-                for i in 0..models.len() {
-                    if models.at(i) is .Some(node) { c.add_model(node) }
-                }
-            }
+            each_at(result, "data") { node => c.add_model(node) }
             let next = text_at(result, "nextCursor")
             if next == "" { c.tell_models() } else { c.list_models(next) }
         }
@@ -415,7 +357,7 @@ priv fn Codex.refused(mut c: Codex, about: Request, why: str) {
             for at in 0..c.talks.len() {
                 if c.talks[at].turn != .None { c.end(at, .Failed(why.clone())) }
             }
-            c.events.push(.Models { all: [], usual: engine.Choice {} })
+            c.events.push(.Models { agent: .Codex, all: [], usual: engine.Choice {} })
         }
         .OpenThread { chat } => {
             let at = c.find(chat) ?? return
@@ -444,11 +386,7 @@ priv fn Codex.list_models(mut c: Codex, cursor: str) {
 priv fn Codex.add_model(mut c: Codex, node: std.json.DocNode) {
     if flag_at(node, "hidden") { return }
     let model = engine.Model { id: text_at(node, "model"), name: text_at(node, "displayName"), about: text_at(node, "description"), usual: text_at(node, "defaultReasoningEffort") }
-    if node.get("supportedReasoningEfforts") is .Some(levels) {
-        for i in 0..levels.len() {
-            if levels.at(i) is .Some(level) { model.levels.push(engine.Level { id: text_at(level, "reasoningEffort"), about: text_at(level, "description") }) }
-        }
-    }
+    each_at(node, "supportedReasoningEfforts") { level => model.levels.push(engine.Level { id: text_at(level, "reasoningEffort"), about: text_at(level, "description") }) }
     if flag_at(node, "isDefault") { c.first = model.id.clone() }
     c.models.push(model)
 }
@@ -463,7 +401,7 @@ priv fn Codex.tell_models(mut c: Codex) {
     if usual.level == "" {
         if c.models.find({ model => model.id == usual.model }) is .Some(model) { usual.level = model.usual.clone() }
     }
-    c.events.push(.Models { all: c.models.clone(), usual })
+    c.events.push(.Models { agent: .Codex, all: c.models.clone(), usual })
 }
 
 /// A turn has its id. Both the reply and a notification say so, in either order.
@@ -488,7 +426,7 @@ priv fn Codex.notified(mut c: Codex, method: str, params: std.json.DocNode) {
             c.events.push(.More { chat, item: text_at(params, "itemId"), author: .Thinking, text: "\n\n" })
         }
         "item/started" => if params.get("item") is .Some(item) {
-            if text_at(item, "type") == "commandExecution" { c.events.push(.Ran { chat, command: bare_command(text_at(item, "command")) }) }
+            if text_at(item, "type") == "commandExecution" { c.events.push(.Did { chat, author: .Command, text: bare_command(text_at(item, "command")) }) }
         }
         "item/completed" => if params.get("item") is .Some(item) {
             match text_at(item, "type") {
@@ -511,10 +449,7 @@ priv fn Codex.notified(mut c: Codex, method: str, params: std.json.DocNode) {
 
 /// What Codex says about its thinking. Often that is nothing, and then it is how long it took.
 priv fn thought(item: std.json.DocNode) -> str {
-    let parts: Vec<str> = []
-    if item.get("summary") is .Some(summary) {
-        for i in 0..summary.len() { if summary.at(i) is .Some(part) { parts.push((part.as_str() ?? "").clone()) } }
-    }
+    let parts = texts_at(item, "summary")
     if !parts.is_empty() { return std.text.join(parts, "\n\n") }
     let seconds = (number_at(item, "completedAtMs") - number_at(item, "startedAtMs")) / 1000
     if seconds < THOUGHT_MIN_S { "" } else { "Thought for ${engine.how_long(seconds)}" }
@@ -522,18 +457,6 @@ priv fn thought(item: std.json.DocNode) -> str {
 
 priv fn failure(error: std.json.DocNode) -> str {
     if text_at(error, "codexErrorInfo") == "unauthorized" { SIGN_IN.clone() } else { text_at(error, "message") }
-}
-
-priv fn text_at(node: std.json.DocNode, key: str) -> str {
-    if node.get(key) is .Some(value) { value.as_str() ?? "" } else { "" }
-}
-
-priv fn number_at(node: std.json.DocNode, key: str) -> i64 {
-    if node.get(key) is .Some(value) { value.as_i64() ?? 0 } else { 0 }
-}
-
-priv fn flag_at(node: std.json.DocNode, key: str) -> bool {
-    if node.get(key) is .Some(value) { value.as_bool() ?? false } else { false }
 }
 
 /// A command without the shell that Codex runs it in, as in `/bin/zsh -lc 'ls -a'`.

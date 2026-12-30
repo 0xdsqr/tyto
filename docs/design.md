@@ -71,12 +71,30 @@ flowchart TB
 - **What belongs together stands close:** 4 points between steps, 10 between passages, 20 before your next message.
 - **Text can be selected** wherever there is something to read, across messages too.
 
+- **A step says what it did in words**, such as "Read note.txt", with a magnifying glass. The whole path shows when it is unfolded.
+
 ## A terminal
 
 - **It has no frame.** Its ground is that of the main area, so it is a page and not a box in one.
 - **The sixteen colours are warm** and made for each ground, in `Theme.for_terminal`. Text that a program colours stays readable in dark and in light.
 - **The cursor has the colour of the text**, full where you type and hollow elsewhere.
 - **A tab is named by what runs in it**, and one in the sidebar too, until you name it. The cross to close a tab takes the place of its symbol when you point at it, so tabs don't change their width.
+
+## A row in the sidebar
+
+```mermaid
+flowchart TB
+  subgraph row[One box, for a chat and all that belongs to it]
+    direction TB
+    top["the agent's mark, the name, and at the end what it is doing"]
+    below["stacked cards for its terminals, and what runs in them"]
+    top --- below
+  end
+```
+
+- **The mark says whose it is:** OpenAI's for Codex, Apple's sparkle for Claude, and a terminal for one on its own. Settled ones have it too, in the quiet grey.
+- **What belongs to a chat stands below its name**, in the same box, and only when there is something. One terminal is named by what runs in it, more are counted, and at most three cards show. A click on that line opens them, and one above it opens the chat.
+- **Names get shorter before anything moves.** Marks, cards and the end of a row keep their place at every width of the sidebar.
 
 ## How a chat in the sidebar changes
 

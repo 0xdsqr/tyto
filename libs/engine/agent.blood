@@ -1,0 +1,46 @@
+/// The agents that can answer in a chat, and what each of them can say that happened. `codex.blood` and
+/// `claude.blood` turn the words of theirs into these events, so that the rest knows no difference.
+namespace engine
+
+@derive(Copy, Eq, Show)
+pub enum Agent { Codex, Claude }
+
+pub fn Agent.name(agent: engine.Agent) -> str {
+    match agent {
+        .Codex => "Codex"
+        .Claude => "Claude"
+    }
+}
+
+@derive(Eq, Show)
+pub enum AgentEvent {
+    /// The agent's own id for a chat. With it the chat can go on in another process.
+    Opened { chat: u64, thread: str }
+    /// More of a text that is still being written.
+    More { chat: u64, item: str, author: engine.Author, text: str }
+    /// A text that is finished. It is empty if the agent thought, but not for long, and didn't say about what.
+    Said { chat: u64, item: str, author: engine.Author, text: str }
+    /// It began a command or another step.
+    Did { chat: u64, author: engine.Author, text: str }
+    /// The steps it began are finished.
+    Returned { chat: u64 }
+    /// A name for a chat, which was asked for.
+    Named { chat: u64, name: str }
+    /// The agent no longer has the thread, and goes on in a new one.
+    Forgot { chat: u64 }
+    Ended { chat: u64, how: engine.Ending }
+    /// What can answer, and what does when a chat didn't choose.
+    Models { agent: engine.Agent, all: Vec<engine.Model>, usual: engine.Choice }
+}
+
+@derive(Eq, Show)
+pub enum Ending { Done, Stopped, Failed(str) }
+
+/// How much of a message an agent reads to name its chat.
+priv const NAMER_READS: u64 = 2000
+
+/// What an agent is told instead of its usual instructions when it names a chat.
+const NAMER: str = "You name chats. The user's message is the first one of a chat. Don't answer it and don't use tools. Reply with a title of two to five words that says what the chat is about, in the language of the message. Only its first word and names start with a capital. It has no quotes and no full stop."
+
+/// The start of a message, which is enough to name its chat.
+fn namer_text(text: str) -> str { text[..std.text.floor_char_boundary(text, std.num.min(text.len(), NAMER_READS))].clone() }

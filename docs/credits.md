@@ -5,14 +5,14 @@ What Tyto has from others. When something comes in, add it here in the same comm
 ## In the app
 
 - **[Blood](https://github.com/anomalyco/blood)**, MIT. The language, and the packages Tyto is made of. The terminal is its work: `vt` reads what programs print, `ui.terminal` draws it, and `pty` runs the shell. How Tyto reads a lot of output at once follows its terminal app, `bterm`. Its licences are in the app too, in `Contents/Resources/Licenses/blood`.
-- **[opencode](https://github.com/anomalyco/opencode)**, MIT. Its drawing of OpenAI's mark, in `app/codex_mark.blood`. The mark is OpenAI's, and only says which chats are Codex's. OpenAI has nothing to do with Tyto.
+- **[opencode](https://github.com/anomalyco/opencode)**, MIT. Its drawing of OpenAI's mark, in `app/agent_mark.blood`. The mark is OpenAI's, and only says which chats are Codex's. OpenAI has nothing to do with Tyto.
 
 ## Ideas
 
 None of their code is here.
 
 - **[T3 Code](https://github.com/pingdotgg/t3code)**: settling a chat that is done for now, and the shelf where those go. The agent's mark beside a chat. The ticks beside a chat. Thinking and commands on one line that unfolds, under how long the agent has worked. Stars for favorite models. The time and a copy button under a message that is pointed at. Chats that name themselves. Terminals with tabs below a chat.
-- **[Rex](https://superlogical.com/rex)**: the quiet sidebar, and the warm dark colours.
+- **[Rex](https://superlogical.com/rex)**: the quiet sidebar, the warm dark colours, and stacked symbols for the terminals of a chat.
 
 ## Licence of opencode
 

@@ -1,0 +1,369 @@
+/// Speaks with one `claude`, the user's own Claude Code, which has one chat. Each line is a JSON object, in
+/// the `stream-json` that its documentation describes. Asking for its models and stopping are only in its
+/// Agent SDK, so those can change.
+///
+/// Only bytes go in and out here, so the tests need no Claude. `claudes.blood` runs the programs.
+namespace engine
+
+/// What Claude may use, which is what only looks. It can't ask for more yet.
+priv const LOOKING: str = "Read,Glob,Grep,WebSearch"
+
+/// Hooks are programs that the user's own Claude Code runs at each step. Those could change files.
+priv const CHAT_SETTINGS: str = "{\"showThinkingSummaries\":true,\"disableAllHooks\":true}"
+
+/// The smallest model there is, to name chats.
+priv const NAMER_MODEL: str = "haiku"
+
+/// What it answers with then.
+priv const TITLE: str = "{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"}},\"required\":[\"title\"],\"additionalProperties\":false}"
+
+/// How Claude writes that a message isn't from a model but from the program itself.
+priv const ITSELF: str = "<synthetic>"
+
+pub const SIGN_IN_CLAUDE: str = "Claude isn't signed in. Run `claude` in a terminal and sign in there, then try again."
+
+pub struct Claude {
+    /// What Claude is to be given.
+    pub output: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// What happened, in order.
+    pub events: Vec<engine.AgentEvent> = []
+    priv job: engine.ClaudeJob
+    priv lines: Lines = Lines {}
+    priv turn: ClaudeTurn = .None
+    /// Claude's own id for the chat, or "".
+    priv thread: str = ""
+    /// Whether it doesn't have that thread any more.
+    priv lost: bool = false
+    /// The answer that the model is writing, and the part of it: whether that is a text or a thought, its
+    /// id, and what there is of it.
+    priv answer: str = ""
+    priv writing: Option<engine.Author> = .None
+    priv item: str = ""
+    priv text: str = ""
+    /// Whether anything was said in this turn, and whether Claude isn't signed in.
+    priv said: bool = false
+    priv signed_out: bool = false
+    /// How many steps haven't returned.
+    priv steps: u64 = 0
+    priv models: Vec<engine.Model> = []
+    /// What the user's own settings for Claude come to, with the full name of the model.
+    priv applied: engine.Choice = engine.Choice {}
+    /// How many of the two answers, the models and the settings, are still to come.
+    priv unanswered: u64 = 0
+    priv done: bool = false
+}
+
+/// What a `claude` was started for.
+@derive(Copy, Eq, Show)
+pub enum ClaudeJob {
+    Chat(u64)
+    /// Finds a name for a chat, and ends.
+    Name(u64)
+    /// Says which models there are, and ends. That needs no model, so it costs nothing.
+    Models
+}
+
+@derive(Copy, Eq)
+priv enum ClaudeTurn {
+    None
+    /// It was told, but hasn't begun.
+    Asked
+    Running
+    Stopping
+}
+
+/// How to start `claude` for a job. `thread` is what it called the chat, or "" for a new one.
+pub fn claude_command(job: engine.ClaudeJob, thread: str, choice: engine.Choice) -> Vec<str> {
+    let command: Vec<str> = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--strict-mcp-config"]
+    match job {
+        .Chat(_) => {
+            // What isn't allowed here is refused, and never asked.
+            add_words(mut command, ["--include-partial-messages", "--permission-mode", "dontAsk", "--tools", LOOKING, "--allowedTools", LOOKING, "--settings", CHAT_SETTINGS])
+            if choice.model != "" { add_words(mut command, ["--model", choice.model.clone()]) }
+            if choice.level != "" { add_words(mut command, ["--effort", choice.level.clone()]) }
+            if thread != "" { add_words(mut command, ["--resume", thread.clone()]) }
+        }
+        // Claude keeps no record of this one.
+        .Name(_) => add_words(mut command, ["--safe-mode", "--no-session-persistence", "--tools", "", "--model", NAMER_MODEL, "--effort", "low", "--system-prompt", NAMER, "--json-schema", TITLE])
+        .Models => add_words(mut command, ["--no-session-persistence", "--settings", "{\"disableAllHooks\":true}"])
+    }
+    command
+}
+
+priv fn add_words(mut command: Vec<str>, words: [str]) { for word in words { command.push(word.clone()) } }
+
+/// For a process that is about to start.
+pub fn Claude.new(job: engine.ClaudeJob, thread: str) -> engine.Claude {
+    let claude = engine.Claude { job, thread: thread.clone() }
+    if job == .Models {
+        claude.unanswered = 2
+        claude.ask("models", "initialize")
+        claude.ask("settings", "get_settings")
+    }
+    claude
+}
+
+/// Says something. Nothing else may be running.
+pub fn Claude.say(mut c: engine.Claude, text: str) {
+    c.turn = .Asked
+    c.said = false
+    c.signed_out = false
+    c.steps = 0
+    c.output.push_bytes(json_line() { mut w =>
+        w.field_str("type", "user")
+        w.field_object("message") { mut w =>
+            w.field_str("role", "user")
+            w.field_array("content") { mut w =>
+                w.begin_object()
+                w.field_str("type", "text")
+                w.field_str("text", text)
+                w.end_object()
+            }
+        }
+        w.field_null("parent_tool_use_id")
+    }.view_of())
+}
+
+/// Asks Claude to stop. If it hasn't begun, or didn't listen the last time, only ending its process helps,
+/// and then this says no.
+pub fn Claude.stop(mut c: engine.Claude) -> bool {
+    let listens = c.turn == .Running
+    if c.turn != .None { c.turn = .Stopping }
+    if listens { c.ask("stop", "interrupt") }
+    listens
+}
+
+/// Whether something is still to come.
+pub fn Claude.is_busy(c: engine.Claude) -> bool { c.turn != .None || c.unanswered > 0 }
+
+/// Whether it did what it was started for. A chat can go on, unless its thread is lost.
+pub fn Claude.is_done(c: engine.Claude) -> bool { c.done }
+
+/// Whether it doesn't have the thread that it was to go on with, so that what was said has to be said again
+/// in a new one.
+pub fn Claude.is_lost(c: engine.Claude) -> bool { c.lost }
+
+/// Takes what Claude wrote, wherever it is cut.
+pub fn Claude.feed(mut c: engine.Claude, bytes: [u8]) { for line in c.lines.feed(bytes) { c.read(line.view_of()) } }
+
+/// Its process is gone.
+pub fn Claude.gone(mut c: engine.Claude, why: str) {
+    if c.turn != .None { c.end(if c.turn == .Stopping { .Stopped } else { .Failed(why.clone()) }) }
+}
+
+/// The two that Claude answers, and the one that stops it, are requests with an id.
+priv fn Claude.ask(mut c: engine.Claude, id: str, what: str) {
+    c.output.push_bytes(json_line() { mut w =>
+        w.field_str("type", "control_request")
+        w.field_str("request_id", id)
+        w.field_object("request") { mut w => w.field_str("subtype", what) }
+    }.view_of())
+}
+
+priv fn Claude.end(mut c: engine.Claude, move how: engine.Ending) {
+    c.turn = .None
+    c.writing = .None
+    if c.job is .Chat(chat) { c.events.push(.Ended { chat, how }) }
+}
+
+/// Reads a line. What Tyto doesn't know is skipped, as Claude says more with each version.
+priv fn Claude.read(mut c: engine.Claude, line: [u8]) {
+    // The shell that starts Claude may print something of its own.
+    let .Ok(doc) = try std.json.Doc.parse_bytes(line) else { return }
+    let message = doc.root()
+    if text_at(message, "type") == "control_response" {
+        if message.get("response") is .Some(response) { c.answered(response) }
+        return
+    }
+    // What Claude's own helpers do has the id of the step that started them.
+    if text_at(message, "parent_tool_use_id") != "" { return }
+    match text_at(message, "type") {
+        "system" => if text_at(message, "subtype") == "init" { c.began(text_at(message, "session_id")) }
+        "stream_event" => if message.get("event") is .Some(event) { c.wrote(event) }
+        "assistant" => {
+            if text_at(message, "error") == "authentication_failed" { c.signed_out = true }
+            if message.get("message") is .Some(answer) { c.answer_part(answer) }
+        }
+        "user" => if message.get("message") is .Some(results) { c.returned(results) }
+        "result" => c.result(message)
+        _ => {}
+    }
+}
+
+/// Each turn begins with the id of the thread.
+priv fn Claude.began(mut c: engine.Claude, thread: str) {
+    if c.turn == .Asked { c.turn = .Running }
+    let .Chat(chat) = c.job else { return }
+    if thread == "" || thread == c.thread { return }
+    c.thread = thread.clone()
+    c.events.push(.Opened { chat, thread: thread.clone() })
+}
+
+/// A little more of an answer, as the model writes it.
+priv fn Claude.wrote(mut c: engine.Claude, event: std.json.DocNode) {
+    let .Chat(chat) = c.job else { return }
+    match text_at(event, "type") {
+        "message_start" => if event.get("message") is .Some(message) { c.answer = text_at(message, "id") }
+        "content_block_start" => {
+            let kind = if event.get("content_block") is .Some(block) { text_at(block, "type") } else { "" }
+            c.item = "${c.answer} ${number_at(event, "index")}"
+            c.text = ""
+            c.writing = match kind {
+                "text" => .Some(.Agent)
+                "thinking" => .Some(.Thinking)
+                _ => .None
+            }
+        }
+        "content_block_delta" => {
+            let .Some(delta) = event.get("delta") else { return }
+            let text = match text_at(delta, "type") {
+                "text_delta" => text_at(delta, "text")
+                "thinking_delta" => text_at(delta, "thinking")
+                _ => ""
+            }
+            if text == "" { return }
+            let author = c.writing ?? return
+            c.text.push(text)
+            c.events.push(.More { chat, item: c.item.clone(), author, text })
+        }
+        "content_block_stop" => if std.mem.replace(mut c.writing, .None) is .Some(author) { c.say_part(chat, c.item.clone(), author, std.mem.take(mut c.text)) }
+        _ => {}
+    }
+}
+
+/// A part of an answer that is whole. Texts have come bit by bit already, unless Claude had to do without that.
+priv fn Claude.answer_part(mut c: engine.Claude, message: std.json.DocNode) {
+    let .Chat(chat) = c.job else { return }
+    let id = text_at(message, "id")
+    each_at(message, "content") { block =>
+        match text_at(block, "type") {
+            "tool_use" => {
+                c.steps += 1
+                c.events.push(.Did { chat, author: .Step, text: step_words(text_at(block, "name"), block.get("input")) })
+            }
+            "text" => if id != c.answer && text_at(message, "model") != ITSELF { c.say_part(chat, id, .Agent, text_at(block, "text")) }
+            _ => {}
+        }
+    }
+}
+
+priv fn Claude.say_part(mut c: engine.Claude, chat: u64, item: str, author: engine.Author, text: str) {
+    if author == .Agent && text != "" { c.said = true }
+    c.events.push(.Said { chat, item: item.clone(), author, text: text.trim().clone() })
+}
+
+/// What steps gave comes back as a message to the model.
+priv fn Claude.returned(mut c: engine.Claude, message: std.json.DocNode) {
+    let .Chat(chat) = c.job else { return }
+    if c.steps == 0 { return }
+    each_at(message, "content") { block =>
+        if text_at(block, "type") == "tool_result" && c.steps > 0 { c.steps -= 1 }
+    }
+    if c.steps == 0 { c.events.push(.Returned { chat }) }
+}
+
+/// A turn is over.
+priv fn Claude.result(mut c: engine.Claude, result: std.json.DocNode) {
+    if c.turn == .None { return }
+    let (failed, text) = (flag_at(result, "is_error"), text_at(result, "result"))
+    match c.job {
+        .Models => {}
+        .Name(chat) => {
+            c.turn = .None
+            c.done = true
+            if result.get("structured_output") is .Some(named) && !failed { c.events.push(.Named { chat, name: text_at(named, "title") }) }
+        }
+        .Chat(chat) => {
+            if c.turn == .Stopping { return c.end(.Stopped) }
+            if text_at(result, "startup_failure_reason") == "resume_target_not_found" {
+                c.turn = .None
+                c.lost = true
+                c.done = true
+                c.events.push(.Forgot { chat })
+                return
+            }
+            if failed { return c.end(.Failed(c.failure(result))) }
+            // Claude's own commands, such as /cost, answer without a model.
+            if !c.said && text != "" { c.say_part(chat, "result", .Agent, text) }
+            c.end(.Done)
+        }
+    }
+}
+
+priv fn Claude.failure(c: engine.Claude, result: std.json.DocNode) -> str {
+    if c.signed_out { return SIGN_IN_CLAUDE.clone() }
+    let text = text_at(result, "result")
+    if text != "" { return text }
+    let errors = texts_at(result, "errors")
+    if errors.is_empty() { "Claude failed without saying why." } else { std.text.join(errors, "\n") }
+}
+
+/// The models or the settings, which can come in any order, or be refused.
+priv fn Claude.answered(mut c: engine.Claude, response: std.json.DocNode) {
+    if c.job != .Models || c.unanswered == 0 { return }
+    if response.get("response") is .Some(answer) {
+        match text_at(response, "request_id") {
+            "models" => each_at(answer, "models") { node => c.add_model(node) }
+            "settings" => if answer.get("applied") is .Some(applied) { c.applied = engine.Choice { agent: .Claude, model: text_at(applied, "model"), level: text_at(applied, "effort") } }
+            _ => {}
+        }
+    }
+    c.unanswered -= 1
+    if c.unanswered == 0 { c.tell_models() }
+}
+
+priv fn Claude.add_model(mut c: engine.Claude, node: std.json.DocNode) {
+    let (id, full) = (text_at(node, "value"), text_at(node, "resolvedModel"))
+    // It lists the default one twice, once by its name.
+    if id == "default" {
+        if c.applied.model == "" { c.applied.model = full }
+        return
+    }
+    let levels = texts_at(node, "supportedEffortLevels")
+    c.models.push(engine.Model { id, full, agent: .Claude, name: text_at(node, "displayName"), about: text_at(node, "description"), levels: [engine.Level { id: level.clone(), about: level_about(level) } for level in levels] })
+}
+
+priv fn Claude.tell_models(mut c: engine.Claude) {
+    c.done = true
+    let (model, level) = (c.applied.model.clone(), c.applied.level.clone())
+    for at in 0..c.models.len() { if c.models[at].levels.any({ known => known.id == level }) { c.models[at].usual = level.clone() } }
+    let usual = engine.Choice { agent: .Claude }
+    if c.models.find({ known => known.full == model || known.id == model }) is .Some(known) {
+        usual.model = known.id.clone()
+        usual.level = known.usual.clone()
+    }
+    c.events.push(.Models { agent: .Claude, all: c.models.clone(), usual })
+}
+
+/// Claude only has names for its levels.
+priv fn level_about(level: str) -> str {
+    match level {
+        "low" => "Quick, for simple questions"
+        "medium" => "A balance of speed and care"
+        "high" => "More care, for harder work"
+        "xhigh" => "Long thinking, for hard work"
+        "max" => "As long as it takes"
+        _ => ""
+    }
+}
+
+/// What a step does, with the rest of it on a second line.
+priv fn step_words(tool: str, input: Option<std.json.DocNode>) -> str {
+    let .Some(about) = input else { return "Used ${tool}" }
+    match tool {
+        "Read" => {
+            let path = text_at(about, "file_path")
+            let parts = path.split("/")
+            "Read ${parts[parts.len() - 1]}\n${path}"
+        }
+        "Glob" => with_folder("Looked for ${text_at(about, "pattern")}", about)
+        "Grep" => with_folder("Searched for ${text_at(about, "pattern")}", about)
+        "WebSearch" => "Searched the web for ${text_at(about, "query")}"
+        _ => "Used ${tool}"
+    }
+}
+
+priv fn with_folder(words: str, about: std.json.DocNode) -> str {
+    let folder = text_at(about, "path")
+    if folder == "" { words.clone() } else { "${words}\nin ${folder}" }
+}

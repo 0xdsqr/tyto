@@ -8,6 +8,17 @@ priv const SHELF: ui.Id = LEFT.child("shelf")
 
 priv const ROW_H: f32 = 36.0
 priv const ROW_GAP: f32 = 2.0
+/// The line below a chat with what belongs to it.
+priv const INSIDE_H: f32 = 26.0
+/// Where it starts, a little into the line above, and where the row ends.
+priv const INSIDE_Y: f32 = ROW_H - 4.0
+priv const ROW_WITH_H: f32 = INSIDE_Y + INSIDE_H + 6.0
+/// The tiles that stand for its terminals lie over each other like cards.
+priv const TILE: f32 = 20.0
+priv const TILE_STEP: f32 = 8.0
+priv const TILES_MAX: u64 = 3
+/// How far the line's own ground reaches out to the left of them.
+priv const TILE_IN: f32 = 4.0
 /// Before and after what is in a row. A small button is as far from the end as from the top.
 priv const SIDE: f32 = 8.0
 priv const END: f32 = 7.0
@@ -37,18 +48,19 @@ pub fn item_list(mut v: ui.View<tyto.Msg>, app: tyto.App, width: f32, look: tyto
     if open > 0.0 {
         let height = std.num.min(settled.len().to_f32() * SETTLED_H, v.height() * SHELF_PART)
         v.scroll("shelf", ui.Box { h: .Fixed(height * open) }) { mut v =>
-            for item in settled { settled_row(mut v, app, item, width - WORDS_SIDE - END, look) }
+            for item in settled { settled_row(mut v, app, item, width - SIDE - END - tyto.ICON - NAME_GAP, look) }
         }
     }
 }
 
 /// A click opens the item, and a second one right after renames it. At its end is what the agent is up to, or
-/// the check that settles it when it is pointed at.
+/// the check that settles it when it is pointed at. What belongs to it stands below, in the same box.
 priv fn item_row(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, width: f32, look: tyto.Palette) {
     let renaming = app.items.renaming == .Some(item)
     let pointed = v.hover_within(ROWS.child(item.key())) && !renaming
     let name = app.name_of(item)
-    v.stack(item.key(), ui.Box { h: .Fixed(ROW_H) }) { mut v =>
+    let terminals = if item is .Chat(id) { app.terminals.in_chat(id).len() } else { 0 }
+    v.stack(item.key(), ui.Box { h: .Fixed(if terminals > 0 { ROW_WITH_H } else { ROW_H }) }) { mut v =>
         if renaming { v.rect("frame", ui.Box { style: v.style(ui.Style { radius: 9.0, bg: .Some(look.main), border_w: 1.0, border: .Some(look.accent) }), h: .Fill }) }
         else {
             open_button(mut v, item, name, app.open_item() == .Some(item), pointed, look)
@@ -56,11 +68,11 @@ priv fn item_row(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, width
                 if event.kind is .Down { button: .Left, clicks: 2 } { .Send(.Item(.Rename(item))) } else { .Pass }
             }
         }
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: SIDE, top: 0.0, right: END, bottom: 0.0 } }) { mut v =>
-            match item {
-                .Chat(_) => tyto.codex_mark(mut v, look)
-                .Terminal(_) => tyto.icon(mut v, "terminal", "terminal", look.text)
-            }
+        if item is .Chat(id) && terminals > 0 {
+            v.col("below", ui.Box { h: .Fill, pad: ui.Insets { left: SIDE + tyto.ICON + NAME_GAP - TILE_IN, top: INSIDE_Y, right: END, bottom: 0.0 } }) { mut v => terminals_line(mut v, app, id, terminals, width - tyto.ICON - NAME_GAP + TILE_IN, look) }
+        }
+        v.row("inside", ui.Box { h: .Fixed(ROW_H), align: .Center, gap: NAME_GAP, pad: ui.Insets { left: SIDE, top: 0.0, right: END, bottom: 0.0 } }) { mut v =>
+            item_mark(mut v, app, item, look.text, look)
             if renaming {
                 let words = tyto.field_words(mut v, 13.0, ui.FACE_MEDIUM, look.text)
                 v.text_field("name", "Name", app.items.name, ui.FieldSpec { h: .Fill, style: words }, |move change| .Item(.EditName(move change)))
@@ -75,6 +87,45 @@ priv fn item_row(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, width
             if pointed { settle_button(mut v, item, look) } else { state_mark(mut v, state, look) }
         }
     }
+}
+
+/// Says what an item is.
+priv fn item_mark(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, ink: ui.Color, look: tyto.Palette) {
+    match item {
+        .Chat(id) => tyto.agent_mark(mut v, app.chats.agent(id), ink, look)
+        .Terminal(_) => tyto.icon(mut v, "terminal", "terminal", ink)
+    }
+}
+
+/// The terminals of a chat: a tile for each, and what they are called. A click shows them.
+priv fn terminals_line(mut v: ui.View<tyto.Msg>, app: tyto.App, chat: u64, count: u64, width: f32, look: tyto.Palette) {
+    v.stack("terminals", ui.Box { h: .Fixed(INSIDE_H) }) { mut v =>
+        let pointed = v.hover_within(v.scope_id())
+        let words = app.terminals.summary(chat)
+        let button = v.style(ui.Style { radius: 7.0, bg: .Some(if pointed { look.line } else { ui.Color.clear() }), focus_for: v.scope_id().child("button") })
+        v.button_box("button", "", .Fill, .Fill, button, .Item(.OpenTerminals(chat)))
+        v.describe_label("Show the terminals: ${words}")
+        v.row("line", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: TILE_IN, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            let ink = if pointed { look.text } else { look.quiet }
+            let tiles_w = tiles(mut v, std.num.min(count, TILES_MAX), ink, look)
+            tyto.one_line(mut v, "words", words, 12.0, ui.FACE_REGULAR, ink, width - TILE_IN - tiles_w - 2.0 * NAME_GAP)
+        }
+    }
+}
+
+/// A stack of cards, the last one in front, and how wide that is.
+priv fn tiles(mut v: ui.View<tyto.Msg>, count: u64, ink: ui.Color, look: tyto.Palette) -> f32 {
+    let width = TILE + TILE_STEP * (count - 1).to_f32()
+    v.stack("tiles", ui.Box { w: .Fixed(width), h: .Fixed(TILE) }) { mut v =>
+        let card = v.style(ui.Style { radius: 6.0, bg: .Some(look.main), border_w: 1.0, border: .Some(ui.Color.mix_srgb(look.main, look.quiet, 0.35)) })
+        for i in 0..count {
+            v.row("place ${i}", ui.Box { h: .Fill, pad: ui.Insets { left: TILE_STEP * i.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.stack("card", ui.Box { style: card, w: .Fixed(TILE), h: .Fixed(TILE) }) { mut v => if i + 1 == count { tyto.small_icon(mut v, "icon", "terminal", ink) } }
+            }
+        }
+    }
+    width
 }
 
 /// What the end of a row says.
@@ -144,7 +195,8 @@ priv fn settled_row(mut v: ui.View<tyto.Msg>, app: tyto.App, item: tyto.Item, wi
     let name = app.name_of(item)
     v.stack(item.key(), ui.Box { h: .Fixed(SETTLED_H) }) { mut v =>
         open_button(mut v, item, name, false, pointed, look)
-        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: WORDS_SIDE, top: 0.0, right: END, bottom: 0.0 } }) { mut v =>
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: NAME_GAP, pad: ui.Insets { left: SIDE, top: 0.0, right: END, bottom: 0.0 } }) { mut v =>
+            item_mark(mut v, app, item, if pointed { look.text } else { look.quiet }, look)
             tyto.one_line(mut v, "words", name, 13.0, ui.FACE_REGULAR, if pointed { look.text } else { look.quiet }, width)
         }
     }

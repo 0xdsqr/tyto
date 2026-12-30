@@ -1,0 +1,142 @@
+/// Runs the user's own `claude`, one for each chat that it answers in. One that had nothing to do for a while
+/// ends, and the next message starts it again in the same thread.
+namespace engine
+
+/// How long one stays without anything to do. Starting again takes less than a second, but each one that
+/// waits takes a few hundred megabytes.
+priv const IDLE_NS: u64 = 300_000_000_000
+
+/// How long one may take that only finds a name or lists the models.
+priv const HELPER_NS: u64 = 60_000_000_000
+
+pub linear struct Claudes {
+    /// What happened in all of them, in order.
+    pub events: Vec<engine.AgentEvent> = []
+    priv runs: Vec<ClaudeRun>
+    /// What to start one for, or to tell one that runs.
+    priv waiting: Vec<ClaudeWish> = [ClaudeWish { job: .Models }]
+}
+
+priv linear struct ClaudeRun {
+    process: engine.Process
+    claude: engine.Claude
+    job: engine.ClaudeJob
+    choice: engine.Choice
+    /// What it was told last.
+    text: str
+    /// When it was last busy in a chat, or else when it was started.
+    busy: u64
+}
+
+priv struct ClaudeWish {
+    job: engine.ClaudeJob
+    thread: str = ""
+    choice: engine.Choice = engine.Choice { agent: .Claude }
+    text: str = ""
+}
+
+pub fn Claudes.new() -> engine.Claudes { engine.Claudes { runs: Vec.new_linear() } }
+
+/// Says something in a chat that is not busy.
+pub fn Claudes.say(mut c: engine.Claudes, chat: u64, thread: str, choice: engine.Choice, text: str) {
+    c.waiting.push(ClaudeWish { job: .Chat(chat), thread: thread.clone(), choice: choice.clone(), text: text.clone() })
+}
+
+/// Asks for a name for a chat, from the first thing that was said in it.
+pub fn Claudes.find_name(mut c: engine.Claudes, chat: u64, text: str) { c.waiting.push(ClaudeWish { job: .Name(chat), text: namer_text(text) }) }
+
+/// Stops what runs in a chat. It has ended when `AgentEvent.Ended` says so.
+pub fn Claudes.stop(mut c: engine.Claudes, chat: u64) needs { std.sys.Clock } {
+    if c.waiting.any({ wish => wish.job == .Chat(chat) }) {
+        c.waiting.retain({ wish => wish.job != .Chat(chat) })
+        c.events.push(.Ended { chat, how: .Stopped })
+        return
+    }
+    let at = c.find(chat) ?? return
+    if c.runs[at].claude.is_busy() && !c.runs[at].claude.stop() { c.runs[at].process.end_by(std.sys.Clock.now()) }
+}
+
+/// Ends all that is for a chat, at once.
+pub fn Claudes.forget(mut c: engine.Claudes, chat: u64) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    c.waiting.retain({ wish => !wish.job.is_for(chat) })
+    for at in 0..c.runs.len() { if c.runs[at].job.is_for(chat) { c.runs[at].process.end_by(now) } }
+}
+
+pub fn Claudes.is_busy(c: engine.Claudes) -> bool { !c.waiting.is_empty() || c.runs.any({ run => run.claude.is_busy() || run.process.is_leaving() }) }
+
+/// Does what there is to do now: starts those that are needed, gives them their orders, and hears them.
+pub fn Claudes.run(mut c: engine.Claudes, place: engine.Place) needs { std.sys.Clock, std.sys.Process } {
+    let now = std.sys.Clock.now()
+    for wish in std.mem.take(mut c.waiting) { c.fulfil(place, wish, now) }
+    let runs = std.mem.replace(mut c.runs, Vec.new_linear())
+    runs.drain_with { move run =>
+        let output = std.mem.replace(mut run.claude.output, std.bytes.Bytes.new())
+        run.process.write(output.view_of())
+        let read = std.bytes.Bytes.new()
+        let reading = run.process.read(mut read, now)
+        run.claude.feed(read.view_of())
+        let is_chat = run.job is .Chat(_)
+        if is_chat && run.claude.is_busy() { run.busy = now }
+        if !run.process.is_leaving() {
+            // What was said is said again, in a new thread.
+            if run.claude.is_lost() { c.waiting.push(ClaudeWish { job: run.job, choice: run.choice.clone(), text: run.text.clone() }) }
+            if run.claude.is_done() || now - run.busy > (if is_chat { IDLE_NS } else { HELPER_NS }) { run.process.end_by(now + engine.LEAVE_NS) }
+        }
+        if reading == .Ended { c.end(move run) } else {
+            for event in move std.mem.take(mut run.claude.events) { c.events.push(move event) }
+            c.runs.push(move run)
+        }
+    }
+}
+
+/// Ends all of them, and gives them a moment to do it themselves.
+pub fn Claudes.close(move c: engine.Claudes) needs { std.sys.Clock, std.sys.Process } {
+    let engine.Claudes { runs, .. } = move c
+    let start = std.sys.Clock.now()
+    for at in 0..runs.len() {
+        if runs[at].claude.stop() { runs[at].process.write(runs[at].claude.output.view_of()) }
+        runs[at].process.finish()
+    }
+    runs.drain_with { move run =>
+        let ClaudeRun { process, .. } = move run
+        let _ = process.close(engine.GRACE_NS - std.num.min(std.sys.Clock.now() - start, engine.GRACE_NS))
+    }
+}
+
+priv fn ClaudeJob.is_for(job: engine.ClaudeJob, chat: u64) -> bool { job == .Chat(chat) || job == .Name(chat) }
+
+/// The one that a chat goes on in.
+priv fn Claudes.find(c: engine.Claudes, chat: u64) -> Option<u64> { c.runs.find_index({ run => run.job == .Chat(chat) && !run.process.is_leaving() }) }
+
+priv fn Claudes.fulfil(mut c: engine.Claudes, place: engine.Place, wish: ClaudeWish, now: u64) needs { std.sys.Process } {
+    if wish.job is .Chat(chat) && c.find(chat) is .Some(at) {
+        if c.runs[at].choice == wish.choice {
+            c.runs[at].claude.say(wish.text)
+            c.runs[at].text = wish.text.clone()
+            c.runs[at].busy = now
+            return
+        }
+        // The model and the level are given at the start.
+        c.runs[at].process.end_by(now + engine.LEAVE_NS)
+    }
+    // Two of them can't have the same thread, so the next one waits until the last one is gone.
+    if wish.job is .Chat(_) && c.runs.any({ run => run.job == wish.job }) {
+        c.waiting.push(wish.clone())
+        return
+    }
+    match move try engine.Process.start(.Claude, place, engine.claude_command(wish.job, wish.thread, wish.choice)) {
+        .Ok(process) => {
+            let claude = engine.Claude.new(wish.job, wish.thread)
+            if wish.job != .Models { claude.say(wish.text) }
+            c.runs.push(ClaudeRun { process: move process, claude, job: wish.job, choice: wish.choice.clone(), text: wish.text.clone(), busy: now })
+        }
+        .Err(error) => if wish.job is .Chat(chat) { c.events.push(.Ended { chat, how: .Failed("${place.shell} can't be started: ${error.kind.message()}") }) }
+    }
+}
+
+priv fn Claudes.end(mut c: engine.Claudes, move run: ClaudeRun) needs { std.sys.Process } {
+    let ClaudeRun { process, claude, .. } = move run
+    claude.gone(process.close(0))
+    for event in move std.mem.take(mut claude.events) { c.events.push(move event) }
+}

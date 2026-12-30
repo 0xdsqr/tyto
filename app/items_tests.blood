@@ -65,3 +65,19 @@ test "a new chat isn't listed until something was said in it" {
     app.chats.all[1].name = "Hi"
     assert app.active_items() == [.Chat(2), .Chat(1)]
 }
+
+test "the terminals of a chat are shown from the list, whichever chat is open" {
+    let app = app_with_terminals()
+    assert app.terminals.summary(1) == "Terminal" && app.terminals.summary(2) == ""
+    tell_items(mut app, .OpenTerminals(1))
+    assert app.chats.orders == [.Open(1)]
+    assert app.terminals.front(1) == .Some(2)
+    // The one that was in front stays there.
+    app.terminals.all.push(engine.Terminal { id: 3, chat: 1 })
+    tell_items(mut app, .OpenTerminals(1))
+    assert app.terminals.front(1) == .Some(2)
+    assert app.terminals.summary(1) == "2 terminals"
+    assert app.terminals.title(3) == "Terminal 2"
+    tell_items(mut app, .OpenTerminals(2))
+    assert app.terminals.front(2) is .None
+}

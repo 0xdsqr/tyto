@@ -1,4 +1,4 @@
-/// Owns the chats and the terminals: keeps the chats, runs the agent that answers in them, and the shells.
+/// Owns the chats and the terminals: keeps the chats, runs the agents that answer in them, and the shells.
 /// It can't draw, so it also works without a window.
 Package {
     name: "engine"
