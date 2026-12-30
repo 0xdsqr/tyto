@@ -490,6 +490,45 @@ test "every row is as high as the layout says" {
     assert (last.y + last.h - column.y - column.h).abs() < 0.5
 }
 
+/// Lets time pass, a frame at a time, as the window does.
+priv fn wait(mut w: Window, mut reader: Reader, now: u64, frames: u64) -> u64 {
+    let time = now
+    for _ in 0..frames {
+        time += 16_000_000
+        w.input(.Tick { now_ns: time })
+        settle(mut w, mut reader)
+    }
+    time
+}
+
+test "a wheel with steps glides through a chat, away from its end and back to it" {
+    let window = window(.Quiet)
+    // Nothing glides when macOS is asked to reduce motion, or in a test.
+    window.scene.prefer(.Full)
+    let reader = Reader {}
+    talk(mut window, 8)
+    settle(mut window, mut reader)
+    let pane = conversation(2)
+    let end = window.app.chats.open.scroll.most
+    let assert .Some(view) = window.scene.rect_of(pane)
+    let (x, y) = (view.x + view.w / 2.0, view.y + view.h / 2.0)
+    let now = wait(mut window, mut reader, 1_000_000_000, 2)
+    window.input(.Wheel { x, y, dy: -100.0, notch: true })
+    now = wait(mut window, mut reader, now, 3)
+    let halfway = window.app.chats.open.scroll.at
+    assert halfway < end && halfway > end - 100.0
+    now = wait(mut window, mut reader, now, 40)
+    assert (window.app.chats.open.scroll.at - end + 100.0).abs() < 1.0
+    window.input(.Wheel { x, y, dy: 100.0, notch: true })
+    let _ = wait(mut window, mut reader, now, 40)
+    assert window.app.chats.open.scroll.at == end
+    // It stays at the end again.
+    talk(mut window, 2)
+    settle(mut window, mut reader)
+    let scroll = window.app.chats.open.scroll
+    assert scroll.most > end && scroll.at == scroll.most
+}
+
 test "the scroll bar moves a chat" {
     let window = window(.Quiet)
     let reader = Reader {}

@@ -48,12 +48,14 @@ pub fn Reader.follow(mut reader: tyto.Reader, chats: tyto.Chats, mut scene: ui.S
     let view = scene.rect_of(pane)?
     let range = scene.scroll_range_of(pane)
     let most: f32 = if range is .Some(range) { range.most } else { 0.0 }
-    let from = scene.scroll_of(pane)
+    let from = scene.eph.scroll_at(pane, scene.now_ns).x
+    // A wheel with steps makes the chat glide there. Moving the chat ends that.
+    let going = scene.scroll_of(pane)
     let to = if open.scroll_to is .Some(to) { std.num.clamp(to, 0.0, most) } else if open.jump is .Some(message) {
         if scene.rect_of(tyto.message_row(open.id, message)) is .Some(row) { from + row.y - view.y - TOP_GAP } else { from }
-    } else if reader.chat != open.id || from >= reader.most - END_REACH { most } else { from }
-    let _ = scene.eph.scroll_by(pane, to - from, most, scene.now_ns)
-    let at = scene.scroll_of(pane)
+    } else if reader.chat != open.id || (from == going && from >= reader.most - END_REACH) { most } else { going }
+    if to != going { let _ = scene.eph.scroll_by(pane, to - from, most, scene.now_ns) }
+    let at = scene.eph.scroll_at(pane, scene.now_ns).x
     let still = reader == tyto.Reader { chat: open.id, at, most }
     reader = tyto.Reader { chat: open.id, at, most }
     let scroll = tyto.ScrollPlace { at, most, height: view.h }
