@@ -116,6 +116,7 @@ flowchart LR
 - **A terminal is the same little screen everywhere:** in the sidebar, after a chat's name and in tabs. It is dark in both themes, as a screen is. The buttons that make or show terminals have Apple's plain symbol, because they are buttons.
 - **The terminals of a chat have no words.** At most three marks show, only the front one with a prompt, and the tip says what runs or how many there are.
 - **Subagents show while they work**, as the same stacked cards, with their agent's mark on the front one. Codex's and Claude's have a stack each, of two cards at most when both work. They stand before the terminals with a thin line between, and are gone when they are done. The tip says how many there are. When there is little room for the name, each stack is one card.
+- **Cards come and go in one motion.** A new one grows into its place, the front one moves over when there is one more behind it, and what stands after them makes way. With reduced motion set on the Mac they are just there.
 - **Names get shorter before anything moves.** Marks, terminals and the end of a row keep their place at every width, and when you point at them.
 
 ## How a chat in the sidebar changes

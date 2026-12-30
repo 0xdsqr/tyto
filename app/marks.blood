@@ -19,8 +19,8 @@ priv const MARK: f32 = 16.0
 pub const TERMINAL_MARK: f32 = 18.0
 pub const TERMINAL_MARK_SMALL: f32 = 16.0
 
-/// How wide an agent's mark is on a card.
-priv const CARD_MARK: f32 = 11.0
+/// How much of a card's width an agent's mark has.
+priv const CARD_MARK: f32 = 0.61
 
 /// How many pixels wide the images are. A mark is never shown larger than a third of this.
 priv const PIXELS: u64 = 64
@@ -73,20 +73,20 @@ pub fn terminal_mark(mut v: ui.View<tyto.Msg>, size: f32, ink: ui.Color, look: t
 }
 
 /// The mark of an agent on a card as dark as the screen of a terminal, for one that works for another.
-pub fn agent_card(mut v: ui.View<tyto.Msg>, agent: engine.Agent, look: tyto.Palette) {
+pub fn agent_card(mut v: ui.View<tyto.Msg>, agent: engine.Agent, size: f32, look: tyto.Palette) {
     let image = match agent {
         .Codex => look.codex_card
         .Claude => look.claude
     }
     v.stack("card", ui.Box { w: .Fixed(tyto.ICON), h: .Fixed(tyto.ICON) }) { mut v =>
-        card_behind(mut v, look)
-        v.row("agent", ui.Box { h: .Fill }) { mut v => image_mark(mut v, image, CARD_MARK, look.text, look) }
+        card_behind(mut v, size, look)
+        v.row("agent", ui.Box { h: .Fill }) { mut v => image_mark(mut v, image, size * CARD_MARK, look.text, look) }
     }
 }
 
 /// A card that lies behind another one.
-pub fn card_behind(mut v: ui.View<tyto.Msg>, look: tyto.Palette) {
-    image_mark(mut v, look.behind, TERMINAL_MARK, look.text, look)
+pub fn card_behind(mut v: ui.View<tyto.Msg>, size: f32, look: tyto.Palette) {
+    image_mark(mut v, look.behind, size, look.text, look)
     v.decorative()
 }
 

@@ -4,6 +4,8 @@ pub struct Window {
     app: tyto.App = tyto.App {}
     scene: ui.Scene<tyto.Msg>
     shell: ui.Window
+    /// The time of its last frame.
+    now: u64 = 0
 }
 
 pub fn Window.open(width: f32) -> Window {

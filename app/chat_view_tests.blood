@@ -607,7 +607,7 @@ test "subagents at work stand after the name of their chat, before its terminals
     let after = row(1).child("inside").child("after")
     let assert .Some(helpers) = window.scene.rect_of(after.child("helpers"))
     let assert .Some(terminals) = window.scene.rect_of(after.child("terminals"))
-    let assert .Some(line) = window.scene.rect_of(after.child("divider"))
+    let assert .Some(line) = window.scene.rect_of(after.child("between").child("divider"))
     // One card for Codex, and two that stand for Claude's three.
     assert helpers.w == 2.0 * TERMINAL_MARK + 5.0 + 3.0 + 4.0
     assert line.x == helpers.x + helpers.w + 6.0 && terminals.x == line.x + line.w + 6.0
@@ -624,7 +624,44 @@ test "subagents at work stand after the name of their chat, before its terminals
     window.app.terminals.all = []
     window.redraw()
     assert window.scene.rect_of(after.child("helpers")) is .Some(alone) && alone.w == TERMINAL_MARK + 2.0 * 5.0 + 4.0
-    assert window.scene.rect_of(after.child("divider")) is .None
+    assert window.scene.rect_of(after.child("between")) is .None
+}
+
+test "cards take their room little by little, and never jump" {
+    let before = 0.0f32
+    for step in 0..81 {
+        let count = step.to_f32() / 20.0
+        let width = Cards { codex: count, claude: std.num.min(count, 2.0), terminals: count }.width()
+        assert width >= before && width - before < 6.0
+        before = width
+    }
+    assert Cards {}.width() == 0.0 && Cards { terminals: 1.0 }.width() == 6.0 + TERMINAL_MARK + 4.0
+}
+
+/// Lets some frames of a sixtieth of a second go by.
+priv fn play(mut w: Window, frames: u64) {
+    for _ in 0..frames {
+        w.now += 16_666_667
+        w.input(.Tick { now_ns: w.now })
+    }
+}
+
+test "a card that comes grows into its place, and the terminals make way for it" {
+    let window = window(.Running)
+    window.app.terminals.all = [engine.Terminal { id: 1, chat: 1 }]
+    window.redraw()
+    window.scene.prefer(.Full)
+    play(mut window, 1)
+    let terminals = row(1).child("inside").child("after").child("terminals")
+    let assert .Some(start) = window.scene.rect_of(terminals)
+    window.app.chats.all[0].subagents = [.Claude]
+    window.redraw()
+    play(mut window, 5)
+    let assert .Some(on_the_way) = window.scene.rect_of(terminals)
+    play(mut window, 60)
+    let assert .Some(end) = window.scene.rect_of(terminals)
+    assert start.x < on_the_way.x && on_the_way.x < end.x
+    assert end.x == start.x + TERMINAL_MARK + 4.0 + 13.0
 }
 
 priv fn compact_chat(state: engine.ChatState, tokens: i64) -> Window {
