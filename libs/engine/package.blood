@@ -2,10 +2,10 @@
 /// It can't draw, so it also works without a window.
 Package {
     name: "engine"
-    caps: [.Clock, .Fs, .Process, .Stdio]
+    caps: [.Clock, .Fs, .Process, .Random, .Stdio]
     test_caps: [.Env]
     deps: [
-        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "pty", source: .Blood, allow_ffi: true }
     ]
     // For the C library, which reads and writes the terminals.

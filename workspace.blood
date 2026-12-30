@@ -1,12 +1,12 @@
 /// Tyto: the Mac app in `app`, and what works without a window in `libs`.
 Workspace {
-    toolchain: "0.0.26"
+    toolchain: "0.0.28"
     members: ["app", "libs/engine"]
     // What `ui.terminal` uses to show shells from other machines.
     grants: [
-        Grant { via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Grant { via: ["ui.terminal", "http", "schedule"], caps: [.Clock] }
-        Grant { via: ["ui.terminal", "http", "tls"], caps: [.Fs] }
-        Grant { via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { source: .Blood, via: ["ui.terminal", "http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["ui.terminal", "http", "tls"], caps: [.Fs] }
+        Grant { source: .Blood, via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }

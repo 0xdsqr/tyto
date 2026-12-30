@@ -52,5 +52,5 @@ Read `docs/architecture.md` before you add a part, `docs/design.md` before you c
 
 ## Updating
 
-- **Blood:** change the version and hashes in `nix/packages/blood.nix` and `toolchain` in `workspace.blood`, then run `blood rewrite --to X.Y.Z` and `blood pkg lock`.
-- **Packages:** after `package.lock` changes, update `outputHash` in `nix/packages/blood-packages.nix`. The comment there says how.
+- **Blood:** change the version and hashes in `nix/packages/blood.nix` and `toolchain` in `workspace.blood`, then run `blood pkg update` and `blood rewrite --to X.Y.Z`. Read its `UPGRADE.md` for what changes without an error. Tests run with motion off, so use `scene.prefer(.Full)` for what glides.
+- **Packages:** after `package.lock` changes, update `outputHash` in `nix/packages/blood-packages.nix`, as the comment there says. With the old hash, Nix silently builds with the old packages.

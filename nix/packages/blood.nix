@@ -12,19 +12,19 @@
 }:
 let
   # The same as `toolchain` in workspace.blood.
-  version = "0.0.26";
+  version = "0.0.28";
   hosts = {
     aarch64-darwin = {
       name = "macos-arm64";
-      hash = "sha256-0FepiXMal11o2jIqXO5Ua3Lf9aBVOumn3wvzzb4r8Cg=";
+      hash = "sha256-ZwN/SxPW6OrP2fMg2sKgL59v45MmO+0G0CuigdstnuE=";
     };
     aarch64-linux = {
       name = "linux-arm64";
-      hash = "sha256-Xft1E8lRuAaqMsr2wr/t79B+UJVxY0Yk9fJwYq0hmHA=";
+      hash = "sha256-ZXYQ82osCwQUimUfLxMI9Y7zBOEfKZGkt+CtIgfbG84=";
     };
     x86_64-linux = {
       name = "linux-x86_64";
-      hash = "sha256-SNhVlUCDERKuNdVpnbmQ7sUXZWbu6OOsKVBf005iweY=";
+      hash = "sha256-ZyL0jsBAcBdZXAU5aCB3EyOFYHcQ8WV+N2aISmSDNls=";
     };
   };
   host =

@@ -30,5 +30,5 @@ stdenvNoCC.mkDerivation {
   dontInstall = true;
   dontFixup = true;
   outputHashMode = "recursive";
-  outputHash = "sha256-5csYWwqyw27YHdY6wIfUHQfrX5KXB/7tNVHB7wdAark=";
+  outputHash = "sha256-vkfCSpvjAeJZfVUvkt6lXuyAvLWCY7z60vX2gAa1avc=";
 }
