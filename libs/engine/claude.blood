@@ -13,6 +13,9 @@ priv const LOOKING: str = "Read,Glob,Grep,WebSearch,Agent"
 /// in the background would go on when the answer is over, where nobody sees it.
 priv const CHAT_SETTINGS: str = "{\"showThinkingSummaries\":true,\"disableAllHooks\":true,\"env\":{\"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS\":\"1\"}}"
 
+/// Where Claude finds the tool of `asking.blood`: in the program that started it.
+priv const SERVER: str = "{\"mcpServers\":{\"tyto\":{\"type\":\"sdk\",\"name\":\"tyto\"}}}"
+
 /// The smallest model there is, to name chats.
 priv const NAMER_MODEL: str = "haiku"
 
@@ -45,6 +48,10 @@ pub struct Claude {
     /// Whether anything was said in this turn, and whether Claude isn't signed in.
     priv said: bool = false
     priv signed_out: bool = false
+    /// What the tool to ask other agents says of itself, or "" if there is none.
+    pub tool: str = ""
+    /// The subagents that use it, each after the id of that step.
+    priv askers: Vec<(str, str)> = []
     /// How many steps haven't returned, and which of them are subagents.
     priv steps: u64 = 0
     priv subagents: Vec<str> = []
@@ -79,9 +86,11 @@ priv enum ClaudeTurn {
 pub fn claude_command(job: engine.ClaudeJob, thread: str, choice: engine.Choice) -> Vec<str> {
     let command: Vec<str> = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--strict-mcp-config"]
     match job {
-        .Chat(_) => {
+        .Chat(chat) => {
             // What isn't allowed here is refused, and never asked.
-            add_words(mut command, ["--include-partial-messages", "--forward-subagent-text", "--permission-mode", "dontAsk", "--tools", LOOKING, "--allowedTools", LOOKING, "--settings", CHAT_SETTINGS])
+            add_words(mut command, ["--include-partial-messages", "--forward-subagent-text", "--permission-mode", "dontAsk", "--tools", LOOKING, "--settings", CHAT_SETTINGS])
+            if engine.is_helper(chat) { add_words(mut command, ["--allowedTools", LOOKING, "--no-session-persistence"]) }
+            else { add_words(mut command, ["--allowedTools", "${LOOKING},${engine.ASK_IN_CLAUDE}", "--mcp-config", SERVER]) }
             if choice.model != "" { add_words(mut command, ["--model", choice.model.clone()]) }
             if choice.level != "" { add_words(mut command, ["--effort", choice.level.clone()]) }
             if thread != "" { add_words(mut command, ["--resume", thread.clone()]) }
@@ -113,6 +122,7 @@ pub fn Claude.say(mut c: engine.Claude, text: str) {
     c.signed_out = false
     c.steps = 0
     c.subagents.clear()
+    c.askers.clear()
     c.output.push_bytes(json_line() { mut w =>
         w.field_str("type", "user")
         w.field_object("message") { mut w =>
@@ -182,6 +192,7 @@ priv fn Claude.read(mut c: engine.Claude, line: [u8]) {
         if message.get("response") is .Some(response) { c.answered(response) }
         return
     }
+    if text_at(message, "type") == "control_request" { return c.requested(message) }
     // What a subagent does has the id of the step that started it.
     let sub = text_at(message, "parent_tool_use_id")
     if sub != "" {
@@ -199,6 +210,87 @@ priv fn Claude.read(mut c: engine.Claude, line: [u8]) {
         "result" => c.result(message)
         _ => {}
     }
+}
+
+/// Claude has a request too: what a client of the Model Context Protocol says to the server `tyto`, in an
+/// envelope of Claude's own.
+priv fn Claude.requested(mut c: engine.Claude, message: std.json.DocNode) {
+    let request = text_at(message, "request_id")
+    let said: Option<std.json.DocNode> = if message.get("request") is .Some(inner) { inner.get("message") } else { .None }
+    let .Some(rpc) = said else {
+        c.output.push_bytes(json_line() { mut w =>
+            w.field_str("type", "control_response")
+            w.field_object("response") { mut w =>
+                w.field_str("subtype", "error")
+                w.field_str("request_id", request)
+                w.field_str("error", "Tyto doesn't support this")
+            }
+        }.view_of())
+        return
+    }
+    let id = if rpc.get("id") is .Some(node) { std.text.from_utf8_lossy(node.raw_bytes()) } else { "" }
+    let (params, about) = (rpc.get("params"), c.tool.clone())
+    match text_at(rpc, "method") {
+        "initialize" => {
+            let version = if params is .Some(asked) { text_at(asked, "protocolVersion") } else { "" }
+            c.reply(request, id) { mut w =>
+                w.field_str("protocolVersion", version)
+                w.field_object("capabilities") { mut w => w.field_object("tools") { _w => {} } }
+                w.field_object("serverInfo") { mut w =>
+                    w.field_str("name", "tyto")
+                    w.field_str("version", "0.1.0")
+                }
+            }
+        }
+        "tools/list" => c.reply(request, id) { mut w =>
+            w.field_array("tools") { mut w =>
+                w.begin_object()
+                engine.write_ask(mut w, about)
+                // So Claude may use it several times at once.
+                w.field_object("annotations") { mut w => w.field_bool("readOnlyHint", true) }
+                w.end_object()
+            }
+        }
+        "tools/call" => {
+            let (.Chat(chat), .Some(asked)) = (c.job, params) else { return }
+            let step = if asked.get("_meta") is .Some(meta) { text_at(meta, "claudecode/toolUseId") } else { "" }
+            let within = if c.askers.find({ asker => asker.0 == step }) is .Some(asker) { asker.1.clone() } else { "" }
+            c.events.push(.Asked { chat, call: "${request} ${id}", within, what: engine.read_asked(asked.get("arguments")) })
+        }
+        _ => c.reply(request, id) { _w => {} }
+    }
+}
+
+/// Answers what Claude asked with `call`, or says why there is no answer.
+pub fn Claude.answer(mut c: engine.Claude, call: str, text: str, answered: bool) {
+    let .Ok(parts) = try call.split_once(" ") else { return }
+    c.reply(parts.before, parts.after) { mut w =>
+        w.field_array("content") { mut w =>
+            w.begin_object()
+            w.field_str("type", "text")
+            w.field_str("text", text)
+            w.end_object()
+        }
+        w.field_bool("isError", !answered)
+    }
+}
+
+/// `id` is that of the request inside, as it came, or "" for a notification.
+priv fn Claude.reply(mut c: engine.Claude, request: str, id: str, result: |mut std.json.Writer| -> ()) {
+    c.output.push_bytes(json_line() { mut w =>
+        w.field_str("type", "control_response")
+        w.field_object("response") { mut w =>
+            w.field_str("subtype", "success")
+            w.field_str("request_id", request)
+            w.field_object("response") { mut w =>
+                w.field_object("mcp_response") { mut w =>
+                    w.field_str("jsonrpc", "2.0")
+                    if id != "" { try { w.field_raw("id", id)? } catch { std.json.Bad { .. } => w.field_null("id") } }
+                    w.field_object("result") { mut w => result(mut w) }
+                }
+            }
+        }
+    }.view_of())
 }
 
 /// Each turn begins with the id of the thread.
@@ -263,13 +355,19 @@ priv fn Claude.say_part(mut c: engine.Claude, chat: u64, item: str, author: engi
     c.events.push(.Said { chat, item: item.clone(), author, text: text.trim().clone() })
 }
 
-/// Whether a step starts a subagent. Its id is that of the step.
+/// Whether a step starts a subagent, or asks another agent, which is news of its own. The id of a subagent
+/// is that of the step.
 priv fn Claude.starts(mut c: engine.Claude, chat: u64, within: str, step: std.json.DocNode) -> bool {
-    if text_at(step, "name") != "Agent" { return false }
     let (sub, about) = (text_at(step, "id"), step.get("input"))
+    let tool = text_at(step, "name")
+    if tool == engine.ASK_IN_CLAUDE {
+        c.askers.push((sub, within.clone()))
+        return true
+    }
+    if tool != "Agent" { return false }
     let name = if about is .Some(input) { text_at(input, "description") } else { "" }
     c.subagents.push(sub.clone())
-    c.events.push(.Started { chat, sub, within: within.clone(), text: if name == "" { "Subagent" } else { name }, model: "" })
+    c.events.push(.Started { chat, sub, within: within.clone(), agent: .Claude, text: if name == "" { "Subagent" } else { name }, model: "" })
     true
 }
 

@@ -26,11 +26,13 @@ pub enum AgentEvent {
     Returned { chat: u64 }
     /// It started a subagent, which is another agent that works for it. `sub` is the agent's own id for that,
     /// `within` the id of the subagent that started it, or "", and `text` its name.
-    Started { chat: u64, sub: str, within: str, text: str, model: str }
+    Started { chat: u64, sub: str, within: str, agent: engine.Agent, text: str, model: str }
     /// Something that a subagent said or did, or was told to do. `model` is "" if that isn't known.
     Inside { chat: u64, sub: str, author: engine.Author, text: str, model: str }
     /// A subagent is done. `why` is what went wrong, or "".
     Finished { chat: u64, sub: str, why: str }
+    /// It asks another agent, and waits for the answer to `call`. `within` is as in `Started`.
+    Asked { chat: u64, call: str, within: str, what: engine.Asked }
     /// A name for a chat, which was asked for.
     Named { chat: u64, name: str }
     /// The agent no longer has the thread, and goes on in a new one.
@@ -38,6 +40,15 @@ pub enum AgentEvent {
     Ended { chat: u64, how: engine.Ending }
     /// What can answer, and what does when a chat didn't choose.
     Models { agent: engine.Agent, all: Vec<engine.Model>, usual: engine.Choice }
+}
+
+/// The chat that an event is about, or 0.
+fn AgentEvent.chat(event: engine.AgentEvent) -> u64 {
+    match event {
+        .Opened { chat, .. } | .More { chat, .. } | .Said { chat, .. } | .Did { chat, .. } | .Returned { chat } | .Started { chat, .. } | .Inside { chat, .. } => chat
+        .Finished { chat, .. } | .Asked { chat, .. } | .Named { chat, .. } | .Forgot { chat } | .Ended { chat, .. } => chat
+        .Models { .. } => 0
+    }
 }
 
 @derive(Eq, Show)

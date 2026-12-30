@@ -1,0 +1,117 @@
+namespace engine
+
+priv fn known_models() -> Vec<Model> {
+    [
+        Model { id: "owl-1", name: "Owl 1", levels: [Level { id: "low" }, Level { id: "high" }], usual: "low" }
+        Model { agent: .Claude, id: "wren", full: "claude-wren", name: "Wren 2" }
+    ]
+}
+
+test "the tool says which agents, models and levels there are" {
+    let about = ask_about(known_models())
+    assert about.contains("codex has: owl-1 (levels low, high).") && about.contains("claude has: wren.")
+    assert !ask_about([]).contains(" has:")
+}
+
+test "who is asked gets the usual model and level, or the ones that are named" {
+    let usual: Vec<Choice> = [Choice { model: "owl-1", level: "high" }]
+    assert chosen(Choice {}, known_models(), usual) == .Ok(Choice { model: "owl-1", level: "high" })
+    assert chosen(Choice { level: "low" }, known_models(), usual) == .Ok(Choice { model: "owl-1", level: "low" })
+    for name in ["wren", "claude-wren", "wren 2"] { assert chosen(Choice { agent: .Claude, model: name.clone() }, known_models(), usual) == .Ok(Choice { agent: .Claude, model: "wren" }) }
+}
+
+test "an unknown model or level is refused with what there is" {
+    assert chosen(Choice { model: "crow" }, known_models(), []) == .Err("Codex has no model crow. It has owl-1.")
+    assert chosen(Choice { model: "owl-1", level: "max" }, known_models(), []) == .Err("owl-1 has no level max. It has low, high.")
+    // Without a list only the agent can say.
+    assert chosen(Choice { model: "crow" }, [], []) == .Ok(Choice { model: "crow" })
+}
+
+/// Two agents, of which one asks the other. Codex asks Claude, which answers with the name of the owl.
+priv const ASKING_STAND_IN: str = "#!/bin/sh
+case \"$$*\" in
+*app-server*)
+  read -r line; echo '{\"id\":1,\"result\":{}}'
+  read -r line; read -r line; echo '{\"id\":2,\"result\":{\"config\":{}}}'
+  read -r line; echo '{\"id\":3,\"result\":{\"data\":[]}}'
+  read -r line; echo '{\"id\":4,\"result\":{\"thread\":{\"id\":\"t1\"}}}'
+  read -r line; echo '{\"id\":5,\"result\":{\"turn\":{\"id\":\"u1\"}}}'
+  read -r line
+  echo '{\"id\":\"c1\",\"method\":\"item/tool/call\",\"params\":{\"threadId\":\"t1\",\"tool\":\"ask_agent\",\"arguments\":{\"agent\":\"claude\",\"name\":\"Find the owl\",\"task\":\"Who is it?\"}}}'
+  how=nothing
+  while read -r line; do case \"$$line\" in *'\"id\":\"c1\"'*Strix*'\"success\":true'*) how=Strix; break;; esac; done
+  echo '{\"method\":\"item/completed\",\"params\":{\"threadId\":\"t1\",\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"text\":\"I heard '\"$$how\"'\"}}}'
+  echo '{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t1\",\"turn\":{\"id\":\"u1\",\"status\":\"completed\"}}}';;
+*forward*)
+  case \"$$*\" in *--mcp-config*|*ask_agent*) exit 1;; esac
+  read -r line
+  echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}'
+  echo '{\"type\":\"assistant\",\"message\":{\"id\":\"m\",\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"/owls/note.txt\"}}]}}'
+  echo '{\"type\":\"assistant\",\"message\":{\"id\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"Strix\"}]}}'
+  echo '{\"type\":\"result\",\"result\":\"Strix\"}';;
+*) exit 0;;
+esac
+cat > /dev/null
+"
+
+test "an agent asks another, whose work shows inside the chat and whose answer it gets" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), ASKING_STAND_IN)?
+        e.send(.New)
+        e.send(.Say { chat: 1, text: "Hello" })
+        for _ in 0..500 { if e.is_answering() { run_for(mut e, 1) } }
+        let kept = e.messages(1)
+        assert [(message.author, message.within, message.text.clone()) for message in kept] == [
+            (.You, 0, "Hello"), (.Subagent, 0, "Find the owl"), (.Task, 2, "Who is it?")
+            (.Step, 2, "Read note.txt\n/owls/note.txt"), (.Agent, 2, "Strix"), (.Agent, 0, "I heard Strix")
+        ]
+        assert kept[1].by.agent == .Claude && kept[1].ended > 0
+        assert e.helpers.is_empty() && e.chats[0].subagents.is_empty()
+        e.close()
+    }
+}
+
+/// An engine with a chat in which Codex waits for `count` others.
+priv fn with_helpers(mut e: Engine, count: u64) needs { std.sys.Clock, std.sys.Fs, pty.PtySys, std.os.Libc } {
+    e.send(.New)
+    for i in 0..count { e.hear(.Asked { chat: 1, call: "${i}", within: "", what: Asked { choice: Choice { agent: .Claude }, name: "", task: "Look\nhere" } }) }
+}
+
+test "stopping a chat stops those it asked, and they say nothing any more" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\nexit 127\n")?
+        with_helpers(mut e, 2)
+        assert e.helpers.len() == 2 && e.chats[0].subagents == [.Claude, .Claude]
+        let before = e.messages(1).len()
+        let id = e.helpers[0].id
+        e.send(.Stop(1))
+        assert e.helpers.is_empty()
+        assert std.text.from_utf8_lossy(e.codex.output.view_of()).contains("\"id\":1,\"result\":{\"contentItems\":[{\"type\":\"inputText\",\"text\":\"It was stopped.\"}]")
+        e.hear(.Said { chat: id, item: "m", author: .Agent, text: "late" })
+        e.hear(.Ended { chat: id, how: .Done })
+        assert e.messages(1).len() == before
+        e.close()
+    }
+}
+
+test "at most six work for a chat, and one that breaks says why to both" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("tyto")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\nexit 127\n")?
+        with_helpers(mut e, 7)
+        assert e.helpers.len() == 6
+        let told = std.text.from_utf8_lossy(e.codex.output.view_of())
+        assert told.contains("\"id\":6") && told.contains("Wait until one is done") && told.contains("\"success\":false")
+        e.codex.output.clear()
+        e.hear(.Ended { chat: e.helpers[0].id, how: .Failed("It broke") })
+        assert std.text.from_utf8_lossy(e.codex.output.view_of()).contains("\"id\":0,\"result\":{\"contentItems\":[{\"type\":\"inputText\",\"text\":\"It broke\"}],\"success\":false}")
+        let kept = e.messages(1)
+        assert kept[0].text == "Look" && kept[0].ended > 0 && kept[kept.len() - 1].text == "It broke"
+        e.close()
+    }
+}

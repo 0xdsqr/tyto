@@ -284,8 +284,8 @@ test "a chat waits for the subagents of Codex, which can start their own" {
     complete_in(mut c, "t1", "completed")
     notify_in(mut c, "s1", "item/completed", "\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"text\":\"Strix\"}")
     assert happened(mut c) == [
-        .Started { chat: 7, sub: "s1", within: "t1", text: "Read notes", model: "owl" }
-        .Started { chat: 7, sub: "s2", within: "s1", text: "Look", model: "owl" }
+        .Started { chat: 7, sub: "s1", within: "t1", agent: .Codex, text: "Read notes", model: "owl" }
+        .Started { chat: 7, sub: "s2", within: "s1", agent: .Codex, text: "Look", model: "owl" }
         .Inside { chat: 7, sub: "s2", author: .Command, text: "cat note.txt", model: "" }
         .Finished { chat: 7, sub: "s2", why: "Codex failed without saying why." }
         .Inside { chat: 7, sub: "s1", author: .Agent, text: "Strix", model: "" }
@@ -304,10 +304,10 @@ test "older models start subagents with a tool, and can ask them again" {
     notify_in(mut c, "s1", "item/completed", "\"item\":{\"type\":\"agentMessage\",\"text\":\"late\"}")
     notify_in(mut c, "s1", "turn/started", "\"turn\":{\"id\":\"again\"}")
     assert happened(mut c) == [
-        .Started { chat: 7, sub: "s1", within: "t1", text: "Read note.txt", model: "owl" }
+        .Started { chat: 7, sub: "s1", within: "t1", agent: .Codex, text: "Read note.txt", model: "owl" }
         .Inside { chat: 7, sub: "s1", author: .Task, text: "Read note.txt", model: "" }
         .Finished { chat: 7, sub: "s1", why: "Stopped." }
-        .Started { chat: 7, sub: "s1", within: "", text: "Read note.txt", model: "owl" }
+        .Started { chat: 7, sub: "s1", within: "", agent: .Codex, text: "Read note.txt", model: "owl" }
     ]
 }
 
@@ -326,4 +326,51 @@ test "stopping a chat stops the subagents of Codex too, even one that only start
     assert second.len() == 1 && second[0].contains("\"threadId\":\"s2\"") && second[0].contains("\"turnId\":\"late\"")
     complete_in(mut c, "s1", "interrupted")
     assert happened(mut c).is_empty()
+}
+
+test "Codex gets the tool to ask other agents with a new chat, and a helper doesn't" {
+    let c = Codex.new("/work")
+    c.tool = "Asks"
+    let hello = written(mut c)
+    assert hello[0].contains("\"experimentalApi\":true")
+    reply(mut c, 1, "{}")
+    let _ = written(mut c)
+    c.say(7, "", Choice {}, "hello")
+    c.say(8, "old", Choice {}, "hello")
+    c.say(FIRST_HELPER, "", Choice {}, "look")
+    let opening = written(mut c)
+    assert opening[0].contains("\"dynamicTools\":[{\"type\":\"function\",\"name\":\"ask_agent\",\"description\":\"Asks\"")
+    // Codex knows what an old chat was started with.
+    assert opening[1].contains("thread/resume") && !opening[1].contains("ask_agent")
+    assert opening[2].contains("\"ephemeral\":true") && !opening[2].contains("ask_agent")
+}
+
+test "Codex and its subagents ask by a call, and an unknown tool is refused" {
+    let c = in_turn()
+    start_in(mut c, "t1", "s1", "/root/owl")
+    let _ = happened(mut c)
+    for thread in ["t1", "s1"] { c.feed("{\"id\":\"c1\",\"method\":\"item/tool/call\",\"params\":{\"threadId\":\"${thread}\",\"tool\":\"ask_agent\",\"arguments\":{\"agent\":\"claude\",\"name\":\"Find it\",\"task\":\"Who?\"}}}\n") }
+    let what = Asked { choice: Choice { agent: .Claude }, name: "Find it", task: "Who?" }
+    assert happened(mut c) == [.Asked { chat: 7, call: "\"c1\"", within: "", what: what.clone() }, .Asked { chat: 7, call: "\"c1\"", within: "s1", what }]
+    c.answer("\"c1\"", "Strix", true)
+    assert written(mut c) == ["{\"id\":\"c1\",\"result\":{\"contentItems\":[{\"type\":\"inputText\",\"text\":\"Strix\"}],\"success\":true}}"]
+    c.feed("{\"id\":9,\"method\":\"item/tool/call\",\"params\":{\"threadId\":\"t1\",\"tool\":\"other\"}}\n")
+    assert written(mut c)[0].contains("\"id\":9,\"error\"")
+}
+
+test "a chat that Codex forgets is let go of" {
+    let c = in_turn()
+    complete_in(mut c, "t1", "completed")
+    c.forget(7)
+    let lines = written(mut c)
+    assert lines.len() == 1 && lines[0].contains("thread/unsubscribe")
+    c.forget(7)
+    assert written(mut c).is_empty()
+}
+
+test "a chat says once that Codex has to try again" {
+    let c = in_turn()
+    for _ in 0..3 { notify(mut c, "error", "\"error\":{\"message\":\"Reconnecting... 1/5\"},\"willRetry\":true") }
+    notify(mut c, "error", "\"error\":{\"message\":\"no\"},\"willRetry\":false")
+    assert happened(mut c) == [.Said { chat: 7, item: "retrying", author: .Tyto, text: RETRYING.clone() }]
 }

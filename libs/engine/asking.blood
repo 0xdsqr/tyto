@@ -1,0 +1,69 @@
+/// Lets one agent ask another. Tyto gives both of them the same tool, over the pipes that they have already:
+/// Codex as a tool of the app it is in, and Claude as a tool of a server that is in that app too.
+namespace engine
+
+const ASK: str = "ask_agent"
+/// What Claude calls it: the tool of the server `tyto`.
+const ASK_IN_CLAUDE: str = "mcp__tyto__ask_agent"
+
+/// The ids of helpers, which are above those of all chats. A helper is an agent in a chat of its own that
+/// nobody sees. It can't ask others, so it ends there.
+const FIRST_HELPER: u64 = 1 << 62
+
+fn is_helper(chat: u64) -> bool { chat >= FIRST_HELPER }
+
+/// What an agent wants from another one.
+@derive(Eq, Show)
+pub struct Asked {
+    pub choice: engine.Choice
+    /// What it is about, in a few words.
+    pub name: str
+    pub task: str
+}
+
+priv const SCHEMA: str = r#"{"type":"object","properties":{"agent":{"type":"string","enum":["codex","claude"]},"model":{"type":"string","description":"One of its models. Leave it out for the usual one."},"level":{"type":"string","description":"How long it thinks. Leave it out for the usual one."},"name":{"type":"string","description":"The task in two to five words, for the user to see"},"task":{"type":"string","description":"All that it has to know. It sees nothing of this chat."}},"required":["agent","name","task"]}"#
+
+/// What the tool says of itself, with the models there are.
+fn ask_about(models: Vec<engine.Model>) -> str {
+    let about: str = "Asks another coding agent, which can run on any of the models below, and waits for its answer. Use it when the user wants another agent or model to do or check something. It works in the same folder and can only read. Call it several times at once for things that don't depend on each other."
+    for agent in [engine.Agent.Codex, .Claude] {
+        let known = [model_words(model) for model in models if model.agent == agent]
+        if !known.is_empty() { about.push("\n\n${agent_name(agent)} has: ${std.text.join(known, "; ")}.") }
+    }
+    about
+}
+
+priv fn model_words(model: engine.Model) -> str {
+    let levels = std.text.join([level.id.clone() for level in model.levels], ", ")
+    if levels == "" { model.id.clone() } else { "${model.id} (levels ${levels})" }
+}
+
+/// Writes the tool into the object that is open.
+fn write_ask(mut w: std.json.Writer, about: str) {
+    w.field_str("name", ASK)
+    w.field_str("description", about)
+    try { w.field_raw("inputSchema", SCHEMA)? } catch { std.json.Bad { .. } => w.field_null("inputSchema") }
+}
+
+fn read_asked(arguments: Option<std.json.DocNode>) -> engine.Asked {
+    let .Some(said) = arguments else { return engine.Asked { choice: engine.Choice {}, name: "", task: "" } }
+    engine.Asked { choice: engine.Choice { agent: agent(text_at(said, "agent")), model: text_at(said, "model"), level: text_at(said, "level") }, name: text_at(said, "name"), task: text_at(said, "task") }
+}
+
+/// Who is to answer, with the usual filled in. If there is no such model or level this says what there is.
+fn chosen(wanted: engine.Choice, models: Vec<engine.Model>, usual: Vec<engine.Choice>) -> Result<engine.Choice, str> {
+    let own = [model.clone() for model in models if model.agent == wanted.agent]
+    // An agent that hasn't said its models is asked all the same, and then says what is wrong.
+    if own.is_empty() { return .Ok(wanted.clone()) }
+    let usually = usual.find({ other => other.agent == wanted.agent }) ?? engine.Choice { agent: wanted.agent }
+    let name = if wanted.model == "" { usually.model } else { wanted.model }
+    let .Some(model) = own.find({ model => model.id == name || model.full == name || model.name.lower() == name.lower() }) else {
+        if wanted.model == "" { return .Ok(wanted.clone()) }
+        return .Err("${wanted.agent.name()} has no model ${name}. It has ${std.text.join([model.id.clone() for model in own], ", ")}.")
+    }
+    if wanted.level != "" && !model.levels.any({ level => level.id == wanted.level }) {
+        return .Err("${model.id} has no level ${wanted.level}. It has ${std.text.join([level.id.clone() for level in model.levels], ", ")}.")
+    }
+    let level = if wanted.level != "" { wanted.level } else if model.id == usually.model { usually.level } else { model.usual }
+    .Ok(engine.Choice { agent: wanted.agent, model: model.id.clone(), level: level.clone() })
+}

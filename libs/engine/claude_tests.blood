@@ -37,6 +37,10 @@ test "Claude can only look, and is started as the chat wants" {
     assert plain[tools + 1] == "Read,Glob,Grep,WebSearch,Agent"
     // A subagent works while the answer waits for it, and tells what it writes.
     assert std.text.join(plain, " ").contains("\"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS\":\"1\"") && plain.contains("--forward-subagent-text")
+    assert std.text.join(plain, " ").contains("WebSearch,Agent,mcp__tyto__ask_agent --mcp-config")
+    // One that was asked can't ask others, and leaves no record.
+    let helper = std.text.join(claude_command(.Chat(FIRST_HELPER), "", Choice { agent: .Claude }), " ")
+    assert !helper.contains("ask_agent") && !helper.contains("--mcp-config") && helper.contains("--no-session-persistence")
     assert !plain.contains("--model") && !plain.contains("--effort") && !plain.contains("--resume")
     let chosen = claude_command(.Chat(7), "s1", Choice { agent: .Claude, model: "opus", level: "high" })
     assert std.text.join(chosen, " ").ends_with("--model opus --effort high --resume s1")
@@ -108,10 +112,10 @@ test "what Claude's subagents do is told apart from what it does itself" {
     c.block("assistant", "t1", "{\"type\":\"text\",\"text\":\"It is Strix.\"}")
     c.block("user", "", "{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"It is Strix.\"}")
     assert c.heard() == [
-        .Started { chat: 7, sub: "t1", within: "", text: "Read the note", model: "" }
+        .Started { chat: 7, sub: "t1", within: "", agent: .Claude, text: "Read the note", model: "" }
         .Inside { chat: 7, sub: "t1", author: .Task, text: "Read note.txt", model: "wren-1" }
         .Inside { chat: 7, sub: "t1", author: .Step, text: "Read note.txt\n/owls/note.txt", model: "wren-1" }
-        .Started { chat: 7, sub: "t3", within: "t1", text: "Subagent", model: "" }
+        .Started { chat: 7, sub: "t3", within: "t1", agent: .Claude, text: "Subagent", model: "" }
         .Finished { chat: 7, sub: "t3", why: "Not now" }
         .Inside { chat: 7, sub: "t1", author: .Agent, text: "It is Strix.", model: "wren-1" }
         .Finished { chat: 7, sub: "t1", why: "" }
@@ -187,4 +191,30 @@ test "Claude names a chat, or leaves it" {
     d.say("hello")
     d.feed("{\"type\":\"result\",\"is_error\":true,\"result\":\"No\"}\n")
     assert d.heard().is_empty() && d.is_done()
+}
+
+/// What Claude says to the server `tyto`, and what that answers.
+priv fn Claude.rpc(mut c: Claude, message: str) -> str {
+    c.feed("{\"type\":\"control_request\",\"request_id\":\"r1\",\"request\":{\"subtype\":\"mcp_message\",\"server_name\":\"tyto\",\"message\":${message}}}\n")
+    c.told()
+}
+
+test "Claude finds the tool to ask other agents, and gets the answer to its call" {
+    let c = claude_in_turn()
+    c.tool = "Asks"
+    assert c.rpc("{\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"9\"}}") == "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"mcp_response\":{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"protocolVersion\":\"9\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"tyto\",\"version\":\"0.1.0\"}}}}}}\n"
+    assert c.rpc("{\"method\":\"notifications/initialized\"}").contains("\"result\":{}")
+    let listed = c.rpc("{\"id\":1,\"method\":\"tools/list\"}")
+    assert listed.contains("\"name\":\"ask_agent\",\"description\":\"Asks\"") && listed.contains("\"required\":[\"agent\",\"name\",\"task\"]")
+    // A subagent of Claude's asks, so it shows inside that one, and not as a step of its own.
+    c.block("assistant", "", "{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Agent\",\"input\":{\"description\":\"Read\"}}")
+    c.block("assistant", "t1", "{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"mcp__tyto__ask_agent\",\"input\":{}}")
+    assert c.rpc("{\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"ask_agent\",\"arguments\":{\"agent\":\"codex\",\"model\":\"owl\",\"level\":\"low\",\"name\":\"Find it\",\"task\":\"Who?\"},\"_meta\":{\"claudecode/toolUseId\":\"t2\"}}}") == ""
+    let heard = c.heard()
+    assert heard.len() == 2
+    assert heard[1] == .Asked { chat: 7, call: "r1 2", within: "t1", what: Asked { choice: Choice { model: "owl", level: "low" }, name: "Find it", task: "Who?" } }
+    c.answer("r1 2", "Strix", true)
+    assert c.told().contains("\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Strix\"}],\"isError\":false}")
+    c.feed("{\"type\":\"control_request\",\"request_id\":\"r2\",\"request\":{\"subtype\":\"new\"}}\n")
+    assert c.told().contains("\"subtype\":\"error\",\"request_id\":\"r2\"")
 }

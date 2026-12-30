@@ -171,6 +171,11 @@ pub linear struct Engine {
     priv chats: Vec<engine.Chat>
     priv writing: Vec<Writing> = []
     priv subagents: Vec<Working> = []
+    priv helpers: Vec<Helper> = []
+    priv last_helper: u64 = engine.FIRST_HELPER
+    /// What the agents said they can do, and what they usually use.
+    priv models: Vec<engine.Model> = []
+    priv usual: Vec<engine.Choice> = []
     /// The chats that an agent is finding a name for, with the start of the message that names them so far.
     priv naming: Vec<(u64, str)> = []
     /// The highest ids so far. One that was deleted isn't used again.
@@ -194,6 +199,22 @@ priv struct Working {
     sub: str
     message: engine.Message
 }
+
+/// An agent that another one asked, in a chat. It shows there as a subagent.
+priv struct Helper {
+    /// Its own id, which its agent takes for that of a chat.
+    id: u64
+    chat: u64
+    agent: engine.Agent
+    /// Who waits for it, and with which call.
+    asker: engine.Agent
+    call: str
+    /// What it said last.
+    answer: str = ""
+}
+
+/// How many agents may work for others in one chat at a time.
+priv const HELPERS_MAX: u64 = 6
 
 /// How many letters of the first message name a chat.
 priv const NAME_LETTERS: u64 = 48
@@ -265,7 +286,7 @@ pub fn Engine.is_busy(e: engine.Engine) -> bool { e.wants_codex() || e.claudes.i
 /// What to call `run` for as soon as one of them can be read, busy or not.
 pub fn Engine.descriptors(e: engine.Engine) -> Vec<i32> { e.terminals.descriptors() }
 
-priv fn Engine.wants_codex(e: engine.Engine) -> bool { e.curious || e.codex.is_naming() || e.chats.any({ chat => chat.state != .Quiet && chat.choice.agent == .Codex }) }
+priv fn Engine.wants_codex(e: engine.Engine) -> bool { e.curious || e.codex.is_naming() || e.helpers.any({ helper => helper.agent == .Codex }) || e.chats.any({ chat => chat.state != .Quiet && chat.choice.agent == .Codex }) }
 
 pub fn Engine.is_answering(e: engine.Engine) -> bool { e.chats.any({ chat => chat.state != .Quiet }) }
 
@@ -319,6 +340,7 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { pty.P
         }
         .Delete(chat) => {
             if e.find(chat) is .None { return }
+            e.drop_helpers(chat)
             e.codex.stop(chat)
             e.claudes.forget(chat)
             e.terminals.close_chat(chat)
@@ -362,8 +384,12 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { pty.P
             }
         }
         .Stop(chat) => {
+            let left = [helper.clone() for helper in e.helpers if helper.chat == chat]
+            e.drop_helpers(chat)
             e.codex.stop(chat)
             e.claudes.stop(chat)
+            // An agent that is stopped may still wait for its calls.
+            for helper in left { e.tell_asker(helper.asker, chat, helper.call, "It was stopped.", false) }
         }
         .Terminal(terminal) => e.terminals.send(e.place, move terminal)
     }
@@ -406,9 +432,16 @@ pub fn Engine.run(mut e: engine.Engine) needs { pty.PtySys, std.os.Libc, std.sys
 }
 
 fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.sys.Clock, std.sys.Fs } {
+    if engine.is_helper(event.chat()) { return e.hear_helper(event.chat(), event) }
     match event {
         .Models { agent, all, usual } => {
             if agent == .Codex { e.curious = false }
+            e.models.retain({ model => model.agent != agent })
+            for model in all { e.models.push(model.clone()) }
+            e.usual.retain({ other => other.agent != agent })
+            e.usual.push(usual.clone())
+            e.codex.tool = engine.ask_about(e.models)
+            e.claudes.tool = e.codex.tool.clone()
             e.news.push(.Models { agent, all: all.clone(), usual: usual.clone() })
         }
         .Opened { chat, thread } => {
@@ -438,11 +471,11 @@ fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.sys.C
             e.add(chat, author, text)
         }
         .Returned { chat } => e.now_doing(chat, .Thinking)
-        .Started { chat, sub, within, text, model } => {
+        .Started { chat, sub, within, agent, text, model } => {
             let at = e.find(chat) ?? return
             if e.find_subagent(chat, sub) is .Some(_) { return }
             let message = e.next_message(.Subagent, text)
-            message.by = engine.Choice { agent: e.chats[at].thread_agent, model: model.clone() }
+            message.by = engine.Choice { agent, model: model.clone() }
             if e.find_subagent(chat, within) is .Some(above) { message.within = e.subagents[above].message.id }
             e.save_message(chat, message)
             e.news.push(.Added { chat, message: message.clone() })
@@ -470,6 +503,7 @@ fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.sys.C
             e.subagents.retain({ working => working.chat != chat || working.sub != sub })
             e.count_subagents(chat)
         }
+        .Asked { chat, call, within, what } => e.help(chat, call, within, what)
         .Named { chat, name } => {
             let .Ok((_, first)) = try e.naming.remove(e.naming.find_index({ naming => naming.0 == chat }) ?? return) else { return }
             let at = e.find(chat) ?? return
@@ -482,6 +516,7 @@ fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.sys.C
         .Ended { chat, how } => {
             let at = e.find(chat) ?? return
             e.finish_all(chat)
+            e.drop_helpers(chat)
             // One that didn't get done has no end, which says that it was stopped.
             e.subagents.retain({ working => working.chat != chat })
             e.chats[at].subagents = []
@@ -494,6 +529,84 @@ fn Engine.hear(mut e: engine.Engine, event: engine.AgentEvent) needs { std.sys.C
             e.chats[at].used = seconds()
             e.save_chat(at)
         }
+    }
+}
+
+/// Has another agent do what one asked for in a chat, or says why not.
+priv fn Engine.help(mut e: engine.Engine, chat: u64, call: str, within: str, what: engine.Asked) needs { std.sys.Clock, std.sys.Fs } {
+    let at = e.find(chat) ?? return
+    let asker = e.chats[at].thread_agent
+    let refusal = if what.task.trim() == "" { "There is no task." } else if e.count_helpers(chat) >= HELPERS_MAX { "${HELPERS_MAX} agents work for this chat already. Wait until one is done." } else { "" }
+    if refusal != "" { return e.tell_asker(asker, chat, call, refusal, false) }
+    let choice = match engine.chosen(what.choice, e.models, e.usual) {
+        .Ok(choice) => choice
+        .Err(why) => return e.tell_asker(asker, chat, call, why, false)
+    }
+    e.last_helper += 1
+    let id = e.last_helper
+    let sub = helper_name(id)
+    e.helpers.push(Helper { id, chat, agent: choice.agent, asker, call: call.clone() })
+    e.hear(.Started { chat, sub: sub.clone(), within: within.clone(), agent: choice.agent, text: first_line(if what.name.trim() == "" { what.task } else { what.name }), model: choice.model.clone() })
+    e.hear(.Inside { chat, sub, author: .Task, text: what.task.trim().clone(), model: "" })
+    match choice.agent {
+        .Codex => e.codex.say(id, "", choice, what.task)
+        .Claude => e.claudes.say(id, "", choice, what.task)
+    }
+}
+
+/// What a helper does shows inside its line in the chat. What it says last is its answer.
+priv fn Engine.hear_helper(mut e: engine.Engine, id: u64, event: engine.AgentEvent) needs { std.sys.Clock, std.sys.Fs } {
+    if event is .Ended { .. } {
+        e.codex.forget(id)
+        e.claudes.forget(id)
+    }
+    let at = e.helpers.find_index({ helper => helper.id == id }) ?? return
+    let (chat, sub) = (e.helpers[at].chat, helper_name(id))
+    match event {
+        .Said { author, text, .. } | .Did { author, text, .. } => {
+            if author == .Agent { e.helpers[at].answer = text.clone() }
+            e.hear(.Inside { chat, sub, author, text: text.clone(), model: "" })
+        }
+        // It has subagents of its own.
+        .Started { sub: inner, within, agent, text, model, .. } => {
+            let above = if e.find_subagent(chat, within) is .Some(_) { within.clone() } else { sub }
+            e.hear(.Started { chat, sub: inner.clone(), within: above, agent, text: text.clone(), model: model.clone() })
+        }
+        .Inside { sub: inner, author, text, model, .. } => e.hear(.Inside { chat, sub: inner.clone(), author, text: text.clone(), model: model.clone() })
+        .Finished { sub: inner, why, .. } => e.hear(.Finished { chat, sub: inner.clone(), why: why.clone() })
+        .Ended { how, .. } => {
+            let helper = e.helpers[at].clone()
+            e.helpers.retain({ other => other.id != id })
+            let why = match how {
+                .Failed(why) => why.clone()
+                .Stopped => "It was stopped."
+                .Done => if helper.answer == "" { "It gave no answer." } else { "" }
+            }
+            e.hear(.Finished { chat, sub, why: why.clone() })
+            e.tell_asker(helper.asker, chat, helper.call, if why == "" { helper.answer } else { why }, why == "")
+        }
+        _ => {}
+    }
+}
+
+priv fn helper_name(id: u64) -> str { "helper ${id}" }
+
+priv fn Engine.count_helpers(e: engine.Engine, chat: u64) -> u64 { [helper.id for helper in e.helpers if helper.chat == chat].len() }
+
+priv fn Engine.tell_asker(mut e: engine.Engine, asker: engine.Agent, chat: u64, call: str, text: str, answered: bool) {
+    match asker {
+        .Codex => e.codex.answer(call, text, answered)
+        .Claude => e.claudes.answer(chat, call, text, answered)
+    }
+}
+
+/// Stops the helpers of a chat. Nobody waits for them any more.
+priv fn Engine.drop_helpers(mut e: engine.Engine, chat: u64) needs { std.sys.Clock } {
+    let dropped = [helper.id for helper in e.helpers if helper.chat == chat]
+    e.helpers.retain({ helper => helper.chat != chat })
+    for id in dropped {
+        e.codex.stop(id)
+        e.claudes.forget(id)
     }
 }
 

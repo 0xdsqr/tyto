@@ -6,7 +6,7 @@ Tyto is one window for terminals and coding agents. It runs the agents you alrea
 
 ## What works today
 
-You can chat with Codex and Claude, see what the subagents do that they start, choose the model and how long it thinks, keep several chats and rename them, settle the ones that are done, and come back to them after you quit. Opening a settled chat takes it back. You can also open terminals, on their own or beside a chat. [Terminals](#terminals) says how those work.
+You can chat with Codex and Claude, see what the subagents do that they start, have one ask the other, choose the model and how long it thinks, keep several chats and rename them, settle the ones that are done, and come back to them after you quit. Opening a settled chat takes it back. You can also open terminals, on their own or beside a chat. [Terminals](#terminals) says how those work.
 
 ```mermaid
 flowchart LR
@@ -156,6 +156,29 @@ sequenceDiagram
 - **A subagent is a message**, and what it did are messages *within* it. So one that starts its own needs nothing more, and neither does the database.
 - **It may do no more than its agent**, which is [only to read](agents.md#what-they-may-do-today).
 - **They count against your plan** like everything else the agent does. The agents decide by themselves when to start one, and you can ask for it.
+
+### One agent asks another
+
+A subagent of Codex's is Codex, and one of Claude's is Claude. To let either ask any model of both, Tyto gives them a tool, `ask_agent`. You say something like "have Codex check this too", and the agent does the rest.
+
+```mermaid
+sequenceDiagram
+  participant C as Claude, in your chat
+  participant E as Engine
+  participant X as Codex, as a helper
+  C->>E: ask_agent: codex, GPT-6 Astra, "Read note.txt"
+  E->>X: a thread of its own, with that task
+  Note over E: shows in the chat as a subagent
+  X-->>E: steps, and its answer
+  E-->>C: the answer
+  C-->>E: goes on with its own
+```
+
+- **There is no server and no port.** The question and the answer go through the pipes that Tyto and the agent talk over already. For Codex it is a tool of the app that Codex is in. For Claude it is an MCP server that is in that app too. `libs/engine/asking.blood` has the tool, and says which models and levels there are, as each agent told Tyto.
+- **A helper is a chat that nobody sees.** The engine runs it like any other, only with an id above those of all chats, and shows what it does inside the line in yours. It starts with nothing but its task, and no agent keeps a record of it.
+- **It ends there.** A helper can't ask others, and at most six work for one chat at a time.
+- **Stop ends them too**, and nobody gets their answers.
+- **Codex gives a chat its tools at the start.** So a chat that Codex began before Tyto had this tool can't ask others.
 
 ## Three parts
 
@@ -330,6 +353,7 @@ Tyto never reads or keeps a login. You sign in with the agent's own program.
 | What | What happens |
 |---|---|
 | The window closes | The engine, agents and shells go on |
+| OpenAI is busy | Codex tries again five times, which can take minutes. The chat says so |
 | Codex dies | Its turns say *cut off*. The next message starts it again in the same chat |
 | The engine dies | Shells end with it. When it starts again, turns that were running say *cut off*, and open questions are gone. Nothing is sent again by itself |
 | The Mac restarts | The same |
@@ -368,7 +392,7 @@ flowchart LR
   claudes -- "AgentEvent" --> engine
 ```
 
-`lines.blood` cuts bytes into lines of JSON for both. To add an agent, write such a file and add it to `Agent` in `agent.blood`. Orders and news get a package of their own when the engine does, because then two programs need them.
+`lines.blood` cuts bytes into lines of JSON for both, and `asking.blood` is the tool with which one asks the other. To add an agent, write such a file and add it to `Agent` in `agent.blood`. Orders and news get a package of their own when the engine does, because then two programs need them.
 
 ## Later: more machines, and Discord
 
@@ -393,7 +417,7 @@ flowchart LR
 1. **Codex.** Chats that are kept, answers and stop work.
 2. **A terminal**, in the same window and beside a chat. This works.
 3. **Claude**, through your own `claude`. This works. It came early, so that what the agents share is built for two and not only for Codex.
-4. **Agents that start agents**, with what each of them does shown inside the chat. Then projects, edits, questions and [skills](skills.md), one by one, for both.
+4. **Agents that start agents**, on any model of both, with what each of them does shown inside the chat. This works. Then projects, edits, questions and [skills](skills.md), one by one, for both.
 5. **The engine by itself**, in the background, on a private socket. Now everything goes on when you quit the window.
 6. **Other machines**, over Tailscale.
 7. **The gateway**, and Discord.

@@ -498,7 +498,7 @@ test "a subagent is kept with what it did and what it ran on, and counts while i
         defer std.r#test.TempDir.close_quiet(move temp)
         let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\nexit 127\n")?
         e.send(.New)
-        for (sub, within) in [("s1", ""), ("s2", "s1"), ("s3", "")] { e.hear(.Started { chat: 1, sub: sub.clone(), within: within.clone(), text: sub.clone(), model: "" }) }
+        for (sub, within) in [("s1", ""), ("s2", "s1"), ("s3", "")] { e.hear(.Started { chat: 1, sub: sub.clone(), within: within.clone(), agent: .Claude, text: sub.clone(), model: "" }) }
         assert e.chats[0].subagents.len() == 3 && e.chats[0].state == .Running
         e.hear(.Inside { chat: 1, sub: "s2", author: .Agent, text: "Strix", model: "wren" })
         // What the agent itself returns to is no news while others work for it.

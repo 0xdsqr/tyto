@@ -71,8 +71,8 @@ Tyto is a wrapper because the agents people pay for are the ones they already ha
 
 | Agent | How | Made for this? |
 |---|---|---|
-| **Codex** | `codex app-server`: JSON lines over stdin and stdout. One process has all the chats | Yes. OpenAI calls it the way to put Codex in your own product |
-| **Claude** | Your own `claude -p`, with `stream-json` in and out. One process for each chat | Partly. The messages are documented. Stopping and asking for the models are only in Anthropic's own SDK, so they can change |
+| **Codex** | `codex app-server`: JSON lines over stdin and stdout. One process has all the chats | Yes. OpenAI calls it the way to put Codex in your own product. Only Tyto's own tool is marked as experimental |
+| **Claude** | Your own `claude -p`, with `stream-json` in and out. One process for each chat | Partly. The messages are documented. Stopping, asking for the models and Tyto's own tool are only in Anthropic's own SDK, so they can change |
 | **Others** | ACP, for agents that speak it | Yes |
 
 ### What they may do today
@@ -85,6 +85,7 @@ Tyto can't show you a question yet, so agents can only do what needs none:
 | **Searches the web** | If your Codex settings say so | Yes, but it can't open a page |
 | **Changes files, runs other things** | No | No |
 | **Starts subagents** | Yes, which may do the same as it | Yes, which may do the same as it |
+| **Asks the other agent** | Yes, in chats that began with this | Yes |
 | **Your `AGENTS.md` or `CLAUDE.md`** | Yes | Yes |
 | **Your skills** | Yes | Not by itself, as its tool for them is off |
 | **Your MCP servers and hooks** | As your Codex settings say | No, as they can do anything |

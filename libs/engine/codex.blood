@@ -11,6 +11,8 @@ priv const METHOD_NOT_FOUND: i64 = -32601
 /// Thinking that took less isn't worth a line.
 priv const THOUGHT_MIN_S: i64 = 2
 
+const RETRYING: str = "OpenAI's servers are busy or can't be reached. Codex tries again."
+
 pub const SIGN_IN: str = "Codex isn't signed in. Run `codex login` in a terminal, then try again."
 
 pub struct Codex {
@@ -18,6 +20,8 @@ pub struct Codex {
     pub output: std.bytes.Bytes = std.bytes.Bytes.new()
     /// What happened, in order.
     pub events: Vec<engine.AgentEvent> = []
+    /// What the tool to ask other agents says of itself. A thread keeps the one it was started with.
+    pub tool: str = ""
     /// Where it works.
     priv folder: str
     priv lines: Lines = Lines {}
@@ -67,6 +71,8 @@ priv struct Talk {
     waiting: Option<str> = .None
     choice: engine.Choice = engine.Choice {}
     subagents: Vec<Subagent> = []
+    /// Whether the chat was told in this turn that Codex has to try again.
+    retrying: bool = false
 }
 
 /// An agent that Codex started in a chat, which has a thread of its own. Codex may ask it again later.
@@ -107,6 +113,8 @@ priv fn Codex.initialize(mut c: Codex) {
             w.field_str("title", "Tyto")
             w.field_str("version", "0.1.0")
         }
+        // Tools of the app that Codex is in are new, and only there for those who ask.
+        w.field_object("capabilities") { mut w => w.field_bool("experimentalApi", true) }
     }
 }
 
@@ -124,7 +132,31 @@ pub fn Codex.say(mut c: Codex, chat: u64, thread: str, choice: engine.Choice, te
     c.talks[at].waiting = .Some(text.clone())
     c.talks[at].choice = choice.clone()
     c.talks[at].turn = .Starting { stop: false }
+    c.talks[at].retrying = false
     c.advance(at)
+}
+
+/// Gives Codex the answer to what it asked another agent, or says why there is none.
+pub fn Codex.answer(mut c: Codex, call: str, text: str, answered: bool) {
+    c.reply(call) { mut w =>
+        w.field_object("result") { mut w =>
+            w.field_array("contentItems") { mut w =>
+                w.begin_object()
+                w.field_str("type", "inputText")
+                w.field_str("text", text)
+                w.end_object()
+            }
+            w.field_bool("success", answered)
+        }
+    }
+}
+
+/// Lets go of a chat that is at rest and won't be used again.
+pub fn Codex.forget(mut c: Codex, chat: u64) {
+    let at = c.find(chat) ?? return
+    let thread = c.talks[at].thread.clone()
+    if c.talks[at].link == .Open { c.request(.CloseNamer, "thread/unsubscribe") { mut w => w.field_str("threadId", thread) } }
+    c.talks.retain({ talk => talk.chat != chat })
 }
 
 /// Asks for a name for a chat, from the first thing that was said in it. That waits until Codex is at
@@ -178,6 +210,7 @@ priv fn Codex.find_thread(c: Codex, params: std.json.DocNode) -> Option<u64> {
 priv fn Codex.advance(mut c: Codex, at: u64) {
     if !c.ready || c.talks[at].waiting is .None { return }
     let (chat, thread, folder, choice) = (c.talks[at].chat, c.talks[at].thread.clone(), c.folder.clone(), c.talks[at].choice.clone())
+    let about = c.tool.clone()
     match c.talks[at].link {
         .Opening => {}
         .Closed => {
@@ -187,6 +220,16 @@ priv fn Codex.advance(mut c: Codex, at: u64) {
                     w.field_str("threadId", thread)
                     // Tyto has them.
                     w.field_bool("excludeTurns", true)
+                } else if engine.is_helper(chat) {
+                    // Codex keeps no record of this one.
+                    w.field_bool("ephemeral", true)
+                } else {
+                    w.field_array("dynamicTools") { mut w =>
+                        w.begin_object()
+                        w.field_str("type", "function")
+                        engine.write_ask(mut w, about)
+                        w.end_object()
+                    }
                 }
                 w.field_str("cwd", folder)
             }
@@ -303,16 +346,30 @@ priv fn Codex.request(mut c: Codex, about: Request, method: str, params: |mut st
     }
 }
 
-/// Codex waits forever for a request that nobody answers.
-priv fn Codex.refuse(mut c: Codex, id: std.json.DocNode, method: str) {
-    let raw = std.text.from_utf8_lossy(id.raw_bytes())
-    c.write() { mut w =>
-        // The id goes back as it came: a number or a text.
-        try { w.field_raw("id", raw)? } catch { std.json.Bad { .. } => w.field_null("id") }
+/// Codex has a request too. It waits forever for one that nobody answers.
+priv fn Codex.requested(mut c: Codex, id: str, method: str, params: Option<std.json.DocNode>) {
+    if method == "item/tool/call" && params is .Some(call) && text_at(call, "tool") == engine.ASK {
+        let thread = text_at(call, "threadId")
+        let sub = c.find_subagent(thread)
+        let talk: Option<u64> = if sub is .Some((at, _)) { .Some(at) } else { c.find_thread(call) }
+        if talk is .Some(at) {
+            c.events.push(.Asked { chat: c.talks[at].chat, call: id.clone(), within: if sub is .Some(_) { thread } else { "" }, what: engine.read_asked(call.get("arguments")) })
+            return
+        }
+    }
+    c.reply(id) { mut w =>
         w.field_object("error") { mut w =>
             w.field_i64("code", METHOD_NOT_FOUND)
             w.field_str("message", "Tyto doesn't support ${method}")
         }
+    }
+}
+
+/// Replies to a request. Its id goes back as it came: a number or a text.
+priv fn Codex.reply(mut c: Codex, id: str, body: |mut std.json.Writer| -> ()) {
+    c.write() { mut w =>
+        try { w.field_raw("id", id)? } catch { std.json.Bad { .. } => w.field_null("id") }
+        body(mut w)
     }
 }
 
@@ -335,7 +392,7 @@ priv fn Codex.read(mut c: Codex, line: [u8]) {
         let .Ok(request) = try c.requests.remove(at) else { return }
         if message.get("error") is .Some(error) { c.refused(request.1, text_at(error, "message")) }
         else if message.get("result") is .Some(result) { c.answered(request.1, result) }
-    } else if id is .Some(node) { c.refuse(node, method) }
+    } else if id is .Some(node) { c.requested(std.text.from_utf8_lossy(node.raw_bytes()), method, params) }
     else if params is .Some(node) { c.notified(method, node) }
 }
 
@@ -458,10 +515,15 @@ priv fn Codex.notified(mut c: Codex, method: str, params: std.json.DocNode) {
             match text_at(item, "type") {
                 "agentMessage" => c.events.push(.Said { chat, item: text_at(item, "id"), author: .Agent, text: text_at(item, "text") })
                 "reasoning" => c.events.push(.Said { chat, item: text_at(item, "id"), author: .Thinking, text: thought(item) })
-                "commandExecution" => c.events.push(.Returned { chat })
+                "commandExecution" | "dynamicToolCall" => c.events.push(.Returned { chat })
                 "subAgentActivity" | "collabAgentToolCall" => c.meet(at, thread, item)
                 _ => {}
             }
+        }
+        // It tries five times, which can take minutes. One line is enough.
+        "error" => if flag_at(params, "willRetry") && !c.talks[at].retrying {
+            c.talks[at].retrying = true
+            c.events.push(.Said { chat, item: "retrying", author: .Tyto, text: RETRYING })
         }
         "turn/completed" => if params.get("turn") is .Some(turn) {
             match text_at(turn, "status") {
@@ -504,7 +566,7 @@ priv fn Codex.meet(mut c: Codex, at: u64, within: str, item: std.json.DocNode) {
 priv fn Codex.start_subagent(mut c: Codex, at: u64, i: u64, within: str) {
     c.talks[at].subagents[i].live = true
     let known = c.talks[at].subagents[i].clone()
-    c.events.push(.Started { chat: c.talks[at].chat, sub: known.thread, within: within.clone(), text: known.name, model: known.model })
+    c.events.push(.Started { chat: c.talks[at].chat, sub: known.thread, within: within.clone(), agent: .Codex, text: known.name, model: known.model })
 }
 
 /// Something happened in the thread of a subagent.

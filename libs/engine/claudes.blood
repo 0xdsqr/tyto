@@ -12,6 +12,8 @@ priv const HELPER_NS: u64 = 60_000_000_000
 pub linear struct Claudes {
     /// What happened in all of them, in order.
     pub events: Vec<engine.AgentEvent> = []
+    /// What the tool to ask other agents says of itself.
+    pub tool: str = ""
     priv runs: Vec<ClaudeRun>
     /// What to start one for, or to tell one that runs.
     priv waiting: Vec<ClaudeWish> = [ClaudeWish { job: .Models }]
@@ -54,6 +56,11 @@ pub fn Claudes.stop(mut c: engine.Claudes, chat: u64) needs { std.sys.Clock } {
     }
     let at = c.find(chat) ?? return
     if c.runs[at].claude.is_busy() && !c.runs[at].claude.stop() { c.runs[at].process.end_by(std.sys.Clock.now()) }
+}
+
+/// Gives Claude in a chat the answer to what it asked another agent.
+pub fn Claudes.answer(mut c: engine.Claudes, chat: u64, call: str, text: str, answered: bool) {
+    if c.find(chat) is .Some(at) { c.runs[at].claude.answer(call, text, answered) }
 }
 
 /// Ends all that is for a chat, at once.
@@ -127,7 +134,7 @@ priv fn Claudes.fulfil(mut c: engine.Claudes, place: engine.Place, wish: ClaudeW
     }
     match move try engine.Process.start(.Claude, place, engine.claude_command(wish.job, wish.thread, wish.choice)) {
         .Ok(process) => {
-            let claude = engine.Claude.new(wish.job, wish.thread)
+            let claude = engine.Claude { tool: c.tool.clone(), ..engine.Claude.new(wish.job, wish.thread) }
             if wish.job != .Models { claude.say(wish.text) }
             c.runs.push(ClaudeRun { process: move process, claude, job: wish.job, choice: wish.choice.clone(), text: wish.text.clone(), busy: now })
         }

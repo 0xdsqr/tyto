@@ -12,7 +12,7 @@ What Tyto has from others. When something comes in, add it here in the same comm
 
 Beyond what is above, none of their code is here.
 
-- **[T3 Code](https://github.com/pingdotgg/t3code)**: settling a chat that is done for now, and the shelf where those go. The agent's mark beside a chat. The ticks beside a chat. Thinking and commands on one line that unfolds, under how long the agent has worked. Stars for favorite models. The time and a copy button under a message that is pointed at. Chats that name themselves. Terminals with tabs below a chat. Another agent that goes on with a chat and is told what was said. What subagents do, inside the chat.
+- **[T3 Code](https://github.com/pingdotgg/t3code)**: settling a chat that is done for now, and the shelf where those go. The agent's mark beside a chat. The ticks beside a chat. Thinking and commands on one line that unfolds, under how long the agent has worked. Stars for favorite models. The time and a copy button under a message that is pointed at. Chats that name themselves. Terminals with tabs below a chat. Another agent that goes on with a chat and is told what was said. What subagents do, inside the chat. A tool with which an agent asks one of another maker.
 - **[Rex](https://superlogical.com/rex)**: the quiet sidebar, the warm dark colours, stacked marks for the terminals of a chat, and a small screen as the mark of a terminal. Ours is drawn anew.
 
 ## Licence of opencode and T3 Code
