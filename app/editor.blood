@@ -120,7 +120,7 @@ priv fn Editor.replace(mut e: tyto.Editor, range: ui.doc.Selection, text: str) {
     let letter = range.is_empty() && text.len() <= 4 && text.trim() != ""
     if letter && e.typing == .Some(delta.at) && !e.back.is_empty() { e.back[e.back.len() - 1] += 1 } else { e.back.push(1) }
     e.forward.clear()
-    let caret = e.doc.last_caret() ?? delta.at + delta.inserted_len
+    let caret = delta.at + delta.inserted_len
     e.typing = if letter { .Some(caret) } else { .None }
     e.selection = ui.doc.Selection { anchor: caret, caret }
 }
@@ -216,7 +216,7 @@ pub fn piece_end(text: str, at: u64) -> u64 {
 }
 
 /// The line that an offset shows on.
-pub fn line_of(lines: Vec<tyto.EditorLine>, offset: u64) -> u64 {
+pub fn line_of(lines: [tyto.EditorLine], offset: u64) -> u64 {
     let found: u64 = 0
     for i in 0..lines.len() { if lines[i].start <= offset { found = i } }
     found
@@ -236,7 +236,7 @@ pub fn EditorLine.offset_at(line: tyto.EditorLine, x: f32) -> u64 {
 }
 
 /// What a key asks for, or none if it isn't for the editor. `lines` is the text as it shows.
-pub fn Editor.press(e: tyto.Editor, lines: Vec<tyto.EditorLine>, key: ui.KeyIn, mods: ui.Mods) -> Option<tyto.EditorChange> {
+pub fn Editor.press(e: tyto.Editor, lines: [tyto.EditorLine], key: ui.KeyIn, mods: ui.Mods) -> Option<tyto.EditorChange> {
     let text = e.doc.text()
     let (start, end, caret) = (e.selection.start(), e.selection.end(), e.selection.caret)
     if key == .Space && !mods.cmd && !mods.ctrl { return .Some(.Replace { start, end, text: " " }) }
@@ -264,7 +264,7 @@ pub fn Editor.press(e: tyto.Editor, lines: Vec<tyto.EditorLine>, key: ui.KeyIn, 
     }
 }
 
-priv fn Editor.step_from(e: tyto.Editor, lines: Vec<tyto.EditorLine>, from: u64, right: bool, unit: ui.CaretUnit) -> u64 {
+priv fn Editor.step_from(e: tyto.Editor, lines: [tyto.EditorLine], from: u64, right: bool, unit: ui.CaretUnit) -> u64 {
     if unit is .Line {
         let line = lines[line_of(lines, from)]
         return if right { line.stops[line.stops.len() - 1].0 } else { line.start }
@@ -274,7 +274,7 @@ priv fn Editor.step_from(e: tyto.Editor, lines: Vec<tyto.EditorLine>, from: u64,
 }
 
 /// A line up or down, and with Command to the start or the end.
-priv fn Editor.climb(e: tyto.Editor, lines: Vec<tyto.EditorLine>, down: bool, mods: ui.Mods) -> tyto.EditorChange {
+priv fn Editor.climb(e: tyto.Editor, lines: [tyto.EditorLine], down: bool, mods: ui.Mods) -> tyto.EditorChange {
     let caret = e.selection.caret
     let at = line_of(lines, caret)
     let goal = e.goal ?? lines[at].x_of(caret)
@@ -284,7 +284,7 @@ priv fn Editor.climb(e: tyto.Editor, lines: Vec<tyto.EditorLine>, down: bool, mo
 }
 
 /// What a press at `x` in line `at` selects: the place, then its word, then its line.
-pub fn Editor.press_at(e: tyto.Editor, lines: Vec<tyto.EditorLine>, at: u64, x: f32, clicks: u32, extend: bool) -> tyto.EditorChange {
+pub fn Editor.press_at(e: tyto.Editor, lines: [tyto.EditorLine], at: u64, x: f32, clicks: u32, extend: bool) -> tyto.EditorChange {
     let line = lines[std.num.min(at, lines.len() - 1)]
     let text = e.doc.text()
     let to = line.offset_at(x)

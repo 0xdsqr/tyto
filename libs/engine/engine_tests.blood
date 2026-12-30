@@ -30,7 +30,7 @@ priv fn open_with(folder: str, script: str) -> Engine needs { std.sys.Fs, std.sy
 }
 
 /// Chats without their times, which are those of the clock.
-priv fn timeless(chats: Vec<Chat>) -> Vec<Chat> { [Chat { used: 0, settled: 0, ..chat.clone() } for chat in chats] }
+priv fn timeless(chats: [Chat]) -> Vec<Chat> { [Chat { used: 0, settled: 0, ..chat.clone() } for chat in chats] }
 
 /// Runs the engine until it has nothing to wait for, for ten seconds at most.
 priv fn finish(mut e: Engine) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } {

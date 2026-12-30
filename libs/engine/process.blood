@@ -34,7 +34,7 @@ pub enum Reading {
 
 /// Starts an agent as the user's shell would, with a program and what follows it. An app opened from the
 /// Finder doesn't know where programs are, and zsh and bash only learn that when they are interactive.
-pub fn Process.start(agent: engine.Agent, place: engine.Place, program: Vec<str>) -> engine.Process needs { std.sys.Process } fails { std.sys.IoError } {
+pub fn Process.start(agent: engine.Agent, place: engine.Place, program: [str]) -> engine.Process needs { std.sys.Process } fails { std.sys.IoError } {
     let command = std.sys.command(place.shell)
     command.args = if place.shell.ends_with("/zsh") || place.shell.ends_with("/bash") { ["-ilc"] } else { ["-l", "-c"] }
     command.args.push("exec ${std.text.join([quoted(word) for word in program], " ")}")

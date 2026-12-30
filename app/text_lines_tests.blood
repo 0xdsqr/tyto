@@ -1,7 +1,7 @@
 namespace tyto
 
 /// The text of each run in each line. Every letter is ten wide.
-priv fn break_up(text: str, runs: Vec<TextRun>, width: f32) -> Vec<Vec<str>> {
+priv fn break_up(text: str, runs: [TextRun], width: f32) -> Vec<Vec<str>> {
     [[text[run.start..run.end].clone() for run in line.runs] for line in wrap_runs(text, runs, width) { _letter, _face => 10.0 }]
 }
 

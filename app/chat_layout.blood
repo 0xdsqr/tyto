@@ -243,7 +243,7 @@ priv fn ChatLayout.add_yours(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, m
     l.add_block(block, BUBBLE_Y, .Yours { block, width: bubble_w })
 }
 
-priv fn ChatLayout.add_step(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: engine.Message, open: bool, live: bool, passages: Vec<tyto.Passage>, width: f32, mut letters: tyto.LetterWidths) {
+priv fn ChatLayout.add_step(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: engine.Message, open: bool, live: bool, passages: [tyto.Passage], width: f32, mut letters: tyto.LetterWidths) {
     let first = tyto.head_line(message.text)
     let command = message.author == .Command
     let line = if !command { first.clone() } else if live { "Running ${first}" } else { "Ran ${first}" }
@@ -291,14 +291,14 @@ priv fn ChatLayout.add_passage(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>,
 }
 
 /// Breaks a text into lines. `add_block` puts it in its place, and `x` can still change until then.
-priv fn ChatLayout.add_text(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: u64, part: u64, text: str, pieces: Vec<tyto.Piece>, face: tyto.TextFace, x: f32, width: f32, mut letters: tyto.LetterWidths) -> u64 {
+priv fn ChatLayout.add_text(mut l: tyto.ChatLayout, mut v: ui.View<tyto.Msg>, message: u64, part: u64, text: str, pieces: [tyto.Piece], face: tyto.TextFace, x: f32, width: f32, mut letters: tyto.LetterWidths) -> u64 {
     let block = break_text(mut v, message, part, text, pieces, face, width, mut letters)
     l.blocks.push(tyto.TextBlock { x, ..block })
     l.blocks.len() - 1
 }
 
 /// A text in lines that hasn't got its place yet.
-pub fn break_text(mut v: ui.View<tyto.Msg>, message: u64, part: u64, text: str, pieces: Vec<tyto.Piece>, face: tyto.TextFace, width: f32, mut letters: tyto.LetterWidths) -> tyto.TextBlock {
+pub fn break_text(mut v: ui.View<tyto.Msg>, message: u64, part: u64, text: str, pieces: [tyto.Piece], face: tyto.TextFace, width: f32, mut letters: tyto.LetterWidths) -> tyto.TextBlock {
     let runs: Vec<tyto.TextRun> = []
     let links: Vec<str> = []
     let (at, before) = (0u64, "")

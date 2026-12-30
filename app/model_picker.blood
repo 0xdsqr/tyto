@@ -149,7 +149,7 @@ priv fn panel(mut v: ui.View<tyto.Msg>, chats: tyto.Chats, favorites: Vec<str>, 
 
 /// Has the keys while the panel is open: letters search, up and down go through the models, Return
 /// chooses one, and Return on the chosen one is done. Left and right change how long to think.
-priv fn find(mut v: ui.View<tyto.Msg>, picker: tyto.Picker, listed: Vec<engine.Model>, chosen: engine.Model, level: str, look: tyto.Palette) {
+priv fn find(mut v: ui.View<tyto.Msg>, picker: tyto.Picker, listed: [engine.Model], chosen: engine.Model, level: str, look: tyto.Palette) {
     let empty = picker.search.value == ""
     v.row("find", ui.Box { h: .Fixed(SEARCH_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(PANEL_PAD + LINE_SIDE - 3.0, 0.0) }) { mut v =>
         tyto.icon(mut v, "icon", "magnifyingglass", look.quiet)

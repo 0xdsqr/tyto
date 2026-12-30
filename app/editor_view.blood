@@ -69,7 +69,7 @@ priv fn selected_part(mut v: ui.View<tyto.Msg>, e: tyto.Editor, line: tyto.Edito
     }
 }
 
-priv fn heard(e: tyto.Editor, lines: Vec<tyto.EditorLine>, top: u64, event: ui.InputEvent) -> Option<tyto.EditorChange> {
+priv fn heard(e: tyto.Editor, lines: [tyto.EditorLine], top: u64, event: ui.InputEvent) -> Option<tyto.EditorChange> {
     let row = std.num.min(top + (std.num.max(event.y, 0.0) / EDITOR_LINE_H).to_u64(), lines.len() - 1)
     match event.kind {
         .Text { text } => .Some(.Replace { start: e.selection.start(), end: e.selection.end(), text: text.clone() })

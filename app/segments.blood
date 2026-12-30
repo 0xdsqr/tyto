@@ -21,7 +21,7 @@ pub struct Segment {
 }
 
 /// How wide the segments are, if each has just the room it needs.
-pub fn segments_width(mut v: ui.View<tyto.Msg>, names: Vec<str>) -> f32 {
+pub fn segments_width(mut v: ui.View<tyto.Msg>, names: [str]) -> f32 {
     let width = 2.0 * SEGMENTS_IN
     for name in names { width += segment_width(mut v, name, false) }
     width
@@ -34,7 +34,7 @@ priv fn segment_width(mut v: ui.View<tyto.Msg>, name: str, marked: bool) -> f32 
 priv fn segment_font() -> ui.Font { ui.Font.sized(12.0, ui.FACE_MEDIUM) }
 
 /// `width` is shared out so that each has the same room beside its words.
-pub fn segments(mut v: ui.View<tyto.Msg>, key: str, all: Vec<tyto.Segment>, chosen: u64, width: f32, look: tyto.Palette) {
+pub fn segments(mut v: ui.View<tyto.Msg>, key: str, all: [tyto.Segment], chosen: u64, width: f32, look: tyto.Palette) {
     let widths = [segment_width(mut v, segment.name, segment.agent is .Some(_)) for segment in all]
     let spare = (width - 2.0 * SEGMENTS_IN - sum(widths)) / all.len().to_f32()
     v.stack(key, ui.Box { style: v.style(ui.Style { radius: 9.0, bg: .Some(look.main) }), w: .Fixed(width), h: .Fixed(SEGMENTS_H) }) { mut v =>

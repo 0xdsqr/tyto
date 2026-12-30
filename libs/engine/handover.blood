@@ -9,7 +9,7 @@ priv const HANDOVER_MAX: u64 = 64_000
 priv const HANDED_STEP_MAX: u64 = 500
 
 /// Your message, after what was said before it. Without anything before it, this is only the message.
-pub fn handover(before: Vec<engine.Message>, text: str) -> str {
+pub fn handover(before: [engine.Message], text: str) -> str {
     let (parts, room): (Vec<str>, u64) = ([], HANDOVER_MAX)
     let whole = for back in 0..before.len() {
         let message = before[before.len() - 1 - back]

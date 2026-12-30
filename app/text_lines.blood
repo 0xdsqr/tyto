@@ -104,7 +104,7 @@ pub fn LetterWidths.width(l: tyto.LetterWidths, letter: u32, face: tyto.TextFace
 priv fn letter_key(letter: u32, face: tyto.TextFace) -> u64 { face_row(face) << 32 | letter.to_u64() }
 
 /// `wrap_runs` for the window.
-pub fn wrap_letters(mut v: ui.View<tyto.Msg>, mut letters: tyto.LetterWidths, text: str, runs: Vec<tyto.TextRun>, width: f32) -> Vec<tyto.TextLine> {
+pub fn wrap_letters(mut v: ui.View<tyto.Msg>, mut letters: tyto.LetterWidths, text: str, runs: [tyto.TextRun], width: f32) -> Vec<tyto.TextLine> {
     for run in runs { letters.learn(mut v, run.face) }
     wrap_runs(text, runs, width) { letter, face =>
         if letter < 128 { return letters.width(letter, face) }
@@ -149,7 +149,7 @@ priv fn face_row(face: tyto.TextFace) -> u64 {
 
 /// Breaks `text` into lines no wider than `width`, between words where it can. The runs follow each other
 /// and cover all of it. `measure` says how wide a letter is in each face.
-pub fn wrap_runs(text: str, runs: Vec<tyto.TextRun>, width: f32, measure: |u32, tyto.TextFace| -> f32) -> Vec<tyto.TextLine> {
+pub fn wrap_runs(text: str, runs: [tyto.TextRun], width: f32, measure: |u32, tyto.TextFace| -> f32) -> Vec<tyto.TextLine> {
     let lines: Vec<tyto.TextLine> = []
     let line = tyto.TextLine { start: 0, end: 0, runs: [] }
     let x: f32 = 0.0

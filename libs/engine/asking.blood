@@ -24,7 +24,7 @@ pub struct Asked {
 priv const SCHEMA: str = r#"{"type":"object","properties":{"agent":{"type":"string","enum":["codex","claude"]},"model":{"type":"string","description":"One of its models. Leave it out for the usual one."},"level":{"type":"string","description":"How long it thinks. Leave it out for the usual one."},"name":{"type":"string","description":"The task in two to five words, for the user to see"},"task":{"type":"string","description":"All that it has to know. It sees nothing of this chat."}},"required":["agent","name","task"]}"#
 
 /// What the tool says of itself, with the models there are.
-fn ask_about(models: Vec<engine.Model>) -> str {
+fn ask_about(models: [engine.Model]) -> str {
     let about: str = "Asks another coding agent, which can run on any of the models below, and waits for its answer. This is the way from Codex to Claude, and from Claude to Codex. Use it when the user wants another agent or model to do or check something, whether they call that a subagent, a thread or a second opinion. It works in the same folder and can only read. Call it several times at once for things that don't depend on each other."
     for agent in [engine.Agent.Codex, .Claude] {
         let known = [model_words(model) for model in models if model.agent == agent]
@@ -54,7 +54,7 @@ fn read_asked(arguments: Option<std.json.DocNode>) -> engine.Asked {
 }
 
 /// Who is to answer, with the usual filled in. If there is no such model or level this says what there is.
-fn chosen(wanted: engine.Choice, models: Vec<engine.Model>, usual: Vec<engine.Choice>) -> Result<engine.Choice, str> {
+fn chosen(wanted: engine.Choice, models: [engine.Model], usual: Vec<engine.Choice>) -> Result<engine.Choice, str> {
     let own = [model.clone() for model in models if model.agent == wanted.agent]
     // An agent that hasn't said its models is asked all the same, and then says what is wrong.
     if own.is_empty() { return .Ok(wanted.clone()) }
