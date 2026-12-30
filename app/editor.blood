@@ -120,7 +120,7 @@ priv fn Editor.replace(mut e: tyto.Editor, range: ui.doc.Selection, text: str) {
     let letter = range.is_empty() && text.len() <= 4 && text.trim() != ""
     if letter && e.typing == .Some(delta.at) && !e.back.is_empty() { e.back[e.back.len() - 1] += 1 } else { e.back.push(1) }
     e.forward.clear()
-    let caret = delta.at + delta.inserted_len
+    let caret = e.doc.last_caret() ?? delta.at + delta.inserted_len
     e.typing = if letter { .Some(caret) } else { .None }
     e.selection = ui.doc.Selection { anchor: caret, caret }
 }
@@ -130,7 +130,7 @@ priv fn Editor.step(mut e: tyto.Editor, edit: ui.doc.Edit) {
     let count = if undo { e.back.pop() ?? return } else { e.forward.pop() ?? return }
     for _ in 0..count {
         let .Some(delta) = e.doc.apply(e.doc.rev(), if undo { .Undo } else { .Redo }) else { break }
-        let caret = delta.at + delta.inserted_len
+        let caret = e.doc.last_caret() ?? delta.at + delta.inserted_len
         e.selection = ui.doc.Selection { anchor: caret, caret }
     }
     if undo { e.forward.push(count) } else { e.back.push(count) }

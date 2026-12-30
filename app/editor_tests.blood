@@ -77,6 +77,17 @@ test "undo takes a word at a time, and redo brings it back" {
     assert e.text() == "one two"
 }
 
+test "undo puts the caret back where it was" {
+    let e = editor("one two")
+    e.apply(.Select { anchor: 7, caret: 4 })
+    e.insert("2")
+    assert e.selection.caret == 5
+    e.apply(.Undo)
+    assert e.text() == "one two" && e.selection.caret == 4
+    e.apply(.Redo)
+    assert e.text() == "one 2" && e.selection.caret == 5
+}
+
 test "backspace takes a whole letter, and with option a word" {
     let e = editor("one tw\u{e9}")
     press(mut e, .Backspace, ui.Mods {})
