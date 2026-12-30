@@ -1,5 +1,5 @@
-/// The engine owns the chats and the agent that answers in them. The window sends it orders and shows
-/// its news:
+/// The engine owns the chats, the agent that answers in them, and the terminals. The window sends it orders
+/// and shows its news:
 ///
 /// ```blood
 /// engine.send(.Say { chat, text })
@@ -102,6 +102,7 @@ pub enum Order {
     /// Does nothing while the chat is answering.
     Say { chat: u64, text: str }
     Stop(u64)
+    Terminal(engine.TerminalOrder)
 }
 
 @derive(Eq, Show)
@@ -119,6 +120,7 @@ pub enum News {
     Models { all: Vec<engine.Model>, usual: engine.Choice }
     /// Chats aren't being saved, and why.
     Unsaved(str)
+    Terminal(engine.TerminalNews)
 }
 
 /// Where the engine finds things.
@@ -128,6 +130,10 @@ pub struct Place {
     pub shell: str
     /// The folder for the chats.
     pub folder: str
+    /// The folder in which terminals start.
+    pub home: str
+    /// The language and letters of terminals, as in `LANG`.
+    pub language: str = "en_US.UTF-8"
 }
 
 pub linear struct Engine {
@@ -136,6 +142,7 @@ pub linear struct Engine {
     priv codex: engine.Codex
     /// None or one.
     priv running: Vec<engine.Process>
+    priv terminals: engine.Terminals
     /// Whether to start Codex to hear what it can do, before anything is said.
     priv curious: bool = true
     priv chats: Vec<engine.Chat>
@@ -176,6 +183,7 @@ pub fn Engine.open(move place: engine.Place) -> engine.Engine needs { std.sys.Fs
         place
         store: move store
         running: Vec.new_linear()
+        terminals: engine.Terminals.new()
         last_chat: if kept.chats.is_empty() { 0 } else { kept.chats[kept.chats.len() - 1].id }
         chats: kept.chats
         last_message: kept.last_message
@@ -210,22 +218,32 @@ priv fn open_store(path: str) -> (engine.Store, engine.Kept, Option<str>) needs 
     (move store, engine.Kept {}, .Some(why))
 }
 
-pub fn Engine.close(move e: engine.Engine) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+pub fn Engine.close(move e: engine.Engine) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     // Keeps what the agent has written so far.
     for chat in e.chats.clone() { e.finish_all(chat.id) }
-    let engine.Engine { store, running, .. } = move e
+    let engine.Engine { store, running, terminals, .. } = move e
+    terminals.close()
     running.drain_with { move process => let _ = process.close() }
     store.close()
 }
 
 /// Whether to call `run` often.
-pub fn Engine.is_busy(e: engine.Engine) -> bool { e.is_answering() || e.curious || e.codex.is_naming() }
+pub fn Engine.is_busy(e: engine.Engine) -> bool { e.wants_codex() || e.terminals.is_busy() }
+
+/// What to call `run` for as soon as one of them can be read, busy or not.
+pub fn Engine.descriptors(e: engine.Engine) -> Vec<i32> { e.terminals.descriptors() }
+
+priv fn Engine.wants_codex(e: engine.Engine) -> bool { e.is_answering() || e.curious || e.codex.is_naming() }
 
 pub fn Engine.is_answering(e: engine.Engine) -> bool { e.chats.any({ chat => chat.state != .Quiet }) }
 
-pub fn Engine.take_news(mut e: engine.Engine) -> Vec<engine.News> { std.mem.take(mut e.news) }
+pub fn Engine.take_news(mut e: engine.Engine) -> Vec<engine.News> {
+    let news = std.mem.take(mut e.news)
+    for heard in move e.terminals.take_news() { news.push(.Terminal(move heard)) }
+    news
+}
 
-pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.sys.Clock, std.sys.Fs } {
+pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs } {
     match order {
         .New => {
             // One chat that nothing was said in is enough.
@@ -270,6 +288,7 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
         .Delete(chat) => {
             if e.find(chat) is .None { return }
             e.codex.stop(chat)
+            e.terminals.close_chat(chat)
             e.writing.retain({ writing => writing.chat != chat })
             e.chats.retain({ kept => kept.id != chat })
             let deleted = try e.store.delete_chat(chat)
@@ -292,12 +311,14 @@ pub fn Engine.send(mut e: engine.Engine, move order: engine.Order) needs { std.s
             if unnamed { e.codex.find_name(chat, e.chats[at].choice, text) }
         }
         .Stop(chat) => e.codex.stop(chat)
+        .Terminal(terminal) => e.terminals.send(e.place, move terminal)
     }
 }
 
-/// Does what there is to do now: gives the agent its orders, and hears what it did.
-pub fn Engine.run(mut e: engine.Engine) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    if e.running.is_empty() && e.is_busy() {
+/// Does what there is to do now: gives the agent its orders, and hears what it and the shells did.
+pub fn Engine.run(mut e: engine.Engine) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    e.terminals.run()
+    if e.running.is_empty() && e.wants_codex() {
         match move try engine.Process.start(e.place.shell, "${e.place.folder}/work") {
             .Ok(process) => e.running.push(move process)
             .Err(error) => {
@@ -455,7 +476,7 @@ priv fn Engine.check(mut e: engine.Engine, saved: Result<(), bsqlite.Error>) {
 }
 
 /// Now, in seconds since 1970.
-priv fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
 /// How many seconds the clocks here are ahead of UTC at a time, or 0 if macOS can't say.
 priv fn zone_at(at: i64) -> i64 needs { std.sys.Clock } {

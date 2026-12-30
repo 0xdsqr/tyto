@@ -26,31 +26,39 @@ pub struct Palette {
     pub codex: ui.ImageId = ui.ImageId.none()
 }
 
+/// What terminals share with the rest.
+priv const DARK_MAIN: u32 = 0x211d1b
+priv const DARK_TEXT: u32 = 0xece6e1
+priv const DARK_ACCENT: u32 = 0xb8a2e3
+priv const LIGHT_MAIN: u32 = 0xfbfaf9
+priv const LIGHT_TEXT: u32 = 0x2b2624
+priv const LIGHT_ACCENT: u32 = 0x7153b8
+
 pub fn Theme.palette(theme: tyto.Theme) -> tyto.Palette {
     match theme {
         .Dark => tyto.Palette {
             side: rgb(0x1a1715)
-            main: rgb(0x211d1b)
+            main: rgb(DARK_MAIN)
             raised: rgb(0x2a2522)
             line: rgb(0x38322e)
             hover: rgb(0x2b2623)
             on: rgb(0x37302c)
-            text: rgb(0xece6e1)
+            text: rgb(DARK_TEXT)
             quiet: rgb(0xa89f98)
-            accent: rgb(0xb8a2e3)
-            selected: ui.Color.from_rgb(0xb8a2e3, 0.2)
+            accent: rgb(DARK_ACCENT)
+            selected: ui.Color.from_rgb(DARK_ACCENT, 0.2)
         }
         .Light => tyto.Palette {
             side: rgb(0xf0eeec)
-            main: rgb(0xfbfaf9)
+            main: rgb(LIGHT_MAIN)
             raised: rgb(0xffffff)
             line: rgb(0xdedad6)
             hover: rgb(0xe7e4e1)
             on: rgb(0xdcd8d4)
-            text: rgb(0x2b2624)
+            text: rgb(LIGHT_TEXT)
             quiet: rgb(0x6a625d)
-            accent: rgb(0x7153b8)
-            selected: ui.Color.from_rgb(0x7153b8, 0.22)
+            accent: rgb(LIGHT_ACCENT)
+            selected: ui.Color.from_rgb(LIGHT_ACCENT, 0.22)
         }
     }
 }
@@ -62,5 +70,45 @@ pub fn Theme.for_window(theme: tyto.Theme) -> ui.tokens.Theme {
         .Dark => .Dark
     }
 }
+
+/// The same theme for terminals. The sixteen colours that programs ask for by number are Tyto's own.
+pub fn Theme.for_terminal(theme: tyto.Theme) -> ui.terminal.Theme {
+    let ansi: [u32; 16] = match theme {
+        .Dark => [
+            0x2a2526, 0xe2697a, 0x8fb573, 0xd9a860, 0x7da3cf, 0xbd8fc4, 0x72b3ab, 0xd3c9c6,
+            0x7b7071, 0xf08493, 0xa8cc8c, 0xeabf7c, 0x9abce2, 0xd1a8d7, 0x8fcbc3, 0xf6f0ee,
+        ]
+        .Light => [
+            0x2c2426, 0xb8324b, 0x4d7a2f, 0x94650f, 0x2f69a8, 0x8a4a96, 0x24766e, 0x7a6f70,
+            0x6d6163, 0xcb3f59, 0x5b8a3b, 0xa87418, 0x3b7abd, 0x9c5aa8, 0x2f877e, 0x4a4042,
+        ]
+    }
+    let (ground, text, accent, line): (u32, u32, u32, u32) = match theme {
+        .Dark => (DARK_MAIN, DARK_TEXT, DARK_ACCENT, 0x57493f)
+        .Light => (LIGHT_MAIN, LIGHT_TEXT, LIGHT_ACCENT, 0xe6dccb)
+    }
+    let colors = [cell(hex) for hex in ansi]
+    ui.terminal.Theme {
+        fg: cell(text)
+        bg: cell(ground)
+        cursor: cell(text)
+        cursor_text: cell(ground)
+        selection_bg: cell(accent)
+        selection_alpha: 0.24
+        match_bg: cell(line)
+        active_match_bg: cell(accent)
+        link_color: colors[4]
+        ansi: [colors[0], colors[1], colors[2], colors[3], colors[4], colors[5], colors[6], colors[7], colors[8], colors[9], colors[10], colors[11], colors[12], colors[13], colors[14], colors[15]]
+    }
+}
+
+pub fn Theme.terminal_kind(theme: tyto.Theme) -> ui.terminal.ThemeKind {
+    match theme {
+        .Light => .Light
+        .Dark => .Dark
+    }
+}
+
+priv fn cell(hex: u32) -> vt.Rgb { vt.Rgb { r: (hex >> 16).to_u8(), g: (hex >> 8 & 0xff).to_u8(), b: (hex & 0xff).to_u8() } }
 
 priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }

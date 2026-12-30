@@ -3,7 +3,7 @@
 namespace tyto
 
 @derive(Copy, Eq, Show, ui.Choice)
-pub enum Shortcut { LeftSidebar, RightSidebar, ZoomIn, ZoomOut }
+pub enum Shortcut { LeftSidebar, RightSidebar, NewTerminal, ChatTerminals, CloseTerminal, ZoomIn, ZoomOut }
 
 pub struct ShortcutLine {
     pub shortcut: tyto.Shortcut
@@ -21,7 +21,7 @@ priv const CMD: ui.Mods = ui.Mods { cmd: true }
 priv const CMD_OPT: ui.Mods = ui.Mods { cmd: true, opt: true }
 
 /// In the order of `Shortcut`.
-pub const SHORTCUTS: [tyto.ShortcutLine; 4] = [
+pub const SHORTCUTS: [tyto.ShortcutLine; 7] = [
     tyto.ShortcutLine {
         shortcut: .LeftSidebar, name: "keyboard.left_sidebar", does: "Show or hide the left sidebar"
         usual: .Press { key: .Char { ch: 'b' }, mods: CMD }, msg: .ToggleSidebar(.Left)
@@ -29,6 +29,18 @@ pub const SHORTCUTS: [tyto.ShortcutLine; 4] = [
     tyto.ShortcutLine {
         shortcut: .RightSidebar, name: "keyboard.right_sidebar", does: "Show or hide the right sidebar"
         usual: .Press { key: .Char { ch: 'b' }, mods: CMD_OPT }, msg: .ToggleSidebar(.Right)
+    },
+    tyto.ShortcutLine {
+        shortcut: .NewTerminal, name: "keyboard.new_terminal", does: "Open a terminal"
+        usual: .Press { key: .Char { ch: 't' }, mods: CMD }, msg: .Terminal(.New)
+    },
+    tyto.ShortcutLine {
+        shortcut: .ChatTerminals, name: "keyboard.chat_terminals", does: "Show or hide the terminals of a chat"
+        usual: .Press { key: .Char { ch: 'j' }, mods: CMD }, msg: .Terminal(.TogglePanel)
+    },
+    tyto.ShortcutLine {
+        shortcut: .CloseTerminal, name: "keyboard.close_terminal", does: "Close the terminal"
+        usual: .Press { key: .Char { ch: 'w' }, mods: CMD }, msg: .Terminal(.CloseThis)
     },
     tyto.ShortcutLine {
         shortcut: .ZoomIn, name: "keyboard.zoom_in", does: "Make everything larger"
@@ -45,7 +57,7 @@ pub fn Shortcut.line(shortcut: tyto.Shortcut) -> tyto.ShortcutLine { SHORTCUTS[u
 /// The keys that people chose. A shortcut that nobody changed has its usual ones.
 @derive(Eq, Show)
 pub struct Shortcuts {
-    priv chosen: [Option<tyto.Keys>; 4] = [.None, .None, .None, .None]
+    priv chosen: [Option<tyto.Keys>; 7] = [.None, .None, .None, .None, .None, .None, .None]
 }
 
 pub fn Shortcuts.keys(shortcuts: tyto.Shortcuts, shortcut: tyto.Shortcut) -> tyto.Keys {

@@ -29,6 +29,7 @@ in
           theme = "dark";
           zoom = 110;
         };
+        terminal.font = "JetBrainsMono Nerd Font";
       };
       description = ''
         What to put in {file}`~/.config/tyto/settings.toml`. docs/settings.md in Tyto's

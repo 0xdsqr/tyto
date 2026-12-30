@@ -19,7 +19,7 @@ pub struct Sidebars {
     pub right: tyto.Sidebar = tyto.Sidebar { state: .Closed }
 }
 
-priv const SIDEBAR_MIN_W: f32 = 180.0
+priv const SIDEBAR_MIN_W: f32 = 196.0
 priv const SIDEBAR_MAX_W: f32 = 480.0
 priv const MAIN_MIN_W: f32 = 320.0
 

@@ -1,0 +1,122 @@
+/// What the left sidebar lists: the chats, and the terminals that aren't in one.
+namespace tyto
+
+@derive(Copy, Eq, Show)
+pub enum Item { Chat(u64), Terminal(u64) }
+
+/// Its row in the list.
+pub fn Item.key(item: tyto.Item) -> str {
+    match item {
+        .Chat(id) => "chat ${id}"
+        .Terminal(id) => "terminal ${id}"
+    }
+}
+
+pub struct Items {
+    /// The one whose name is being changed, and the new name.
+    pub renaming: Option<tyto.Item> = .None
+    pub name: ui.TextField = ui.TextField {}
+    /// Whether the settled ones show.
+    pub shelf_open: bool = false
+}
+
+pub enum ItemMsg {
+    Open(tyto.Item)
+    Rename(tyto.Item)
+    EditName(ui.FieldChange)
+    SaveName
+    /// Like `SaveName`, when something else was clicked, which has the focus now.
+    LeaveName
+    CancelName
+    Settle(tyto.Item)
+    ToggleShelf
+}
+
+/// The name of an item as it shows.
+pub fn App.name_of(app: tyto.App, item: tyto.Item) -> str {
+    match item {
+        .Chat(id) => if app.chats.find(id) is .Some(chat) { chat.name.clone() } else { "" }
+        .Terminal(id) => app.terminals.title(id)
+    }
+}
+
+/// What fills the main area, if that is something.
+pub fn App.open_item(app: tyto.App) -> Option<tyto.Item> {
+    if app.terminals.open != 0 { .Some(.Terminal(app.terminals.open)) } else if app.chats.open.id != 0 { .Some(.Chat(app.chats.open.id)) } else { .None }
+}
+
+/// The ones that aren't settled: the terminals, and then the chats, each with the newest first. A chat isn't
+/// among them until its first message, which names it.
+pub fn App.active_items(app: tyto.App) -> Vec<tyto.Item> {
+    let items: Vec<tyto.Item> = [.Terminal(terminal.id) for terminal in app.terminals.all if terminal.chat == 0 && terminal.settled == 0]
+    items.reverse()
+    let chats: Vec<tyto.Item> = [.Chat(chat.id) for chat in app.chats.all if chat.settled == 0 && chat.name != ""]
+    chats.reverse()
+    for chat in chats { items.push(chat) }
+    items
+}
+
+/// The settled ones, the last one first.
+pub fn App.settled_items(app: tyto.App) -> Vec<tyto.Item> {
+    let settled: Vec<(i64, tyto.Item)> = [(chat.settled, .Chat(chat.id)) for chat in app.chats.all if chat.settled != 0]
+    for terminal in app.terminals.all { if terminal.settled != 0 { settled.push((terminal.settled, .Terminal(terminal.id))) } }
+    settled.sort_by_key({ item => item.0 })
+    settled.reverse()
+    [item.1 for item in settled]
+}
+
+pub fn App.update_items(mut app: tyto.App, move msg: tyto.ItemMsg, mut cmds: ui.Cmds<tyto.Msg>) {
+    match move msg {
+        .Open(item) => {
+            app.save_name()
+            match item {
+                .Chat(id) => if app.chats.open.id != id || app.chats.is_settled(id) { app.chats.orders.push(.Open(id)) }
+                .Terminal(id) => app.open_terminal(id, mut cmds)
+            }
+        }
+        .Rename(item) => {
+            app.items.renaming = .Some(item)
+            app.items.name.set(app.name_of(item))
+            app.items.name.select_all()
+            cmds.focus(tyto.name_field(item))
+        }
+        .EditName(change) => { let _ = app.items.name.apply_change(change) }
+        .SaveName => {
+            app.save_name()
+            cmds.focus(app.main_field())
+        }
+        .LeaveName => app.save_name()
+        .CancelName => {
+            app.items.renaming = .None
+            cmds.focus(app.main_field())
+        }
+        .Settle(item) => {
+            app.save_name()
+            match item {
+                .Chat(id) => {
+                    app.chats.orders.push(.Settle(id))
+                    if app.chats.open.id == id { app.chats.orders.push(.OpenLast) }
+                }
+                .Terminal(id) => {
+                    app.terminals.orders.push(.Settle(id))
+                    if app.terminals.open == id { app.leave_terminal() }
+                }
+            }
+        }
+        .ToggleShelf => app.items.shelf_open = !app.items.shelf_open
+    }
+}
+
+/// What gets the keys when nothing else has them.
+pub fn App.main_field(app: tyto.App) -> ui.Id { if app.terminals.open == 0 { tyto.message_field() } else { tyto.page_screen(app.terminals.open) } }
+
+/// Keeps the name that is being typed, if there is one.
+pub fn App.save_name(mut app: tyto.App) {
+    let name = app.items.name.value.clone()
+    match app.items.renaming {
+        .Some(.Chat(chat)) => app.chats.orders.push(.Rename { chat, name })
+        .Some(.Terminal(terminal)) => app.terminals.orders.push(.Rename { terminal, name })
+        .None => {}
+    }
+    app.items.renaming = .None
+}

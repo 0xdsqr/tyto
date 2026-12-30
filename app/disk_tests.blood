@@ -8,10 +8,11 @@ test "everything comes back after quitting" {
         app.sidebars.left.toggle()
         app.sidebars.right.toggle()
         app.sidebars.right.resize(320.0)
+        app.terminals.panel = tyto.Panel { side: .Beside, height: 300.0, width: 500.0 }
         assert disk.save(app) is .Some(.SettingsSaved(.None))
         let again = tyto.Disk.open().app(.Dark)
         assert again.settings == app.settings
-        assert again.sidebars == app.sidebars
+        assert again.sidebars == app.sidebars && again.terminals.panel == app.terminals.panel
     }
 }
 
@@ -19,7 +20,7 @@ test "a drag is saved when the pointer leaves the edge, or on quitting" {
     provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Null } {
         let disk = tyto.Disk.open()
         let app = disk.app(.Dark)
-        app.edge = .Some(.Left)
+        app.edge = .Some(.Sidebar(.Left))
         app.sidebars.left.resize(300.0)
         let _ = disk.save(app)
         assert tyto.Disk.open().app(.Dark).sidebars.left.width == 248.0
@@ -31,13 +32,13 @@ test "a drag is saved when the pointer leaves the edge, or on quitting" {
 test "saved widths outside the limits, or that can't be read, don't get in" {
     provide { std.sys.MemFs, std.sys.Stdio.Null } {
         std.sys.write_text("/window.toml", "[left]\nwidth = 9000\n")?
-        assert tyto.load_sidebars("/window.toml").left.width == 480.0
+        assert tyto.load_places("/window.toml").sidebars.left.width == 480.0
         std.sys.write_text("/window.toml", "[left\n")?
-        assert tyto.load_sidebars("/window.toml") == tyto.Sidebars {}
+        assert tyto.load_places("/window.toml") == tyto.Places {}
         for width in ["-1", "0", "18446744073709551615", "99999999999999999999999", "\"wide\"", "nan", "1.5"] {
             std.sys.write_text("/window.toml", "[left]\nwidth = ${width}\n")?
-            let shown = tyto.load_sidebars("/window.toml").left.width
-            assert shown >= 180.0 && shown <= 480.0
+            let shown = tyto.load_places("/window.toml").sidebars.left.width
+            assert shown >= 196.0 && shown <= 480.0
         }
     }
 }

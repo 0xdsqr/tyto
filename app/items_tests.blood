@@ -1,0 +1,67 @@
+namespace tyto
+
+priv fn tell_items(mut app: App, move msg: ItemMsg) {
+    let cmds = ui.Cmds.new<Msg>()
+    app.update_items(move msg, mut cmds)
+}
+
+/// Chats 1 and 2, with the second one open, and terminals 1 and 2, of which the second is in chat 1.
+pub fn app_with_terminals() -> App {
+    let app = App { chats: two_chats(.Quiet) }
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut app, .Terminal(.Hear { news: .All([engine.Terminal { id: 1 }, engine.Terminal { id: 2, chat: 1 }]), now: 0 }), mut cmds)
+    app
+}
+
+test "opening another item keeps the name that is being typed" {
+    let app = app_with_terminals()
+    tell_items(mut app, .Rename(.Chat(2)))
+    app.items.name.set("Brown bears")
+    tell_items(mut app, .Open(.Chat(1)))
+    assert app.items.renaming == .None
+    assert app.chats.orders == [.Rename { chat: 2, name: "Brown bears" }, .Open(1)]
+    tell_items(mut app, .Rename(.Terminal(1)))
+    assert app.items.name.value == "Terminal"
+    app.items.name.set("Build")
+    tell_items(mut app, .LeaveName)
+    assert app.terminals.orders == [.Rename { terminal: 1, name: "Build" }]
+}
+
+test "escape leaves the name as it was" {
+    let app = app_with_terminals()
+    tell_items(mut app, .Rename(.Chat(2)))
+    app.items.name.set("Oops")
+    tell_items(mut app, .CancelName)
+    assert app.items.renaming == .None
+    assert app.chats.orders.is_empty()
+}
+
+test "settling what is open opens something else" {
+    let app = app_with_terminals()
+    tell_items(mut app, .Settle(.Chat(1)))
+    tell_items(mut app, .Settle(.Chat(2)))
+    assert app.chats.orders == [.Settle(1), .Settle(2), .OpenLast]
+    app.chats.orders.clear()
+    tell_items(mut app, .Open(.Terminal(1)))
+    assert app.open_item() == .Some(.Terminal(1))
+    tell_items(mut app, .Settle(.Terminal(1)))
+    assert app.terminals.orders == [.Settle(1)]
+    assert app.chats.orders == [.Open(2)]
+}
+
+test "the list has the terminals first, and what was settled last is first on the shelf" {
+    let app = app_with_terminals()
+    assert app.active_items() == [.Terminal(1), .Chat(2), .Chat(1)]
+    app.terminals.all[0].settled = 15
+    app.chats.all[0].settled = 20
+    app.chats.all[1].settled = 10
+    assert app.active_items().is_empty()
+    assert app.settled_items() == [.Chat(1), .Terminal(1), .Chat(2)]
+}
+
+test "a new chat isn't listed until something was said in it" {
+    let app = App { chats: Chats { all: [engine.Chat { id: 1, name: "Owls" }, engine.Chat { id: 2 }] } }
+    assert app.active_items() == [.Chat(1)]
+    app.chats.all[1].name = "Hi"
+    assert app.active_items() == [.Chat(2), .Chat(1)]
+}

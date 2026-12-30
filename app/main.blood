@@ -6,11 +6,16 @@ priv const IDLE_WAIT_MS: u64 = 1000
 priv const ANSWER_WAIT_MS: u64 = 30
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, tyto.SystemSettings, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, tyto.SystemSettings, pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio } {
         let disk = tyto.Disk.open()
         let app = disk.app(tyto.system_theme())
-        let shell = std.sys.Env.var_non_empty("SHELL") ?? "/bin/zsh"
-        let engine = try { engine.Engine.open(engine.Place { shell, folder: tyto.state_folder() })? } catch {
+        let place = engine.Place {
+            shell: std.sys.Env.var_non_empty("SHELL") ?? "/bin/zsh"
+            folder: tyto.state_folder()
+            home: std.sys.Env.var_non_empty("HOME") ?? "/"
+            language: std.sys.Env.var_non_empty("LANG") ?? "en_US.UTF-8"
+        }
+        let engine = try { engine.Engine.open(place)? } catch {
             std.sys.IoError { path, .. } => {
                 std.sys.Stdio.eprintln("Can't make ${path}")
                 return 1
@@ -33,12 +38,17 @@ pub fn main() -> u8 {
             if disk.save(app) is .Some(msg) { let _ = runner.send(mut app, ui.app.MAIN, msg, tyto.update) }
 
             for order in move std.mem.take(mut app.chats.orders) { engine.send(move order) }
+            for order in move std.mem.take(mut app.terminals.orders) { engine.send(.Terminal(move order)) }
             engine.run()
-            for news in move engine.take_news() { let _ = runner.send(mut app, ui.app.MAIN, .Chat(.Hear(move news)), tyto.update) }
+            for news in move engine.take_news() { show_news(mut app, move news, mut runner) }
+            app.terminals.descriptors = engine.descriptors()
             let now = std.sys.Clock.wall().ns / 1_000_000_000
             if app.chats.is_late(now) { let _ = runner.send(mut app, ui.app.MAIN, .Chat(.Clock(now)), tyto.update) }
-            if tyto.use_clipboard(mut app.chats, mut runner) is .Some(msg) { let _ = runner.send(mut app, ui.app.MAIN, msg, tyto.update) }
+            if tyto.use_clipboard(mut app.chats.clipboard, mut runner) is .Some(text) { let _ = runner.send(mut app, ui.app.MAIN, .Chat(.Paste(text)), tyto.update) }
+            if tyto.use_clipboard(mut app.terminals.clipboard, mut runner) is .Some(text) { let _ = runner.send(mut app, ui.app.MAIN, .Terminal(.Paste { text, now: runner.now_ns() }), tyto.update) }
+            provide { ui.desktop.Host.Live } { for link in move std.mem.take(mut app.terminals.links) { tyto.open_link(link) } }
             runner.set_idle_wait_ms(if engine.is_busy() { ANSWER_WAIT_MS } else { IDLE_WAIT_MS })
+            tyto.tend_terminals(mut app, mut runner)
             if tyto.follow(mut reader, app.chats, mut runner) is .Some(msg) { let _ = runner.send(mut app, ui.app.MAIN, msg, tyto.update) }
         }
         disk.close(app)
@@ -46,15 +56,38 @@ pub fn main() -> u8 {
     }
 }
 
-/// Does what the chats want of the clipboard, and says what was read from it.
-priv fn use_clipboard(mut chats: tyto.Chats, mut runner: ui.app.Runner<ui.app.Main, tyto.Msg>) -> Option<tyto.Msg> needs { ui.WindowHost } {
-    let wish = std.mem.replace(mut chats.clipboard, .None)?
-    let read: Option<tyto.Msg> = .None
+/// Shows what the engine has to say.
+priv fn show_news(mut app: tyto.App, move news: engine.News, mut runner: ui.app.Runner<ui.app.Main, tyto.Msg>) needs { ui.WindowHost } {
+    let now = runner.now_ns()
+    match move news {
+        // Nothing has to be drawn for a terminal that nobody sees.
+        .Terminal(.Printed { terminal, bytes }) if !app.terminals_on_screen().contains(terminal) => app.terminals.print(terminal, bytes, now)
+        .Terminal(heard) => { let _ = runner.send(mut app, ui.app.MAIN, .Terminal(.Hear { news: move heard, now }), tyto.update) }
+        other => { let _ = runner.send(mut app, ui.app.MAIN, .Chat(.Hear(move other)), tyto.update) }
+    }
+}
+
+/// Does what is wanted of the clipboard, and says what was read from it.
+priv fn use_clipboard(mut wanted: Option<tyto.ClipboardWish>, mut runner: ui.app.Runner<ui.app.Main, tyto.Msg>) -> Option<str> needs { ui.WindowHost } {
+    let wish = std.mem.replace(mut wanted, .None)?
+    let read: Option<str> = .None
     let _ = runner.with_window(ui.app.MAIN) { mut window =>
         match wish {
             .Write(text) => { let _ = window.clipboard_write(text) }
-            .Read => if window.clipboard_read() is .Some(text) { read = .Some(.Chat(.Paste(text))) }
+            .Read => read = window.clipboard_read()
         }
     }
-    move read
+    read
+}
+
+/// Opens a link from a terminal: a page in the browser, or a file in the Finder.
+priv fn open_link(link: ui.terminal.LinkTarget) needs { ui.desktop.Host } {
+    let opened = match link {
+        .Url(url) => try ui.desktop.open_url(url)
+        .File { path, .. } => try ui.desktop.reveal_file(path)
+    }
+    match opened {
+        // One that can't be opened stays what it was: text.
+        .Ok(_) | .Err(_) => {}
+    }
 }

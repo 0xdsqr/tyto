@@ -1,8 +1,13 @@
-/// Owns the chats: keeps them, and runs the agent that answers. It can't draw, so it also works
-/// without a window.
+/// Owns the chats and the terminals: keeps the chats, runs the agent that answers in them, and the shells.
+/// It can't draw, so it also works without a window.
 Package {
     name: "engine"
     caps: [.Clock, .Fs, .Process, .Stdio]
     test_caps: [.Env]
-    deps: [Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+    deps: [
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+    ]
+    // For the C library, which reads and writes the terminals.
+    ffi: Ffi {}
 }

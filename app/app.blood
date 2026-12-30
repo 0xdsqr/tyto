@@ -3,16 +3,28 @@ namespace tyto
 
 pub struct App {
     pub sidebars: tyto.Sidebars = tyto.Sidebars {}
-    /// The sidebar whose edge the pointer is on.
-    pub edge: Option<tyto.Side> = .None
+    /// The edge that the pointer is on.
+    pub edge: Option<tyto.Edge> = .None
     pub page: tyto.Page = .Chats
+    pub items: tyto.Items = tyto.Items {}
     pub chats: tyto.Chats = tyto.Chats {}
+    pub terminals: tyto.Terminals = tyto.Terminals {}
     pub settings: tyto.Settings = tyto.Settings {}
     pub problem: Option<tyto.SettingsProblem> = .None
     pub recorder: tyto.Recorder = tyto.Recorder {}
+    /// The box in the settings for the font of terminals.
+    pub font_field: ui.TextField = ui.TextField {}
     /// The theme of macOS.
     pub system: tyto.Theme = .Dark
     pub codex_mark: tyto.CodexMark = tyto.CodexMark {}
+}
+
+/// An edge that can be dragged.
+@derive(Copy, Eq, Show)
+pub enum Edge {
+    Sidebar(tyto.Side)
+    /// Between a chat and its terminals.
+    Panel(tyto.PanelSide)
 }
 
 /// What the window shows. The settings take all of it, with their sections in the left sidebar.
@@ -23,17 +35,21 @@ pub enum Page {
 }
 
 @derive(Copy, Eq, Show, ui.Choice)
-pub enum SettingsSection { Appearance, Keyboard }
+pub enum SettingsSection { Appearance, Terminal, Keyboard }
 
 pub enum Msg {
     ToggleSidebar(tyto.Side)
     ResizeSidebar { side: tyto.Side, width: f32 }
-    PointAtEdge(Option<tyto.Side>)
+    PointAtEdge(Option<tyto.Edge>)
     Show(tyto.Page)
+    Item(tyto.ItemMsg)
     Chat(tyto.ChatMsg)
+    Terminal(tyto.TerminalMsg)
     ZoomIn
     ZoomOut
     ChooseTheme(tyto.ThemeChoice)
+    EditFont(ui.FieldChange)
+    ChooseFontSize(tyto.FontSize)
     /// Makes a model a favorite, or no longer.
     Star(str)
     /// Lets the next keys be the ones of this shortcut.
@@ -62,6 +78,21 @@ pub fn App.palette(app: tyto.App) -> tyto.Palette {
 pub fn App.theme(app: tyto.App) -> tyto.Theme { app.settings.theme.theme(app.system) }
 
 pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut cmds: ui.Cmds<tyto.Msg>) {
+    match move msg {
+        .Item(item) => app.update_items(move item, mut cmds)
+        .Chat(chat) => {
+            if chat is .New { app.save_name() }
+            // A chat takes the place of the terminal that is open.
+            if chat is .Hear(.Opened { .. }) { app.terminals.open = 0 }
+            app.chats.update(move chat, mut cmds)
+        }
+        .Terminal(terminal) => if app.page == .Chats || terminal is .Hear { .. } { app.update_terminals(move terminal, mut cmds) }
+        other => app.update_window(move other, mut cmds)
+    }
+}
+
+/// What isn't about an item: the sidebars, the pages and the settings.
+priv fn App.update_window(mut app: tyto.App, move msg: tyto.Msg, mut cmds: ui.Cmds<tyto.Msg>) {
     match msg {
         .ToggleSidebar(side) => {
             // The settings have no right sidebar, and keep the left one for their sections.
@@ -85,11 +116,18 @@ pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut cmds: ui.Cmds<tyto.Msg>
             app.chats.draft.apply(.Focus(false))
             app.chats.open.pointer = tyto.ChatPointer {}
             app.chats.picking = false
+            app.terminals.pointer = .Away
+            app.font_field.set(app.settings.font)
+            if page == .Chats { cmds.focus(app.main_field()) }
         }
-        .Chat(chat) => app.chats.update(chat.clone(), mut cmds)
         .ZoomIn => app.settings.zoom = app.settings.zoom.larger()
         .ZoomOut => app.settings.zoom = app.settings.zoom.smaller()
         .ChooseTheme(theme) => app.settings.theme = theme
+        .EditFont(change) => {
+            let _ = app.font_field.apply_change(change)
+            app.settings.font = app.font_field.value.trim().clone()
+        }
+        .ChooseFontSize(size) => app.settings.font_size = size
         .Star(model) => {
             let favorites = app.settings.favorites
             if favorites.contains(model) { app.settings.favorites.retain({ other => other != model }) } else { app.settings.favorites.push(model.clone()) }
@@ -101,6 +139,7 @@ pub fn update(mut app: tyto.App, move msg: tyto.Msg, mut cmds: ui.Cmds<tyto.Msg>
         .ResetKeys(shortcut) => app.choose_keys(shortcut, shortcut.line().usual)
         .SettingsSaved(problem) => app.problem = problem
         .SystemTheme(theme) => app.system = theme
+        .Item(_) | .Chat(_) | .Terminal(_) => {}
     }
 }
 
@@ -121,14 +160,26 @@ pub fn windows(app: tyto.App, mut shell: ui.app.Shell<ui.app.Main, tyto.Msg>) {
             initial_size: ui.Size.new(1200.0, 780.0)
             min: .Some(ui.Size.new(640.0, 400.0))
             toolbar: .Unified {}
+            // ⌘W is for what is in the window, and ⇧⌘W closes it.
+            tabbed: true
         }
         theme: app.theme().for_window()
     })
     shell.on_change { info => .WindowActive(info.focused) }
+    for descriptor in app.terminals.descriptors { shell.fd(descriptor, .Terminal(.Wake)) }
+    if app.terminals.due is .Some(due) { shell.at("terminals", due, .Terminal(.Wake)) }
 }
 
 /// Gives the open window what its description in `windows` cannot say.
 pub fn sync_window(app: tyto.App, mut window: ui.Window) needs { ui.WindowHost } {
     app.settings.zoom.apply(mut window)
-    let _ = window.set_cursor(if app.edge is .Some(_) { .ResizeEW } else if app.chats.draft.pointed || app.chats.open.pointer.on_text { .Text } else { .Default })
+    let _ = window.set_cursor(match app.edge {
+        .Some(.Panel(.Below)) => .ResizeNS
+        .Some(_) => .ResizeEW
+        .None => match app.terminals.pointer {
+            .OnLink => .Pointer
+            .OnText => .Text
+            .Away => if app.chats.draft.pointed || app.chats.open.pointer.on_text { .Text } else { .Default }
+        }
+    })
 }

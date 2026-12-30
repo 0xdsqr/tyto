@@ -6,18 +6,19 @@ Tyto is one window for terminals and coding agents. It runs the agents you alrea
 
 ## What works today
 
-You can chat with Codex, choose its model and how long it thinks, keep several chats and rename them, settle the ones that are done, and come back to them after you quit. Opening a settled chat takes it back.
+You can chat with Codex, choose its model and how long it thinks, keep several chats and rename them, settle the ones that are done, and come back to them after you quit. Opening a settled chat takes it back. You can also open terminals, on their own or beside a chat. [Terminals](#terminals) says how those work.
 
 ```mermaid
 flowchart LR
   subgraph app[Tyto]
     window["<b>Window</b><br><code>app/</code>"]
     engine["<b>Engine</b><br><code>libs/engine</code>"]
-    window -- "Open, New, Rename, Settle,<br>Choose, Say, Stop" --> engine
-    engine -- "Models, Chats, Opened,<br>Added, More, Finished" --> window
+    window -- "Open, New, Rename, Settle,<br>Choose, Say, Stop, Terminal" --> engine
+    engine -- "Models, Chats, Opened,<br>Added, More, Finished, Terminal" --> window
   end
   engine --- db[("tyto.db")]
   engine -- "JSON lines" --- codex["codex app-server"]
+  engine -- "bytes" --- shells["your shells"]
 ```
 
 A message today, in a new chat:
@@ -47,7 +48,7 @@ sequenceDiagram
 
 The title can come before, during or after the answer.
 
-- **The engine runs inside the app**, on the same loop as the window. Each time round it takes what Codex has written so far, and never waits for more. While Codex answers, the loop looks every 30 ms.
+- **The engine runs inside the app**, on the same loop as the window. Each time round it takes what Codex has written so far, and never waits for more. While Codex answers, the loop looks every 30 ms. What a terminal prints wakes it at once.
 - **One Codex for all chats.** It starts with Tyto, through your login shell, so it is the Codex you have in a terminal.
 - **Codex says which models there are**, and how long each can think. Tyto has no list of its own, and only keeps which ones you gave a star, in the settings. A chat starts with what your Codex settings say, or with what you chose in the chat before it. Tyto keeps your choice for each chat, and sends it with every message.
 - **What the agent does on the way** shows in the chat, one line each: what it thought, and the commands it ran. A line with more to it unfolds. Codex often says only that it thought and not what, and then the line says for how long. Above them stands how long it has been working. Once the answer is there, only that line stays, and a click on it brings the others back.
@@ -177,15 +178,46 @@ sequenceDiagram
 
 ## Terminals
 
+These work today. The emulator is Blood's own, so Tyto has no libghostty and no other terminal in it. Tyto adds the shells, where terminals are in the window, their colours and font, and the links.
+
 ```mermaid
 flowchart LR
-  key[Your keys] --> pane["Terminal in the window<br><code>ui.terminal</code>"]
-  pane -- "bytes you type" --> engine[Engine]
-  engine -- "bytes it prints" --> pane
-  engine --- pty["Your shell<br><code>pty</code>"]
+  keys(["Your keys"]) --> pane
+  subgraph window["Window, <code>app/</code>"]
+    pane["<b>A terminal</b><br><code>ui.terminal</code> draws,<br><code>vt</code> knows what each byte means"]
+  end
+  subgraph engine["Engine, <code>libs/engine</code>"]
+    shell["<b>shell.blood</b><br>on <code>pty</code>"]
+  end
+  pane -- "Type, Resize" --> shell
+  shell -- "Printed" --> pane
+  shell --- zsh["Your shell,<br>such as zsh"]
 ```
 
-The engine owns the shell and keeps the last part of what it printed. The window has the emulator and draws. When a window comes back it gets that last part, and then goes on live. Blood's `ui.terminal` does no reading or writing itself, so it fits this without changes.
+A key, from your finger to the screen:
+
+```mermaid
+sequenceDiagram
+  participant W as Window
+  participant E as Engine
+  participant S as Shell
+  W->>E: Type "l"
+  E->>S: "l"
+  S-->>E: "l", which wakes the loop
+  E-->>W: Printed "l"
+  W->>W: the emulator changes a cell, and the window draws
+```
+
+- **On its own or in a chat.** One on its own has a row in the sidebar, as a chat has, and can be renamed and settled. A settled one goes on running. The ones in a chat are tabs below or beside it.
+- **The shell starts with the first Resize**, when the window knows how large the terminal is. So nothing is ever printed for the wrong size. It is a login shell in your home folder.
+- **A lot of output stays smooth.** macOS hands it over 1 KB at a time, and drawing after each piece would take minutes for a large file. So once a whole piece came, the engine reads on for up to 8 ms, and then the window draws. A key you type arrives alone and never waits for that. The idea is from Blood's own terminal app, `bterm`.
+- **A terminal that nobody sees** still takes in what its shell prints, but nothing is drawn for it.
+- **Keys go where you typed last.** When a terminal ends by itself, the next one gets your keys only if that one had them. So you never type a message into a shell by accident.
+- **Copying.** ⌘C copies what you selected and ⌘V pastes. A program in the terminal can put something on the clipboard, and can't read what is there.
+- **Links** open with ⌘ and a click.
+- **It ends** when its shell does or when you close it. Closing tells the shell and all that runs in it to end, as every Mac terminal does, and ends the shell by force if it takes more than two seconds. What you started with `nohup` goes on. Terminals aren't saved: quitting closes them too. When the engine runs by itself they can go on, and it will keep the last part of what each printed for a window that comes back.
+
+What the packages of Blood that draw a terminal need, Tyto has to allow, and one of them can also show terminals over the network. Tyto doesn't use that part.
 
 ## What is kept
 
@@ -287,8 +319,8 @@ flowchart LR
 ## The steps
 
 1. **Codex.** Chats that are kept, answers and stop work. Projects, edits, questions and [skills](skills.md) come after Claude, one by one, for both.
-2. **Claude**, through your own `claude`. It comes early, so that what the agents share is built for two and not only for Codex.
-3. **A terminal**, in the same window.
+2. **A terminal**, in the same window and beside a chat. This works.
+3. **Claude**, through your own `claude`. It comes early, so that what the agents share is built for two and not only for Codex.
 4. **The engine by itself**, in the background, on a private socket. Now everything goes on when you quit the window.
 5. **Other machines**, over Tailscale.
 6. **The gateway**, and Discord.

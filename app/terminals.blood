@@ -1,0 +1,323 @@
+/// The terminals as the window knows them. The engine owns their shells: what those print goes into a pane of
+/// Blood's `ui.terminal`, which is the emulator, and what the pane has to say goes back as `orders`.
+namespace tyto
+
+pub struct Terminals {
+    /// The newest last.
+    pub all: Vec<engine.Terminal> = []
+    /// One for each terminal that has been on the screen, with what is in it.
+    pub panes: Vec<tyto.Pane> = []
+    /// The one that fills the main area, or 0 while a chat does.
+    pub open: u64 = 0
+    /// The chat that was open before it.
+    pub back: u64 = 0
+    /// The chats that show their terminals, each with the terminal that is in front.
+    pub shown: Vec<(u64, u64)> = []
+    pub panel: tyto.Panel = tyto.Panel {}
+    /// The one that has the keys, or 0.
+    pub focused: u64 = 0
+    /// Whether the pointer is on a terminal, and on a link in it.
+    pub pointer: tyto.TerminalPointer = .Away
+    pub face: tyto.TerminalFace = tyto.TerminalFace {}
+    /// When a pane has to be told the time again, for `tick`.
+    pub due: Option<u64> = .None
+    /// What to wake up for, because a shell printed something.
+    pub descriptors: Vec<i32> = []
+    /// What `main` hands over: orders for the engine, wishes for the clipboard, and links to open.
+    pub orders: Vec<engine.TerminalOrder> = []
+    pub clipboard: Option<tyto.ClipboardWish> = .None
+    /// The one that asked for what is on the clipboard.
+    pub pasting: u64 = 0
+    pub links: Vec<ui.terminal.LinkTarget> = []
+}
+
+pub struct Pane {
+    pub id: u64
+    pub state: ui.terminal.PaneState
+    /// Its size on the screen.
+    pub width: f32
+    pub height: f32
+    /// Wheel movement that was too small for a line so far.
+    pub wheel: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum TerminalPointer { Away, OnText, OnLink }
+
+/// Where the terminals of a chat are, and how much of the main area they take.
+@derive(Copy, Eq, Show)
+pub struct Panel {
+    pub side: tyto.PanelSide = .Below
+    pub height: f32 = 280.0
+    pub width: f32 = 420.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum PanelSide { Below, Beside }
+
+/// Where the panel is drawn.
+@derive(Copy, Eq, Show)
+pub struct PanelPlace {
+    pub side: tyto.PanelSide
+    /// How high or wide it is, and how much of that is there yet while it opens.
+    pub size: f32
+    pub shown: f32
+    /// Where in the window it ends.
+    pub end: f32
+    /// Whether there is room beside the chat.
+    pub can_flip: bool
+}
+
+priv const PANEL_MIN: f32 = 120.0
+/// What the chat keeps.
+priv const CHAT_MIN_H: f32 = 200.0
+priv const CHAT_MIN_W: f32 = 320.0
+
+pub enum TerminalMsg {
+    /// Opens one of its own, or one in the open chat.
+    New
+    NewInChat
+    /// Shows the terminals of the open chat, or puts them out of sight.
+    TogglePanel
+    FlipPanel
+    ResizePanel { side: tyto.PanelSide, size: f32 }
+    /// Brings one in the open chat to the front.
+    Show(u64)
+    Close(u64)
+    /// Closes the one that has the keys, or that fills the main area.
+    CloseThis
+    Input { terminal: u64, input: ui.terminal.PaneInput, now: u64 }
+    /// The wheel moved down by `lines`, or a part of one, while the pointer was at `x` and `y`.
+    Wheel { terminal: u64, lines: f32, x: f32, y: f32, mods: vt.KeyMods, now: u64 }
+    PointAway
+    /// What was on the clipboard, for `Terminals.pasting`.
+    Paste { text: str, now: u64 }
+    Hear { news: engine.TerminalNews, now: u64 }
+    /// A shell printed something, or the time has come for `Terminals.due`. It only wakes `main`.
+    Wake
+}
+
+pub fn Terminals.find(t: tyto.Terminals, id: u64) -> Option<engine.Terminal> { t.all.find({ terminal => terminal.id == id }) }
+
+pub fn Terminals.pane(t: tyto.Terminals, id: u64) -> Option<u64> { t.panes.find_index({ pane => pane.id == id }) }
+
+/// The terminals in a chat, in the order in which they were opened.
+pub fn Terminals.in_chat(t: tyto.Terminals, chat: u64) -> Vec<u64> { [terminal.id for terminal in t.all if terminal.chat == chat] }
+
+/// The terminal in front in a chat, if the chat shows its terminals.
+pub fn Terminals.front(t: tyto.Terminals, chat: u64) -> Option<u64> {
+    let (_, terminal) = t.shown.find({ shown => shown.0 == chat })?
+    .Some(terminal)
+}
+
+/// What a terminal is called: the name you gave it, or else what runs in it.
+pub fn Terminals.title(t: tyto.Terminals, id: u64) -> str {
+    if t.find(id) is .Some(terminal) && terminal.name != "" { return terminal.name.clone() }
+    let title = if t.pane(id) is .Some(at) { tyto.short_title(t.panes[at].state.published_title()) } else { "" }
+    if title == "" { "Terminal" } else { title }
+}
+
+/// The useful part of the title that a program gave its terminal. Shells often say `user@host: folder`, and
+/// some add `> ` and what they run.
+pub fn short_title(title: str) -> str {
+    let rest = title.trim()
+    let host = rest.find(":") ?? 0
+    if rest[..host].contains("@") { rest = rest[host + 1..].trim() }
+    if !rest.starts_with("/") && !rest.starts_with("~") && !rest.starts_with("…") { return rest.clone() }
+    let runs = rest.find("> ") ?? 0
+    if runs > 0 { return rest[runs + 2..].trim().clone() }
+    let folders: Vec<str> = [folder.clone() for folder in rest.split("/") if folder != ""]
+    if folders.is_empty() { return "/" }
+    let last = folders[folders.len() - 1].clone()
+    if last == "~" { "" } else { last }
+}
+
+/// Whether a main area of this width has room for a terminal beside the chat.
+pub fn Panel.has_room(width: f32) -> bool { width >= CHAT_MIN_W + PANEL_MIN }
+
+/// The side it is on in a main area of this width: below the chat when there is no room beside it.
+pub fn Panel.side_in(panel: tyto.Panel, width: f32) -> tyto.PanelSide { if Panel.has_room(width) { panel.side } else { .Below } }
+
+/// How large the panel is in a main area of this size, along the side it is on.
+pub fn Panel.fit(panel: tyto.Panel, width: f32, height: f32) -> f32 {
+    match panel.side_in(width) {
+        .Below => std.num.max(std.num.min(panel.height, height - CHAT_MIN_H), std.num.min(PANEL_MIN, height))
+        .Beside => std.num.min(panel.width, width - CHAT_MIN_W)
+    }
+}
+
+pub fn Panel.resize(mut panel: tyto.Panel, side: tyto.PanelSide, size: f32) {
+    match side {
+        .Below => panel.height = std.num.max(size, PANEL_MIN)
+        .Beside => panel.width = std.num.max(size, PANEL_MIN)
+    }
+}
+
+pub fn App.update_terminals(mut app: tyto.App, move msg: tyto.TerminalMsg, mut cmds: ui.Cmds<tyto.Msg>) {
+    let chat = app.chats.open.id
+    match move msg {
+        .New => app.terminals.orders.push(.New { chat: 0 })
+        .NewInChat => if chat != 0 { app.terminals.orders.push(.New { chat }) }
+        .TogglePanel => {
+            if chat == 0 { return }
+            if app.terminals.front(chat) is .Some(_) {
+                app.terminals.shown.retain({ shown => shown.0 != chat })
+                app.edge = .None
+                cmds.focus(tyto.message_field())
+                return
+            }
+            let inside = app.terminals.in_chat(chat)
+            if inside.is_empty() { app.terminals.orders.push(.New { chat }) } else { app.show_in_chat(chat, inside[inside.len() - 1], mut cmds) }
+        }
+        .FlipPanel => {
+            app.terminals.panel.side = if app.terminals.panel.side == .Below { .Beside } else { .Below }
+            app.edge = .None
+        }
+        .ResizePanel { side, size } => app.terminals.panel.resize(side, size)
+        .Show(terminal) => app.show_in_chat(chat, terminal, mut cmds)
+        .Close(terminal) => app.terminals.orders.push(.Close(terminal))
+        .CloseThis => {
+            let terminal = if app.terminals.open != 0 { app.terminals.open } else { app.terminals.focused }
+            if app.terminals_on_screen().contains(terminal) { app.terminals.orders.push(.Close(terminal)) }
+        }
+        .Input { terminal, input, now } => {
+            // The next one may have the keys already when this one hears that it lost them.
+            if input is .Focus(focus) { app.terminals.focused = if focus { terminal } else if app.terminals.focused == terminal { 0 } else { app.terminals.focused } }
+            app.terminals.input(terminal, input, now)
+        }
+        .Wheel { terminal, lines, x, y, mods, now } => {
+            let at = app.terminals.pane(terminal) ?? return
+            app.terminals.panes[at].wheel -= lines
+            let up = std.f32.trunc(app.terminals.panes[at].wheel)
+            if up == 0.0 { return }
+            app.terminals.panes[at].wheel -= up
+            let (col, row) = app.terminals.panes[at].state.metrics.hit_cell(x, y, app.terminals.panes[at].state.snap.size)
+            app.terminals.input(terminal, .Scroll { delta_lines: up.to_i64(), mods, col, row, x_pt: x, y_pt: y }, now)
+        }
+        .PointAway => app.terminals.pointer = .Away
+        .Paste { text, now } => app.terminals.input(app.terminals.pasting, .Paste(text), now)
+        .Hear { news, now } => match move news {
+            .All(all) => app.keep_terminals(move all, mut cmds)
+            .Opened(terminal) => {
+                let .Some(opened) = app.terminals.find(terminal) else { return }
+                if opened.chat == 0 { app.open_terminal(terminal, mut cmds) } else { app.show_in_chat(opened.chat, terminal, mut cmds) }
+            }
+            .Printed { terminal, bytes } => app.terminals.print(terminal, bytes, now)
+        }
+        .Wake => {}
+    }
+}
+
+/// Lets a terminal fill the main area, in place of what was there.
+pub fn App.open_terminal(mut app: tyto.App, terminal: u64, mut cmds: ui.Cmds<tyto.Msg>) {
+    if app.terminals.find(terminal) is .Some(found) && found.settled != 0 { app.terminals.orders.push(.Unsettle(terminal)) }
+    if app.chats.open.id != 0 { app.terminals.back = app.chats.open.id }
+    app.chats.close()
+    app.terminals.open = terminal
+    app.edge = .None
+    cmds.focus(tyto.page_screen(terminal))
+}
+
+/// Goes back to the chat that was open before the terminal, or to another one.
+pub fn App.leave_terminal(mut app: tyto.App) {
+    app.terminals.open = 0
+    app.terminals.pointer = .Away
+    let back = app.terminals.back
+    app.chats.orders.push(if app.chats.find(back) is .Some(_) && !app.chats.is_settled(back) { .Open(back) } else { .OpenLast })
+}
+
+priv fn App.show_in_chat(mut app: tyto.App, chat: u64, terminal: u64, mut cmds: ui.Cmds<tyto.Msg>) {
+    app.terminals.bring_to_front(chat, terminal)
+    if chat == app.chats.open.id { cmds.focus(tyto.panel_screen(terminal)) }
+}
+
+priv fn Terminals.bring_to_front(mut t: tyto.Terminals, chat: u64, terminal: u64) {
+    t.shown.retain({ shown => shown.0 != chat })
+    t.shown.push((chat, terminal))
+}
+
+/// Takes the new list of terminals, and leaves those that are gone. The keys only move on from one that had them,
+/// so that nobody types into a shell by accident.
+priv fn App.keep_terminals(mut app: tyto.App, move all: Vec<engine.Terminal>, mut cmds: ui.Cmds<tyto.Msg>) {
+    let there = [terminal.id for terminal in all]
+    app.terminals.panes.retain({ pane => there.contains(pane.id) })
+    let lost_keys = app.terminals.focused != 0 && !there.contains(app.terminals.focused)
+    if lost_keys { app.terminals.focused = 0 }
+    if app.items.renaming is .Some(.Terminal(id)) && !there.contains(id) { app.items.renaming = .None }
+    let gone = app.terminals.open != 0 && !there.contains(app.terminals.open)
+    app.terminals.all = all
+    if gone { app.leave_terminal() }
+    for (chat, terminal) in app.terminals.shown.clone() {
+        if app.terminals.find(terminal) is .Some(_) { continue }
+        app.terminals.pointer = .Away
+        let left = app.terminals.in_chat(chat)
+        if left.is_empty() { app.terminals.shown.retain({ shown => shown.0 != chat }) } else { app.terminals.bring_to_front(chat, left[left.len() - 1]) }
+        if lost_keys && chat == app.chats.open.id { cmds.focus(app.next_field(chat)) }
+    }
+}
+
+/// What gets the keys in a chat when a terminal in it is gone: the one that is in front now, or the box.
+priv fn App.next_field(app: tyto.App, chat: u64) -> ui.Id { if app.terminals.front(chat) is .Some(front) { tyto.panel_screen(front) } else { tyto.message_field() } }
+
+/// Gives a terminal what its shell printed. The pane draws it once it is on the screen.
+pub fn Terminals.print(mut t: tyto.Terminals, terminal: u64, bytes: [u8], now: u64) {
+    let at = t.pane(terminal) ?? return
+    let actions: Vec<ui.terminal.PaneAction> = []
+    t.panes[at].state.feed_deferred(bytes, now, mut actions)
+    t.act(terminal, move actions)
+}
+
+/// Gives a terminal its size on the screen. The first time makes its pane, and lets the shell start.
+pub fn Terminals.fit(mut t: tyto.Terminals, terminal: u64, width: f32, height: f32, theme: tyto.Theme, now: u64) {
+    if t.pane(terminal) is .Some(at) {
+        if t.panes[at].width == width && t.panes[at].height == height { return }
+        t.panes[at].width = width
+        t.panes[at].height = height
+    } else {
+        let size = t.face.metrics.grid_for(width, height)
+        let pane = tyto.Pane { id: terminal, state: ui.terminal.PaneState.new(size.rows, size.cols, theme.terminal_kind()), width, height }
+        pane.state.set_custom_theme(theme.for_terminal(), theme.terminal_kind())
+        t.face.wear(mut pane.state)
+        t.panes.push(move pane)
+        t.orders.push(.Resize { terminal, grid: grid(size) })
+        // The keys may be there already.
+        t.input(terminal, .Focus(t.focused == terminal), now)
+    }
+    t.input(terminal, .Resize { width_pt: width, height_pt: height }, now)
+}
+
+/// Tells a terminal the time: its cursor blinks, and it settles into a new size.
+pub fn Terminals.tick(mut t: tyto.Terminals, terminal: u64, now: u64) {
+    let at = t.pane(terminal) ?? return
+    let actions: Vec<ui.terminal.PaneAction> = []
+    t.panes[at].state.tick(now, mut actions)
+    t.act(terminal, move actions)
+}
+
+pub fn Terminals.input(mut t: tyto.Terminals, terminal: u64, input: ui.terminal.PaneInput, now: u64) {
+    let at = t.pane(terminal) ?? return
+    let actions: Vec<ui.terminal.PaneAction> = []
+    t.panes[at].state.handle_input(input, now, mut actions)
+    if input is .PointerMove { .. } { t.pointer = if t.panes[at].state.hover is .Some(_) { .OnLink } else { .OnText } }
+    t.act(terminal, move actions)
+}
+
+/// Does what a pane asks for.
+priv fn Terminals.act(mut t: tyto.Terminals, terminal: u64, move actions: Vec<ui.terminal.PaneAction>) {
+    for action in move actions {
+        match move action {
+            .SendBytes(bytes) => t.orders.push(.Type { terminal, bytes: bytes.into_vec() })
+            .ResizePty { size, .. } => t.orders.push(.Resize { terminal, grid: grid(size) })
+            .CopyText(text) => t.clipboard = .Some(.Write(text))
+            .RequestPaste => {
+                t.clipboard = .Some(.Read)
+                t.pasting = terminal
+            }
+            .OpenLink(target) => t.links.push(target)
+            // The title is read from the pane when it is drawn. The rest has no place in the window yet.
+            .TitleChanged(_) | .CwdChanged(_) | .Bell | .OscExt(_) | .TmuxControl(_) => {}
+        }
+    }
+}
+
+priv fn grid(size: vt.GridSize) -> engine.Grid { engine.Grid { rows: size.rows.to_u16(), cols: size.cols.to_u16() } }

@@ -27,7 +27,7 @@ priv fn settle(mut w: Window, mut reader: Reader) {
     }
 }
 
-priv fn row(chat: u64) -> ui.Id { ui.key("window").child("panes").child("left").child("chats").index(chat) }
+priv fn row(chat: u64) -> ui.Id { ui.key("window").child("panes").child("left").child("items").child("chat ${chat}") }
 
 priv fn card() -> ui.Id { ui.key("window").child("panes").child("main").child("chat").child("write").child("composer").child("card") }
 
@@ -45,13 +45,13 @@ test "a click opens a chat, and a double click renames it" {
     let window = window(.Quiet)
     window.click(row(1))
     assert window.app.chats.orders == [.Open(1)]
-    assert window.app.chats.renaming == .None
+    assert window.app.items.renaming == .None
     window.click(row(1))
-    assert window.app.chats.renaming == .Some(1)
-    assert window.app.chats.name.value == "Owls"
+    assert window.app.items.renaming == .Some(.Chat(1))
+    assert window.app.items.name.value == "Owls"
     window.input(.Commit { text: "Snowy" })
     window.input(.Key { key: .Enter, mods: ui.Mods {} })
-    assert window.app.chats.renaming == .None
+    assert window.app.items.renaming == .None
     assert window.app.chats.orders[window.app.chats.orders.len() - 1] == .Rename { chat: 1, name: "Snowy" }
 }
 
@@ -113,10 +113,10 @@ test "clicking elsewhere keeps the new name, and clicking in it goes on" {
     let window = window(.Quiet)
     window.click(row(1))
     window.click(row(1))
-    window.click(name_field(1))
-    assert window.app.chats.renaming == .Some(1)
+    window.click(name_field(.Chat(1)))
+    assert window.app.items.renaming == .Some(.Chat(1))
     window.click_at(700.0, 200.0)
-    assert window.app.chats.renaming == .None
+    assert window.app.items.renaming == .None
     assert window.app.chats.orders[window.app.chats.orders.len() - 1] == .Rename { chat: 1, name: "Owls" }
 }
 
@@ -134,8 +134,8 @@ test "the check settles a chat, which goes to the shelf" {
     window.redraw()
     assert window.scene.rect_of(row(1)) is .None
     window.click(in_left("settled"))
-    assert window.app.chats.shelf_open
-    assert window.scene.rect_of(in_left("shelf").index(1)) is .Some(_)
+    assert window.app.items.shelf_open
+    assert window.scene.rect_of(in_left("shelf").child("chat 1")) is .Some(_)
 }
 
 test "a settled chat comes back when it is opened" {
@@ -143,7 +143,7 @@ test "a settled chat comes back when it is opened" {
     window.app.chats.all[0].settled = 5
     window.redraw()
     window.click(in_left("settled"))
-    window.click(in_left("shelf").index(1))
+    window.click(in_left("shelf").child("chat 1"))
     assert window.app.chats.orders == [.Open(1)]
 }
 

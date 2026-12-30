@@ -9,25 +9,25 @@ pub struct Disk {
     /// The settings that were last tried to save, so that a failure isn't tried over and over.
     priv tried: tyto.Settings
     priv problem: Option<tyto.SettingsProblem>
-    priv sidebars: tyto.Sidebars
+    priv places: tyto.Places
 }
 
 pub fn Disk.open() -> tyto.Disk needs { std.sys.Env, std.sys.Fs } {
     let (settings_path, state_path) = (tyto.settings_path(), tyto.state_path())
     let (settings, problem) = tyto.load_settings(settings_path)
-    let sidebars = tyto.load_sidebars(state_path)
-    tyto.Disk { settings_path, state_path, saved: settings.clone(), tried: settings, problem, sidebars }
+    let places = tyto.load_places(state_path)
+    tyto.Disk { settings_path, state_path, saved: settings.clone(), tried: settings, problem, places }
 }
 
 /// The app as it was when it quit.
 pub fn Disk.app(disk: tyto.Disk, system: tyto.Theme) -> tyto.App {
-    tyto.App { settings: disk.saved.clone(), problem: disk.problem, sidebars: disk.sidebars, system }
+    tyto.App { settings: disk.saved.clone(), problem: disk.problem, sidebars: disk.places.sidebars, terminals: tyto.Terminals { panel: disk.places.panel }, system }
 }
 
-/// Saves what changed, and says how that went for the settings. A sidebar is saved when the pointer
-/// leaves its edge, not at every step of a drag.
+/// Saves what changed, and says how that went for the settings. How the window is divided
+/// is saved when the pointer leaves an edge, not at every step of a drag.
 pub fn Disk.save(mut disk: tyto.Disk, app: tyto.App) -> Option<tyto.Msg> needs { std.sys.Fs, std.sys.Stdio } {
-    if app.edge is .None { disk.save_sidebars(app.sidebars) }
+    if app.edge is .None { disk.save_places(places_in(app)) }
     if app.settings == disk.tried { return .None }
     disk.tried = app.settings.clone()
     try {
@@ -42,16 +42,18 @@ pub fn Disk.save(mut disk: tyto.Disk, app: tyto.App) -> Option<tyto.Msg> needs {
 /// Saves what is left when the app quits.
 pub fn Disk.close(mut disk: tyto.Disk, app: tyto.App) needs { std.sys.Fs, std.sys.Stdio } {
     let _ = disk.save(app)
-    disk.save_sidebars(app.sidebars)
+    disk.save_places(places_in(app))
 }
 
-priv fn Disk.save_sidebars(mut disk: tyto.Disk, sidebars: tyto.Sidebars) needs { std.sys.Fs, std.sys.Stdio } {
-    if sidebars == disk.sidebars { return }
-    disk.sidebars = sidebars
+priv fn places_in(app: tyto.App) -> tyto.Places { tyto.Places { sidebars: app.sidebars, panel: app.terminals.panel } }
+
+priv fn Disk.save_places(mut disk: tyto.Disk, places: tyto.Places) needs { std.sys.Fs, std.sys.Stdio } {
+    if places == disk.places { return }
+    disk.places = places
     try {
-        tyto.save_sidebars(disk.state_path, sidebars)?
+        tyto.save_places(disk.state_path, places)?
     } catch {
-        // Not worth a message in the window: next time the sidebars are only as they were before.
+        // Not worth a message in the window: next time it is only as it was before.
         std.NotFound { .. } | std.sys.IoError { .. } => std.sys.Stdio.eprintln("Can't write ${disk.state_path}")
     }
 }

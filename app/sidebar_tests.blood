@@ -3,7 +3,7 @@ namespace tyto
 test "a sidebar keeps its width between the limits" {
     let sidebar = tyto.Sidebar { state: .Open }
     sidebar.resize(20.0)
-    assert sidebar.width == 180.0
+    assert sidebar.width == 196.0
     sidebar.resize(2000.0)
     assert sidebar.width == 480.0
 }

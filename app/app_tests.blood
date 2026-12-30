@@ -22,7 +22,7 @@ test "the sidebars stay as they are while the settings are open" {
 }
 
 test "opening the settings lets go of an edge the pointer was on" {
-    let app = tyto.App { edge: .Some(.Right) }
+    let app = tyto.App { edge: .Some(.Sidebar(.Right)) }
     let cmds = ui.Cmds.new<tyto.Msg>()
     tyto.update(mut app, .Show(.Settings(.Appearance)), mut cmds)
     assert app.edge == .None

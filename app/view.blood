@@ -32,7 +32,7 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
                 sidebar("left", left_w, titlebar_h, look, mut v) { mut v =>
                     match app.page {
                         .Chats => {
-                            tyto.chat_list(mut v, app.chats, left_w - 2.0 * SIDEBAR_PAD, look)
+                            tyto.item_list(mut v, app, left_w - 2.0 * SIDEBAR_PAD, look)
                             v.row("bottom", ui.Box { pad: ui.Insets.xy(BUTTON_IN, 0.0) }) { mut v => tyto.icon_button(mut v, "settings", "Settings", "gearshape", .OverLeft, look, .Show(.Settings(.Appearance))) }
                         }
                         .Settings(section) => tyto.settings_sections(mut v, section, look)
@@ -40,12 +40,11 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
                 }
                 tyto.line_v(mut v, "left line", look)
             }
-            v.col("main", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: titlebar_h, right: 0.0, bottom: 0.0 } }) { mut v =>
-                match app.page {
-                    .Chats => tyto.chat_page(mut v, app.chats, app.settings.favorites, main_w, look)
-                    .Settings(section) => tyto.settings_page(mut v, section, app, look)
-                }
-            }
+            let main = ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: titlebar_h, right: 0.0, bottom: 0.0 } }
+            let main_h = v.height() - titlebar_h
+            let main_x: f32 = if left_w > 0.0 { left_w + 1.0 } else { 0.0 }
+            if app.page == .Chats && app.terminals.panel.side_in(main_w) == .Beside { v.row("main", main) { mut v => main_area(mut v, app, main_w, main_h, main_x + main_w, look) } }
+            else { v.col("main", main) { mut v => main_area(mut v, app, main_w, main_h, main_x + main_w, look) } }
             if right_w > 0.0 {
                 tyto.line_v(mut v, "right line", look)
                 sidebar("right", right_w, titlebar_h, look, mut v) { _v => }
@@ -56,8 +55,25 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
             v.space()
             if right_w > 0.0 { edge(.Right, right_w, app.edge, mut v) }
         }
-        titlebar(titlebar_h, WINDOW_BUTTONS_W / app.settings.zoom.factor(), left_w, app.page, look, mut v)
+        titlebar(titlebar_h, WINDOW_BUTTONS_W / app.settings.zoom.factor(), left_w, app, look, mut v)
     }
+}
+
+/// What stands between the sidebars: the settings, a terminal, or a chat with its terminals. `right` is where it
+/// ends in the window.
+priv fn main_area(mut v: ui.View<tyto.Msg>, app: tyto.App, width: f32, height: f32, right: f32, look: tyto.Palette) {
+    if app.page is .Settings(section) { return tyto.settings_page(mut v, section, app, look) }
+    if app.terminals.open != 0 { return tyto.terminal_screen(mut v, app.terminals, app.terminals.open) }
+    let chat = app.chats.open.id
+    let front = app.terminals.front(chat)
+    // It opens smoothly, and is there at once when another chat is opened.
+    let shown = v.spring("panel ${chat}", if front is .Some(_) { 1.0 } else { 0.0 }, motion.SETTLE)
+    let side = app.terminals.panel.side_in(width)
+    let size = app.terminals.panel.fit(width, height)
+    let taken: f32 = if front is .Some(_) { std.f32.round(size * shown) } else { 0.0 }
+    let (chat_w, chat_h) = if side == .Below { (width, height - taken) } else { (width - taken, height) }
+    tyto.chat_page(mut v, app.chats, app.settings.favorites, chat_w, chat_h, look)
+    if front is .Some(front) { tyto.terminal_panel(mut v, app, front, tyto.PanelPlace { side, size, shown: taken, end: if side == .Below { v.height() } else { right }, can_flip: tyto.Panel.has_room(width) }, look) }
 }
 
 /// The width of a sidebar on its way open or closed. A drag changes it at once.
@@ -82,7 +98,7 @@ priv fn sidebar(key: str, width: f32, titlebar_h: f32, look: tyto.Palette, mut v
 }
 
 /// The part of a sidebar's edge that can be dragged, laid over the line.
-priv fn edge(side: tyto.Side, width: f32, pointed: Option<tyto.Side>, mut v: ui.View<tyto.Msg>) {
+priv fn edge(side: tyto.Side, width: f32, pointed: Option<tyto.Edge>, mut v: ui.View<tyto.Msg>) {
     let window_w = v.width()
     let gap = ui.Sizing.fixed(std.num.max(width - EDGE_W / 2.0, 0.0))
     if side == .Left { v.spacer("left gap", gap, .Fill) }
@@ -103,7 +119,7 @@ priv fn edge(side: tyto.Side, width: f32, pointed: Option<tyto.Side>, mut v: ui.
     }
     v.on_input_masked(ui.InputMask.of(.Move).with(.Leave)) { move event =>
         match event.kind {
-            .Move if pointed != .Some(side) => .Send(.PointAtEdge(.Some(side)))
+            .Move if pointed != .Some(.Sidebar(side)) => .Send(.PointAtEdge(.Some(.Sidebar(side))))
             .Leave => .Send(.PointAtEdge(.None))
             _ => .Pass
         }
@@ -111,21 +127,24 @@ priv fn edge(side: tyto.Side, width: f32, pointed: Option<tyto.Side>, mut v: ui.
     if side == .Right { v.spacer("right gap", gap, .Fill) }
 }
 
-priv fn titlebar(height: f32, window_buttons_w: f32, left_w: f32, page: tyto.Page, look: tyto.Palette, mut v: ui.View<tyto.Msg>) {
+priv fn titlebar(height: f32, window_buttons_w: f32, left_w: f32, app: tyto.App, look: tyto.Palette, mut v: ui.View<tyto.Msg>) {
     let bar = ui.Box {
         h: .Fixed(height)
         align: .Center
         pad: ui.Insets { left: window_buttons_w, top: 0.0, right: SIDEBAR_PAD + BUTTON_IN, bottom: 0.0 }
     }
     v.row("titlebar", bar) { mut v =>
-        if page is .Settings(_) { return }
-        // The plus stands at the end of the sidebar, and beside the other when that is closed.
-        v.row("chats", ui.Box { w: .Fixed(std.num.max(left_w - window_buttons_w - SIDEBAR_PAD - BUTTON_IN, 60.0)) }) { mut v =>
+        if app.page is .Settings(_) { return }
+        // What makes a new item stands at the end of the sidebar, and beside the other button when that is closed.
+        v.row("chats", ui.Box { w: .Fixed(std.num.max(left_w - window_buttons_w - SIDEBAR_PAD - BUTTON_IN, 92.0)) }) { mut v =>
             tyto.icon_button(mut v, "left", "Toggle left sidebar", "sidebar.left", .UnderLeft, look, .ToggleSidebar(.Left))
             v.space()
+            tyto.icon_button(mut v, "terminal", "New terminal", "terminal", .UnderRight, look, .Terminal(.New))
             tyto.icon_button(mut v, "new", "New chat", "plus", .UnderRight, look, .Chat(.New))
         }
         v.space()
+        if app.terminals.open != 0 { tyto.icon_button(mut v, "close", "Close terminal", "xmark", .UnderRight, look, .Terminal(.CloseThis)) }
+        else if app.chats.open.id != 0 { tyto.icon_button(mut v, "terminals", "Toggle terminals", "square.bottomhalf.filled", .UnderRight, look, .Terminal(.TogglePanel)) }
         tyto.icon_button(mut v, "right", "Toggle right sidebar", "sidebar.right", .UnderRight, look, .ToggleSidebar(.Right))
     }
 }

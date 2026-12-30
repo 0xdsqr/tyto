@@ -8,6 +8,7 @@ pub fn settings_sections(mut v: ui.View<tyto.Msg>, open: tyto.SettingsSection, l
         if ui.Choice.from_index<tyto.SettingsSection>(i) is .Some(section) {
             let symbol = match section {
                 .Appearance => "circle.lefthalf.filled"
+                .Terminal => "terminal"
                 .Keyboard => "keyboard"
             }
             let name = ui.Choice.label<tyto.SettingsSection>(i)
@@ -24,6 +25,7 @@ pub fn settings_page(mut v: ui.View<tyto.Msg>, section: tyto.SettingsSection, ap
                 v.describe_heading()
                 match section {
                     .Appearance => appearance(mut v, app.settings, look)
+                    .Terminal => terminal(mut v, app, look)
                     .Keyboard => tyto.keyboard_page(mut v, app.settings.shortcuts, app.recorder, look)
                 }
                 if app.problem is .Some(problem) {
@@ -59,6 +61,26 @@ priv fn appearance(mut v: ui.View<tyto.Msg>, settings: tyto.Settings, look: tyto
         let percent = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(look.text) })
         v.text_box("percent", "${settings.zoom.percent}%", .Fixed(48.0), .Hug, percent)
         tyto.icon_button(mut v, "larger", "Larger", "plus", .UnderLeft, look, .ZoomIn)
+    }
+}
+
+priv fn terminal(mut v: ui.View<tyto.Msg>, app: tyto.App, look: tyto.Palette) {
+    v.col("font", ui.Box { gap: 14.0 }) { mut v =>
+        about(mut v, "Font", "The name of a font that this Mac has, such as Menlo. Without one, terminals use SF Mono.", look)
+        let frame = v.style(ui.Style { radius: 8.0, bg: .Some(look.raised), border_w: 1.0, border: .Some(look.line), pad: ui.Insets.xy(12.0, 0.0) })
+        v.row("box", ui.Box { style: frame, h: .Fixed(34.0), align: .Center }) { mut v =>
+            let words = tyto.field_words(mut v, 13.0, ui.FACE_REGULAR, if app.font_field.value.is_empty() { look.quiet } else { look.text })
+            v.text_field("name", "SF Mono", app.font_field, ui.FieldSpec { h: .Fill, style: words }, |move change| .EditFont(move change))
+        }
+        if !app.terminals.face.is_there { tyto.words(mut v, "missing", "This Mac doesn't have ${app.settings.font}, so terminals use SF Mono.", 13.0, ui.FACE_REGULAR, look.accent) }
+    }
+    tyto.line_h(mut v, "line", look)
+    v.row("size", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+        let size = app.settings.font_size
+        about(mut v, "Size", "How large the letters in terminals are.", look)
+        tyto.icon_button(mut v, "smaller", "Smaller", "minus", .UnderLeft, look, .ChooseFontSize(size.smaller()))
+        v.text_box("points", "${size.points}", .Fixed(48.0), .Hug, v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(look.text) }))
+        tyto.icon_button(mut v, "larger", "Larger", "plus", .UnderLeft, look, .ChooseFontSize(size.larger()))
     }
 }
 

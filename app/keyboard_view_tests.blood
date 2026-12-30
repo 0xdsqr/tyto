@@ -97,11 +97,11 @@ test "changed keys can go back to the usual ones unless those are in use" {
     let window = open_keyboard()
     assert window.scene.rect_of(in_line(.LeftSidebar, "reset")) is .None
     window.click(in_line(.LeftSidebar, "keys"))
-    window.press('j', CMD)
+    window.press('k', CMD)
     window.click(in_line(.RightSidebar, "keys"))
     window.press('b', CMD)
     window.click(in_line(.LeftSidebar, "reset"))
-    assert window.keys(.LeftSidebar) == "cmd+j"
+    assert window.keys(.LeftSidebar) == "cmd+k"
     assert window.app.recorder.refused is .Some((.LeftSidebar, .UsedBy { shortcut: .RightSidebar, .. }))
     window.click(in_line(.RightSidebar, "reset"))
     window.click(in_line(.LeftSidebar, "reset"))

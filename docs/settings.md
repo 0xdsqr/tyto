@@ -7,12 +7,19 @@ Open the settings with the gear at the bottom of the left sidebar. Tyto keeps th
 theme = "system" # "system", "light" or "dark"
 zoom = 100       # percent, from 75 to 200
 
+[terminal]
+font = "" # such as "Menlo", or "" for SF Mono
+font_size = 13 # points, from 8 to 32
+
 [models]
 favorites = [] # such as ["gpt-6.3-astra"]
 
 [keyboard]
 left_sidebar = "cmd+b"
 right_sidebar = "cmd+opt+b"
+new_terminal = "cmd+t"
+chat_terminals = "cmd+j"
+close_terminal = "cmd+w"
 zoom_in = "cmd+plus"
 zoom_out = "cmd+minus"
 ```
@@ -25,6 +32,10 @@ Point at a model in the panel that chooses one, and click its star. Favorites st
 
 In the panel you can type to find a model, go up and down with the arrow keys, and choose with Return. Left and right change how long it thinks. These keys work only while the panel is open, and can't be changed.
 
+## The font of terminals
+
+Write the name of a font that your Mac has, as Font Book shows it. If it isn't there, the settings page says so and terminals use SF Mono. Prompts with special symbols need a font that has them, such as `JetBrainsMono Nerd Font`. The size grows with the zoom of the window too.
+
 ## Shortcuts
 
 Click the keys of a shortcut on the Keyboard page and press others. Esc cancels, and ⌫ turns the shortcut off. A changed shortcut has an arrow that brings its usual keys back.
@@ -35,6 +46,9 @@ In the file, keys are `cmd`, then `opt` or `shift` if you want them, then one ke
 - Name the key as it is without Shift: `cmd+shift+4`, not `cmd+$`. Plus and equals count as one key, with and without Shift.
 - A shortcut needs `cmd`, and can't have `ctrl`, which is for the terminal.
 - Keys that every Mac app or macOS itself uses can't be chosen, such as `cmd+c`, `cmd+q`, `cmd+space` and `cmd+shift+4`.
+- `cmd+shift+w` closes the window, so it can't be chosen. `cmd+w` closes a terminal.
+- `cmd+f` is for finding, so it can't be chosen.
+- In a terminal, `cmd+c`, `cmd+v` and `cmd+f` copy, paste and find. All other keys without `cmd` go to what runs in it.
 - Two shortcuts can't have the same keys. If you give one the usual keys of another, that other one is off until you choose keys for it.
 
 ## With Nix
@@ -58,6 +72,10 @@ Add Tyto to the inputs of your flake, and its module to Home Manager:
       theme = "dark";
       zoom = 110;
     };
+    settings.terminal = {
+      font = "JetBrainsMono Nerd Font";
+      font_size = 15;
+    };
     settings.keyboard.right_sidebar = "cmd+shift+b";
     settings.models.favorites = [ "gpt-6.3-astra" ];
   };
@@ -68,4 +86,4 @@ Add Tyto to the inputs of your flake, and its module to Home Manager:
 
 ## What Tyto remembers
 
-The width of the sidebars, and which are open, are not settings. Tyto keeps them in `~/.local/state/tyto/window.toml`, or in `$XDG_STATE_HOME/tyto/window.toml`. Nix doesn't touch that file, and you can delete it to start over.
+The size of the sidebars and of the terminals beside a chat, and which are open, are not settings. Tyto keeps them in `~/.local/state/tyto/window.toml`, or in `$XDG_STATE_HOME/tyto/window.toml`. Nix doesn't touch that file, and you can delete it to start over.

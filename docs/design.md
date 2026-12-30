@@ -7,15 +7,16 @@ Tyto should be comfortable to look at all day: warm, quiet, and out of the way o
 ```mermaid
 block-beta
   columns 5
-  bar["Titlebar: sidebars, new chat"]:5
-  left["Left sidebar<br>chats, settled,<br>settings"] main["Main area<br>the chat, and the box to write in"]:3 right["Right sidebar<br>empty for now"]
+  bar["Titlebar: sidebars, new terminal, new chat, terminals of a chat"]:5
+  left["Left sidebar<br>chats and terminals,<br>settled, settings"] main["Main area<br>a chat with its terminals,<br>or a terminal"]:3 right["Right sidebar<br>empty for now"]
 ```
 
 - **The main area keeps its room.** It never gets narrower than 320 points. The sidebars give way first, the right one before the left.
 - **Text has a measure.** A chat is at most 720 points wide, in the middle, however large the window is.
 - **An empty chat** has its box in the upper part of the window. It moves to the bottom with the first message.
-- **A sidebar** is 180 to 480 points wide. Its edge can be dragged, and Tyto remembers it.
+- **A sidebar** is 196 to 480 points wide. Its edge can be dragged, and Tyto remembers it.
 - **Settings take the whole window**, with their sections where the chats were.
+- **Terminals of a chat** are below it or beside it, on the same ground with one line between. That line can be dragged, and Tyto remembers where it was.
 
 ## Colours
 
@@ -69,6 +70,13 @@ flowchart TB
 - **The time and the copy button show under what you point at**, a message of yours or a whole answer. Their room is always there, so nothing jumps.
 - **What belongs together stands close:** 4 points between steps, 10 between passages, 20 before your next message.
 - **Text can be selected** wherever there is something to read, across messages too.
+
+## A terminal
+
+- **It has no frame.** Its ground is that of the main area, so it is a page and not a box in one.
+- **The sixteen colours are warm** and made for each ground, in `Theme.for_terminal`. Text that a program colours stays readable in dark and in light.
+- **The cursor has the colour of the text**, full where you type and hollow elsewhere.
+- **A tab is named by what runs in it**, and one in the sidebar too, until you name it. The cross to close a tab takes the place of its symbol when you point at it, so tabs don't change their width.
 
 ## How a chat in the sidebar changes
 

@@ -7,13 +7,8 @@ pub struct Chats {
     pub all: Vec<engine.Chat> = []
     pub open: tyto.OpenChat = tyto.OpenChat {}
     pub draft: tyto.Editor = tyto.Editor {}
-    /// The chat whose name is being changed, and the new name.
-    pub renaming: Option<u64> = .None
-    pub name: ui.TextField = ui.TextField {}
     /// Chats that were answered while another was open.
     pub unseen: Vec<u64> = []
-    /// Whether the settled chats show.
-    pub shelf_open: bool = false
     /// What can answer, and what does in a chat that didn't choose.
     pub models: Vec<engine.Model> = []
     pub usual: engine.Choice = engine.Choice {}
@@ -76,15 +71,6 @@ pub struct ShownMessage {
 
 pub enum ChatMsg {
     New
-    Open(u64)
-    Rename(u64)
-    EditName(ui.FieldChange)
-    SaveName
-    /// Like `SaveName`, when something else was clicked, which has the focus now.
-    LeaveName
-    CancelName
-    Settle(u64)
-    ToggleShelf
     EditDraft(tyto.EditorChange)
     Paste(str)
     Pick(bool)
@@ -119,37 +105,7 @@ pub fn Chats.find(chats: tyto.Chats, id: u64) -> Option<engine.Chat> { chats.all
 
 pub fn Chats.update(mut chats: tyto.Chats, move msg: tyto.ChatMsg, mut cmds: ui.Cmds<tyto.Msg>) {
     match move msg {
-        .New => {
-            chats.save_name()
-            chats.orders.push(.New)
-        }
-        .Open(id) => {
-            chats.save_name()
-            if chats.open.id != id || chats.is_settled(id) { chats.orders.push(.Open(id)) }
-        }
-        .Rename(id) => {
-            let .Some(chat) = chats.find(id) else { return }
-            chats.renaming = .Some(id)
-            chats.name.set(chat.name)
-            chats.name.select_all()
-            cmds.focus(tyto.name_field(id))
-        }
-        .EditName(change) => { let _ = chats.name.apply_change(change) }
-        .SaveName => {
-            chats.save_name()
-            cmds.focus(tyto.message_field())
-        }
-        .LeaveName => chats.save_name()
-        .CancelName => {
-            chats.renaming = .None
-            cmds.focus(tyto.message_field())
-        }
-        .Settle(id) => {
-            chats.save_name()
-            chats.orders.push(.Settle(id))
-            if chats.open.id == id { chats.orders.push(.OpenLast) }
-        }
-        .ToggleShelf => chats.shelf_open = !chats.shelf_open
+        .New => chats.orders.push(.New)
         .EditDraft(change) => {
             chats.draft.apply(change)
             match change {
@@ -242,30 +198,14 @@ priv fn Chats.choose(mut chats: tyto.Chats, model: str, level: str) {
     chats.orders.push(.Choose { chat: chats.open.id, choice: engine.Choice { model: model.clone(), level: level.clone() } })
 }
 
-/// The chats that aren't settled, the newest first. A new one isn't among them until its first message,
-/// which names it.
-pub fn Chats.active(chats: tyto.Chats) -> Vec<engine.Chat> {
-    let active = [chat.clone() for chat in chats.all if chat.settled == 0 && chat.name != ""]
-    active.reverse()
-    active
-}
-
-/// The settled chats, the last one first.
-pub fn Chats.settled(chats: tyto.Chats) -> Vec<engine.Chat> {
-    let settled = [chat.clone() for chat in chats.all if chat.settled != 0]
-    settled.sort_by_key({ chat => chat.settled })
-    settled.reverse()
-    settled
+/// Shows no chat. The draft stays for the next one.
+pub fn Chats.close(mut chats: tyto.Chats) {
+    chats.open = tyto.OpenChat {}
+    chats.picking = false
 }
 
 pub fn Chats.is_settled(chats: tyto.Chats, id: u64) -> bool {
     if chats.find(id) is .Some(chat) { chat.settled != 0 } else { false }
-}
-
-/// Keeps the name that is being typed, if there is one.
-priv fn Chats.save_name(mut chats: tyto.Chats) {
-    if chats.renaming is .Some(chat) { chats.orders.push(.Rename { chat, name: chats.name.value.clone() }) }
-    chats.renaming = .None
 }
 
 priv fn Chats.hear(mut chats: tyto.Chats, move news: engine.News, mut cmds: ui.Cmds<tyto.Msg>) {
@@ -293,6 +233,8 @@ priv fn Chats.hear(mut chats: tyto.Chats, move news: engine.News, mut cmds: ui.C
             chats.usual = usual
         }
         .Unsaved(why) => chats.unsaved = .Some(why)
+        // `App.update` hears these.
+        .Terminal(_) => {}
     }
 }
 

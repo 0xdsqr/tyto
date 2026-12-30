@@ -25,28 +25,28 @@ priv fn open_with(folder: str, script: str) -> Engine needs { std.sys.Fs, std.sy
     let chmod = std.sys.command("/bin/chmod")
     chmod.args = ["755", shell.clone()]
     let _ = std.sys.Process.run(chmod)?
-    Engine.open(Place { shell, folder: folder.clone() })?
+    Engine.open(Place { shell, folder: folder.clone(), home: folder.clone() })?
 }
 
 /// Chats without their times, which are those of the clock.
 priv fn timeless(chats: Vec<Chat>) -> Vec<Chat> { [Chat { used: 0, settled: 0, ..chat.clone() } for chat in chats] }
 
 /// Runs the engine until it has nothing to wait for, for ten seconds at most.
-priv fn finish(mut e: Engine) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+priv fn finish(mut e: Engine) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     for _ in 0..1000 {
         run_for(mut e, 1)
         if !e.is_busy() { return }
     }
 }
 
-priv fn run_for(mut e: Engine, rounds: u64) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+priv fn run_for(mut e: Engine, rounds: u64) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     for _ in 0..rounds {
         e.run()
         std.sys.Clock.sleep(std.time.millis(10))
     }
 }
 
-priv fn messages(mut e: Engine, chat: u64) -> Vec<(Author, str)> needs { std.sys.Clock, std.sys.Fs } {
+priv fn messages(mut e: Engine, chat: u64) -> Vec<(Author, str)> needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs } {
     let _ = e.take_news()
     e.send(.Open(chat))
     for news in e.take_news() {
@@ -56,7 +56,7 @@ priv fn messages(mut e: Engine, chat: u64) -> Vec<(Author, str)> needs { std.sys
 }
 
 test "a chat is answered, and still there the next time" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let folder = std.r#test.TempDir.path(temp).clone()
@@ -76,7 +76,7 @@ test "a chat is answered, and still there the next time" {
 }
 
 test "a shell without Codex says that it isn't installed" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\nexit 127\n")?
@@ -89,7 +89,7 @@ test "a shell without Codex says that it isn't installed" {
 }
 
 test "Codex that breaks says why" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\necho 'bad config' >&2\nexit 1\n")?
@@ -102,7 +102,7 @@ test "Codex that breaks says why" {
 }
 
 test "new chats don't pile up, and names are kept" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let e = open_with(std.r#test.TempDir.path(temp), STAND_IN)?
@@ -119,7 +119,7 @@ test "new chats don't pile up, and names are kept" {
 }
 
 test "a second Tyto can't change the chats of the first" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let folder = std.r#test.TempDir.path(temp).clone()
@@ -138,7 +138,7 @@ test "a long first message is cut to name its chat" {
 }
 
 test "nobody else on the machine can read the chats" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let folder = std.r#test.TempDir.path(temp).clone()
@@ -149,7 +149,7 @@ test "nobody else on the machine can read the chats" {
 }
 
 test "Codex says what it can do before anything is said" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let e = open_with(std.r#test.TempDir.path(temp), STAND_IN)?
@@ -160,7 +160,7 @@ test "Codex says what it can do before anything is said" {
 }
 
 test "a new chat takes the choice of the one before, and a deleted one is gone for good" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let e = open_with(std.r#test.TempDir.path(temp), STAND_IN)?
@@ -184,7 +184,7 @@ test "a new chat takes the choice of the one before, and a deleted one is gone f
 }
 
 test "a settled chat is put away until it is opened, and an empty one is deleted" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let e = open_with(std.r#test.TempDir.path(temp), STAND_IN)?
@@ -210,7 +210,7 @@ test "a settled chat is put away until it is opened, and an empty one is deleted
 }
 
 test "a chat says what its agent is doing" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let e = open_with(std.r#test.TempDir.path(temp), "#!/bin/sh\ncat > /dev/null\n")?
@@ -240,7 +240,7 @@ priv fn write_first_version(path: str) needs { std.sys.Fs } fails { bsqlite.Erro
 }
 
 test "chats from the first version of the file are still there" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let path = "${std.r#test.TempDir.path(temp)}/old.db"
@@ -255,7 +255,7 @@ test "chats from the first version of the file are still there" {
 }
 
 test "a name that you give a chat stays when Codex has found one" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let e = open_with(std.r#test.TempDir.path(temp), STAND_IN)?
@@ -269,7 +269,7 @@ test "a name that you give a chat stays when Codex has found one" {
 }
 
 test "messages keep the time they were finished" {
-    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let temp = std.r#test.TempDir.with_prefix("tyto")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let from = seconds()

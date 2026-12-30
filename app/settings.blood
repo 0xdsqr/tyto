@@ -8,19 +8,24 @@ pub enum ThemeChoice { System, Light, Dark }
 pub struct Settings {
     pub theme: tyto.ThemeChoice = .System
     pub zoom: tyto.Zoom = tyto.Zoom {}
+    /// The font of terminals, or "" for the one of macOS.
+    pub font: str = ""
+    pub font_size: tyto.FontSize = tyto.FontSize {}
     /// The ids of the models with a star.
     pub favorites: Vec<str> = []
     pub shortcuts: tyto.Shortcuts = tyto.Shortcuts {}
 }
 
 @derive(Copy, Eq, Show)
-pub enum Setting { Theme, Zoom, Favorites, Keys(tyto.Shortcut) }
+pub enum Setting { Theme, Zoom, Font, FontSize, Favorites, Keys(tyto.Shortcut) }
 
 /// Its name in the file.
 pub fn Setting.key(setting: tyto.Setting) -> str {
     match setting {
         .Theme => "appearance.theme"
         .Zoom => "appearance.zoom"
+        .Font => "terminal.font"
+        .FontSize => "terminal.font_size"
         .Favorites => "models.favorites"
         .Keys(shortcut) => shortcut.line().name
     }
@@ -94,7 +99,7 @@ pub fn save_settings(path: str, before: tyto.Settings, settings: tyto.Settings) 
 }
 
 priv fn every_setting() -> Vec<tyto.Setting> {
-    let every: Vec<tyto.Setting> = [.Theme, .Zoom, .Favorites]
+    let every: Vec<tyto.Setting> = [.Theme, .Zoom, .Font, .FontSize, .Favorites]
     for line in tyto.SHORTCUTS { every.push(.Keys(line.shortcut)) }
     every
 }
@@ -104,6 +109,8 @@ priv fn Settings.value(settings: tyto.Settings, setting: tyto.Setting) -> (str, 
     match setting {
         .Theme => (theme_name(settings.theme), true)
         .Zoom => ("${settings.zoom.percent}", false)
+        .Font => (settings.font.clone(), true)
+        .FontSize => ("${settings.font_size.points}", false)
         .Favorites => ("[${std.text.join([toml.format_toml_string(id) for id in settings.favorites], ", ")}]", false)
         .Keys(shortcut) => (settings.shortcuts.keys(shortcut).text(), true)
     }
@@ -115,6 +122,8 @@ priv fn settings_in(file: config.Snapshot) -> (tyto.Settings, Option<tyto.Settin
     let settings = tyto.Settings {
         theme: read<tyto.ThemeChoice>(file, .Theme, mut problem) ?? .System
         zoom: read<tyto.Zoom>(file, .Zoom, mut problem) ?? tyto.Zoom {}
+        font: read<str>(file, .Font, mut problem) ?? ""
+        font_size: read<tyto.FontSize>(file, .FontSize, mut problem) ?? tyto.FontSize {}
         favorites: favorites_in(file, mut problem)
     }
     // The usual keys give way to the ones in the file, which can be from before they were usual.
@@ -177,6 +186,14 @@ impl config.Value for tyto.Zoom {
         let percent = std.num.parse_u64(raw) ?? 0
         if percent < tyto.ZOOM_MIN || percent > tyto.ZOOM_MAX { fail invalid(key, "a number from 75 to 200", raw, origin) }
         tyto.Zoom { percent }
+    }
+}
+
+impl config.Value for tyto.FontSize {
+    fn from_config(raw: str, key: str, origin: config.Origin) -> tyto.FontSize fails { config.Error } {
+        let points = std.num.parse_u64(raw) ?? 0
+        if points < tyto.FONT_MIN || points > tyto.FONT_MAX { fail invalid(key, "a number from 8 to 32", raw, origin) }
+        tyto.FontSize { points }
     }
 }
 

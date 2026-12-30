@@ -1,0 +1,139 @@
+/// A shell in a pseudo-terminal, on Blood's `pty`. Writing never waits, and reading only for a moment, when
+/// more is on its way.
+namespace engine
+
+/// macOS hands over what a program prints in pieces of this many bytes. After a whole one there is often more,
+/// also when a shorter one comes between.
+priv const PIECE: u64 = 1024
+
+/// How often to look for the piece after a whole one, before waiting up to a millisecond for it.
+priv const LOOKS: u64 = 8
+
+/// How long a shell may take to end after it was told to.
+priv const HANGUP_NS: u64 = 2_000_000_000
+
+/// How many rows and columns a terminal shows.
+@derive(Copy, Eq, Show)
+pub struct Grid {
+    pub rows: u16
+    pub cols: u16
+}
+
+pub linear struct Shell {
+    priv pty: pty.Pty
+    /// What the shell hasn't taken yet.
+    priv unsent: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// When it was told to end, in nanoseconds of the clock.
+    priv told: Option<u64> = .None
+}
+
+/// Starts the user's shell as a terminal app does: as a login shell, in the home folder.
+pub fn Shell.start(place: engine.Place, grid: engine.Grid) -> engine.Shell needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let options = pty.SpawnOptions {
+        cwd: place.home.clone()
+        env: .Overlay {
+            set: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Tyto"), ("LANG", place.language.clone())]
+            unset: ["TERM_PROGRAM_VERSION"]
+        }
+        size: pty.WinSize.new(grid.rows, grid.cols)
+    }
+    let shell = engine.Shell { pty: pty.Pty.spawn(place.shell, ["-l"], options)? }
+    if shell.descriptor() is .Some(descriptor) {
+        try { std.os.fcntl_nonblocking(descriptor, true)? } catch {
+            std.os.Errno { code } => {
+                shell.end()
+                fail std.sys.io_of(code, place.shell)
+            }
+        }
+    }
+    move shell
+}
+
+/// Becomes readable when the shell printed something.
+pub fn Shell.descriptor(s: engine.Shell) -> Option<i32> { s.pty.wait_handle().as_raw_fd() }
+
+/// Hands over `bytes` and what was left from before, as far as the shell takes it now.
+pub fn Shell.write(mut s: engine.Shell, bytes: [u8]) needs { pty.PtySys, std.os.Libc } {
+    s.unsent.push_bytes(bytes)
+    while !s.unsent.is_empty() {
+        match try s.pty.write_some(s.unsent.view_of()) {
+            .Ok(count) => s.unsent.consume(count)
+            .Err(error) => {
+                // It has ended, which `read` finds out.
+                if !(error.kind is .WouldBlock) { s.unsent.clear() }
+                return
+            }
+        }
+    }
+}
+
+/// Whether the shell has yet to take some of what was typed.
+pub fn Shell.is_behind(s: engine.Shell) -> bool { !s.unsent.is_empty() }
+
+pub fn Shell.resize(mut s: engine.Shell, grid: engine.Grid) needs { pty.PtySys } {
+    match try s.pty.resize(pty.WinSize.new(grid.rows, grid.cols)) {
+        // One that has ended can't be resized, and `read` finds that out.
+        .Ok(_) | .Err(_) => {}
+    }
+}
+
+/// Adds what the shell has printed by now. A program that prints without end is read for `budget`
+/// nanoseconds, so that there is time left to draw.
+pub fn Shell.read(mut s: engine.Shell, mut into: std.bytes.Bytes, budget: u64) -> engine.Reading needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    let whole = false
+    let looks = 0u64
+    loop {
+        match try s.pty.read_some(mut into) {
+            .Ok(0) => return .Ended
+            .Ok(count) => {
+                if std.sys.Clock.now() - start > budget { return .Open }
+                whole = whole || count >= PIECE
+                looks = 0
+            }
+            .Err(error) => {
+                // Something that it left in the background can keep the terminal open after the shell ended.
+                if !(error.kind is .WouldBlock) || s.pty.try_wait() is .Some(_) { return .Ended }
+                if !whole || std.sys.Clock.now() - start > budget { return .Open }
+                looks += 1
+                if looks > LOOKS {
+                    if !s.has_more() { return .Open }
+                    looks = 0
+                }
+            }
+        }
+    }
+}
+
+/// Waits up to a millisecond for more. `Pty.read_within` does too, but takes too long for every piece.
+priv fn Shell.has_more(s: engine.Shell) -> bool needs { std.os.Libc } {
+    let descriptor = s.descriptor() ?? return false
+    let wanted = std.os.poll_batch(descriptor, std.os.POLLIN)
+    match try std.os.Libc.poll(mut wanted, std.ffi.CNfds.from_u64(1), 1) {
+        .Ok(count) => count > 0
+        .Err(_) => false
+    }
+}
+
+/// Tells the shell and all that runs in it to end, as closing the window of a terminal does. What was started
+/// with `nohup` doesn't listen, and goes on.
+pub fn Shell.hang_up(mut s: engine.Shell) needs { pty.PtySys, std.sys.Clock } {
+    s.told = .Some(std.sys.Clock.now())
+    match try s.pty.signal(.Hangup) {
+        // One that has ended already can't be told.
+        .Ok(_) | .Err(_) => {}
+    }
+}
+
+/// Whether `end` won't have to wait for a shell that was told to end.
+pub fn Shell.is_done(mut s: engine.Shell) -> bool needs { pty.PtySys, std.sys.Clock } {
+    if s.pty.try_wait() is .Some(_) { return true }
+    if s.told is .Some(told) { std.sys.Clock.now() - told > HANGUP_NS } else { false }
+}
+
+/// Ends the shell with what runs in it. Something that was left in the background stays when the shell has
+/// ended by itself.
+pub fn Shell.end(move s: engine.Shell) needs { pty.PtySys, std.os.Libc } {
+    let engine.Shell { pty: terminal, .. } = move s
+    let _ = terminal.kill_and_close()
+}

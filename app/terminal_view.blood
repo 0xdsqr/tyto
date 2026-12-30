@@ -1,0 +1,164 @@
+/// Terminals on the screen: one that fills the main area, or those of a chat in a panel below or beside it.
+namespace tyto
+
+priv const MAIN: ui.Id = ui.key("window").child("panes").child("main")
+
+priv const TABS_H: f32 = 40.0
+priv const TAB_H: f32 = 28.0
+priv const TAB_MAX_W: f32 = 180.0
+/// How much of the space around the panel's edge can be dragged.
+priv const EDGE: f32 = 7.0
+/// What a mouse wheel with steps moves in points for each step, and how many lines that is.
+priv const STEP_PT: f32 = 40.0
+priv const STEP_LINES: f32 = 3.0
+
+/// A terminal that fills the main area, and one in the panel.
+pub fn page_screen(terminal: u64) -> ui.Id { MAIN.child("screen ${terminal}") }
+pub fn panel_screen(terminal: u64) -> ui.Id { MAIN.child("panel").child("inside").child("screen ${terminal}") }
+
+/// Where a terminal is on the screen.
+pub fn screen_of(terminal: engine.Terminal) -> ui.Id { if terminal.chat == 0 { tyto.page_screen(terminal.id) } else { tyto.panel_screen(terminal.id) } }
+
+/// The screen of a terminal. Blood's `ui.terminal` draws it, and it takes the keys while it is in front.
+pub fn terminal_screen(mut v: ui.View<tyto.Msg>, terminals: tyto.Terminals, id: u64) {
+    v.stack("screen ${id}", ui.Box { h: .Fill }) { mut v => if terminals.pane(id) is .Some(at) { ui.terminal.view_pane(terminals.panes[at].state, mut v) } }
+    v.describe_label(terminals.title(id))
+    let .Some(at) = terminals.pane(id) else {
+        // The keys may come before the first frame has told its size.
+        v.on_input_masked(ui.InputMask.of(.Focus)) { move event => .Send(.Terminal(.Input { terminal: id, input: .Focus(true), now: event.time_ns })) }
+        return
+    }
+    let (metrics, size, pointer) = (terminals.panes[at].state.metrics, terminals.panes[at].state.snap.size, terminals.pointer)
+    v.on_input() { move event => terminal_input(id, metrics, size, pointer, event) }
+}
+
+/// What a terminal makes of a key, a click or the wheel. Keys with Command are left to the shortcuts, but for
+/// those that every Mac terminal has.
+priv fn terminal_input(terminal: u64, metrics: ui.terminal.CellMetrics, size: vt.GridSize, pointer: tyto.TerminalPointer, event: ui.InputEvent) -> ui.Reply<tyto.Msg> {
+    let mods = vt.KeyMods { shift: event.mods.shift, alt: event.mods.opt, ctrl: event.mods.ctrl, super_key: event.mods.cmd }
+    let (x_pt, y_pt) = (event.x, event.y)
+    let (col, row) = metrics.hit_cell(x_pt, y_pt, size)
+    let input: ui.terminal.PaneInput = match event.kind {
+        .Key { key: .Char { ch }, .. } if event.mods == (ui.Mods { cmd: true }) => match ch {
+            'c' => .Copy
+            'v' => .Paste("")
+            'f' => .OpenFind
+            _ => return .Pass
+        }
+        .Key { .. } | .KeyUp { .. } if event.mods.cmd => return .Pass
+        .Key { key, repeat } => .Key(vt.KeyEvent { key: terminal_key(key) ?? return .Pass, mods, action: if repeat { .Repeat } else { .Press }, text: if key is .Space && event.mods == (ui.Mods {}) { " " } else { "" } })
+        .KeyUp { key } => .Key(vt.KeyEvent { key: terminal_key(key) ?? return .Pass, mods, action: .Release })
+        .Text { text } => .Commit { text: text.clone(), composed: false }
+        .Composing { text, caret } => .Preedit { text: text.clone(), cursor: caret }
+        .Focus => .Focus(true)
+        .Blur => .Focus(false)
+        .Down { button, clicks } => .PointerDown { button: terminal_button(button), col, row, x_pt, y_pt, mods, clicks: match (clicks + 2) % 3 {
+            0 => .Single
+            1 => .Double
+            _ => .Triple
+        } }
+        .Up { button } => .PointerUp { button: terminal_button(button), col, row, x_pt, y_pt, mods }
+        .Move => .PointerMove { col, row, x_pt, y_pt, mods }
+        .Wheel { dy, precise, .. } => return .Send(.Terminal(.Wheel { terminal, lines: if precise { dy / metrics.cell_h } else { dy / STEP_PT * STEP_LINES }, x: x_pt, y: y_pt, mods, now: event.time_ns }))
+        .Leave => return if pointer == .Away { .Pass } else { .Send(.Terminal(.PointAway)) }
+        .Mods | .Cancel => return .Pass
+    }
+    .Send(.Terminal(.Input { terminal, input, now: event.time_ns }))
+}
+
+priv fn terminal_key(key: ui.KeyIn) -> Option<vt.Key> {
+    .Some(match key {
+        .Tab => .Tab
+        .Enter => .Enter
+        .Escape => .Escape
+        .Backspace => .Backspace
+        .Space => .Char(' ')
+        .Insert => .Insert
+        .Delete => .Delete
+        .Home => .Home
+        .End => .End
+        .PageUp => .PageUp
+        .PageDown => .PageDown
+        .Left => .Left
+        .Right => .Right
+        .Up => .Up
+        .Down => .Down
+        .F { n } => .F(n)
+        .Char { ch } => .Char(ch)
+        .Hotkey { .. } => return .None
+    })
+}
+
+priv fn terminal_button(button: ui.Button) -> vt.MouseButton {
+    match button {
+        .Left => .Left
+        .Right => .Right
+        .Middle => .Middle
+    }
+}
+
+/// The terminals of the open chat, with the one in `front`.
+pub fn terminal_panel(mut v: ui.View<tyto.Msg>, app: tyto.App, front: u64, place: tyto.PanelPlace, look: tyto.Palette) {
+    let tyto.PanelPlace { side, end, .. } = place
+    let below = side == .Below
+    let ground = v.style(ui.Style { bg: .Some(look.main), clip_children: true })
+    let (all, seen) = (ui.Sizing.fixed(place.size), ui.Sizing.fixed(place.shown))
+    v.stack("panel", ui.Box { style: ground, w: if below { .Fill } else { seen }, h: if below { seen } else { .Fill } }) { mut v =>
+        // It keeps its size while the panel opens, so that the terminal in it does too.
+        v.col("inside", ui.Box { w: if below { .Fill } else { all }, h: if below { all } else { .Fill } }) { mut v =>
+            tabs(mut v, app, front, place, look)
+            terminal_screen(mut v, app.terminals, front)
+        }
+        if below { tyto.line_h(mut v, "line", look) } else { tyto.line_v(mut v, "line", look) }
+        v.rect("edge", ui.Box { w: if below { .Fill } else { .Fixed(EDGE) }, h: if below { .Fixed(EDGE) } else { .Fill } })
+        v.describe_label("Resize the terminals")
+        v.on_drag { drag => if drag.kind == .Move { .Some(.Terminal(.ResizePanel { side, size: end - (if below { drag.rect.y + drag.dy } else { drag.rect.x + drag.dx }) })) } else { .None } }
+        let pointed = app.edge == .Some(.Panel(side))
+        v.on_input_masked(ui.InputMask.of(.Move).with(.Leave)) { move event =>
+            match event.kind {
+                .Move if !pointed => .Send(.PointAtEdge(.Some(.Panel(side))))
+                .Leave => .Send(.PointAtEdge(.None))
+                _ => .Pass
+            }
+        }
+    }
+}
+
+priv fn tabs(mut v: ui.View<tyto.Msg>, app: tyto.App, front: u64, place: tyto.PanelPlace, look: tyto.Palette) {
+    let below = place.side == .Below
+    v.row("tabs", ui.Box { h: .Fixed(TABS_H), align: .Center, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        for terminal in app.terminals.in_chat(app.chats.open.id) { tab(mut v, terminal, app.terminals.title(terminal), terminal == front, look) }
+        tyto.icon_button(mut v, "new", "New terminal", "plus", .OverLeft, look, .Terminal(.NewInChat))
+        v.space()
+        if place.can_flip { tyto.icon_button(mut v, "flip", if below { "Move beside the chat" } else { "Move below the chat" }, if below { "rectangle.split.2x1" } else { "rectangle.split.1x2" }, .UnderRight, look, .Terminal(.FlipPanel)) }
+        tyto.icon_button(mut v, "hide", "Hide the terminals", if below { "chevron.down" } else { "chevron.right" }, .UnderRight, look, .Terminal(.TogglePanel))
+    }
+}
+
+/// A click brings its terminal to the front. The cross that closes it stands in place of the symbol, while the
+/// pointer is there.
+priv fn tab(mut v: ui.View<tyto.Msg>, terminal: u64, title: str, front: bool, look: tyto.Palette) {
+    let font = ui.Font.sized(12.0, ui.FACE_MEDIUM)
+    let width = std.num.min(std.f32.ceil(v.measure_text(title, font)) + tyto.ICON + 20.0, TAB_MAX_W)
+    v.stack("tab ${terminal}", ui.Box { w: .Fixed(width), h: .Fixed(TAB_H) }) { mut v =>
+        let pointed = v.hover_within(v.scope_id())
+        let ink = if front || pointed { look.text } else { look.quiet }
+        let button = v.style(ui.Style { radius: 7.0, bg: .Some(if front { look.on } else if pointed { look.hover } else { ui.Color.clear() }), focus_for: v.scope_id().child("button") })
+        v.button_box("button", "", .Fill, .Fill, button, .Terminal(.Show(terminal)))
+        v.describe_label(title)
+        if front { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+        v.row("inside", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { left: 5.0, top: 0.0, right: 10.0, bottom: 0.0 } }) { mut v =>
+            v.stack("mark", ui.Box { w: .Fixed(tyto.ICON), h: .Fixed(tyto.ICON) }) { mut v =>
+                if !pointed { return tyto.icon(mut v, "icon", "terminal", ink) }
+                let close = v.style(ui.Style { radius: 5.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(look.line), focus_for: v.scope_id().child("close") })
+                v.button_box("close", "", .Fill, .Fill, close, .Terminal(.Close(terminal)))
+                v.describe_label("Close ${title}")
+                v.col("cross", ui.Box { h: .Fill }) { mut v =>
+                    v.decorative()
+                    tyto.small_icon(mut v, "icon", "xmark", look.text)
+                }
+            }
+            tyto.one_line(mut v, "title", title, 12.0, ui.FACE_MEDIUM, ink, width - tyto.ICON - 19.0)
+        }
+    }
+}

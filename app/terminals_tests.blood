@@ -1,0 +1,234 @@
+namespace tyto
+
+/// A window with terminal 1 on its own, and terminal 2 in the open chat.
+priv fn open_window(open: u64) -> Window {
+    let window = Window.open(1200.0)
+    window.app = App { chats: two_chats(.Quiet) }
+    window.app.items = Items {}
+    window.hear_terminal(.All([engine.Terminal { id: 1 }, engine.Terminal { id: 2, chat: 2 }]))
+    window.hear_terminal(.Opened(open))
+    window
+}
+
+priv fn Window.hear_terminal(mut w: Window, move news: engine.TerminalNews) {
+    w.do_terminal(.Hear { news: move news, now: 0 })
+    let _ = w.app.tend(w.scene, false, 0)
+    w.redraw()
+}
+
+/// As if it came from a button or a shortcut.
+priv fn Window.do_terminal(mut w: Window, move msg: TerminalMsg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut w.app, .Terminal(move msg), mut cmds)
+    w.redraw()
+}
+
+priv fn Window.print(mut w: Window, terminal: u64, text: str) { w.hear_terminal(.Printed { terminal, bytes: std.bytes.of_str(text) }) }
+
+/// What was typed into a terminal since the last time.
+priv fn Window.typed(mut w: Window, terminal: u64) -> str {
+    let typed = std.bytes.Bytes.new()
+    for order in std.mem.take(mut w.app.terminals.orders) { if order is .Type { terminal: to, bytes } && to == terminal { typed.push_bytes(bytes) } }
+    std.text.from_utf8_lossy(typed.view_of())
+}
+
+priv fn Window.line(w: Window, terminal: u64, row: u64) -> str {
+    let at = w.app.terminals.pane(terminal) ?? return ""
+    std.text.join([run.text.clone() for run in w.app.terminals.panes[at].state.snap.rows[row].runs], "").trim_end().clone()
+}
+
+test "a terminal fills the main area, and its shell starts with that size" {
+    let window = open_window(1)
+    assert window.app.open_item() == .Some(.Terminal(1))
+    assert window.scene.rect_of(page_screen(1)) is .Some(screen) && screen.w == 1200.0 - 249.0 && screen.h == 600.0 - 52.0
+    // 951 points without the room at the sides, at 8 points for each letter, and 532 at 17 for each line.
+    assert window.app.terminals.orders.contains(.Resize { terminal: 1, grid: engine.Grid { rows: 31, cols: 115 } })
+    window.print(1, "Hello \x1b[1mowl\x1b[0m\r\nTwo")
+    assert window.line(1, 0) == "Hello owl"
+    assert window.line(1, 1) == "Two"
+}
+
+test "keys go to the terminal, and those with Command to the shortcuts" {
+    let window = open_window(1)
+    window.click(page_screen(1))
+    let _ = window.typed(1)
+    window.input(.Commit { text: "ls" })
+    window.input(.Key { key: .Space, mods: ui.Mods {} })
+    for key in [ui.KeyIn.Tab, .Up, .Enter, .Escape] { window.input(.Key { key, mods: ui.Mods {} }) }
+    window.press('b', ui.Mods { ctrl: true })
+    window.press('c', ui.Mods { ctrl: true })
+    assert window.typed(1) == "ls \t\x1b[A\r\x1b\x02\x03"
+    window.press('b', CMD)
+    assert window.width_of("left") == 0.0
+    assert window.typed(1) == ""
+}
+
+test "what is selected is copied, and what is pasted is typed" {
+    let window = open_window(1)
+    window.print(1, "snowy owl")
+    // The first letter.
+    let (x, y): (f32, f32) = (249.0 + 14.0, 52.0 + 12.0)
+    window.input(.Move { x: x + 1.0, y })
+    assert window.app.terminals.pointer == .OnText
+    window.input(.Down { x: x + 1.0, y })
+    window.input(.Move { x: x + 38.0, y })
+    window.input(.Up { x: x + 38.0, y })
+    window.press('c', CMD)
+    assert window.app.terminals.clipboard == .Some(.Write("snowy"))
+    window.press('v', CMD)
+    assert window.app.terminals.clipboard == .Some(.Read)
+    let _ = window.typed(1)
+    window.do_terminal(.Paste { text: "ls", now: 0 })
+    assert window.typed(1) == "ls"
+    window.point_at(ui.key("window").child("panes").child("left"))
+    assert window.app.terminals.pointer == .Away
+}
+
+test "the wheel goes back to what was printed before" {
+    let window = open_window(1)
+    for i in 0..100 { window.print(1, "line ${i}\r\n") }
+    assert window.line(1, 29) == "line 99"
+    window.point_at(page_screen(1))
+    // Two small moves of a trackpad make a line.
+    for _ in 0..2 { window.do_terminal(.Wheel { terminal: 1, lines: -0.5, x: 100.0, y: 100.0, mods: vt.KeyMods {}, now: 0 }) }
+    let _ = window.app.tend(window.scene, false, 0)
+    assert window.line(1, 30) == "line 99"
+}
+
+test "command J shows the terminals of a chat and hides them" {
+    let window = open_window(1)
+    window.app.terminals.open = 0
+    window.app.chats = two_chats(.Quiet)
+    window.redraw()
+    assert window.app.terminals_on_screen().is_empty()
+    window.press('j', CMD)
+    assert window.app.terminals_on_screen() == [2]
+    assert window.scene.rect_of(panel_screen(2)) is .Some(screen) && screen.h == 280.0 - 40.0 && screen.y == 600.0 - 240.0
+    window.press('j', CMD)
+    assert window.scene.rect_of(panel_screen(2)) is .None
+    // The first terminal of a chat is opened for it.
+    window.app.chats.open.id = 1
+    window.app.terminals.orders.clear()
+    window.press('j', CMD)
+    assert window.app.terminals.orders == [.New { chat: 1 }]
+}
+
+test "the panel is dragged larger, and moves beside the chat" {
+    let window = open_window(2)
+    let edge = ui.key("window").child("panes").child("main").child("panel").child("edge")
+    assert window.scene.rect_of(edge) is .Some(before) && before.y == 600.0 - 280.0
+    let y: f32 = 600.0 - 280.0
+    window.input(.Move { x: 700.0, y: y + 3.0 })
+    assert window.app.edge == .Some(.Panel(.Below))
+    window.input(.Down { x: 700.0, y: y + 3.0 })
+    window.input(.Move { x: 700.0, y: y - 17.0 })
+    window.input(.Move { x: 700.0, y: y - 37.0 })
+    window.input(.Up { x: 700.0, y: y - 37.0 })
+    assert window.app.terminals.panel.height == 320.0
+    window.do_terminal(.FlipPanel)
+    assert window.scene.rect_of(panel_screen(2)) is .Some(screen) && screen.w == 420.0 && screen.x == 1200.0 - 420.0 && screen.y == 52.0 + 40.0
+}
+
+test "tabs switch and close the terminals of a chat" {
+    let window = open_window(2)
+    window.hear_terminal(.All([engine.Terminal { id: 1 }, engine.Terminal { id: 2, chat: 2 }, engine.Terminal { id: 3, chat: 2, name: "Build" }]))
+    window.hear_terminal(.Opened(3))
+    assert window.app.terminals_on_screen() == [3]
+    let tabs = ui.key("window").child("panes").child("main").child("panel").child("inside").child("tabs")
+    window.app.terminals.orders.clear()
+    let .Some(tab) = window.scene.rect_of(tabs.child("tab 2")) else { return }
+    window.click_at(tab.x + 60.0, tab.y + 10.0)
+    assert window.app.terminals_on_screen() == [2]
+    window.point_at(tabs.child("tab 3"))
+    window.click(tabs.child("tab 3").child("inside").child("mark").child("close"))
+    assert window.app.terminals.orders.contains(.Close(3))
+    window.hear_terminal(.All([engine.Terminal { id: 1 }, engine.Terminal { id: 3, chat: 2, name: "Build" }]))
+    assert window.app.terminals_on_screen() == [3]
+    window.hear_terminal(.All([engine.Terminal { id: 1 }]))
+    assert window.app.terminals_on_screen().is_empty()
+}
+
+test "command W closes the terminal, and the chat from before comes back" {
+    let window = open_window(1)
+    window.app.terminals.orders.clear()
+    window.press('w', CMD)
+    assert window.app.terminals.orders == [.Close(1)]
+    window.hear_terminal(.All([]))
+    assert window.app.terminals.open == 0
+    assert window.app.chats.orders == [.Open(2)]
+}
+
+test "a terminal that ends gives its keys to the next one, and never takes those of the box" {
+    let all: Vec<engine.Terminal> = [engine.Terminal { id: 1 }, engine.Terminal { id: 2, chat: 2 }, engine.Terminal { id: 3, chat: 2 }]
+    let window = open_window(2)
+    window.hear_terminal(.All(all.clone()))
+    window.hear_terminal(.Opened(3))
+    window.click(message_field())
+    assert window.app.terminals.focused == 0
+    window.hear_terminal(.All([all[0].clone(), all[1].clone()]))
+    assert window.app.terminals_on_screen() == [2]
+    assert window.app.terminals.focused == 0
+    window.hear_terminal(.All(all.clone()))
+    window.hear_terminal(.Opened(3))
+    window.click(panel_screen(3))
+    assert window.app.terminals.focused == 3
+    window.hear_terminal(.All([all[0].clone(), all[1].clone()]))
+    window.click(panel_screen(2))
+    assert window.app.terminals.focused == 2
+}
+
+test "a terminal out of sight has no keys and can't be closed with them" {
+    let window = open_window(2)
+    window.click(panel_screen(2))
+    assert window.app.terminals.focused == 2
+    window.app.page = .Settings(.Appearance)
+    window.redraw()
+    let _ = window.app.tend(window.scene, false, 0)
+    assert window.app.terminals.focused == 0
+    window.app.page = .Chats
+    window.app.terminals.shown.clear()
+    window.app.terminals.focused = 2
+    window.app.terminals.orders.clear()
+    window.do_terminal(.CloseThis)
+    assert window.app.terminals.orders.is_empty()
+}
+
+test "what is pasted goes to the terminal that asked, also when another has the keys by then" {
+    let window = open_window(1)
+    window.click(page_screen(1))
+    window.press('v', CMD)
+    let _ = window.typed(1)
+    window.app.terminals.focused = 2
+    window.do_terminal(.Paste { text: "ls", now: 0 })
+    assert window.typed(1) == "ls"
+}
+
+test "terminals move below the chat when there is no room beside it" {
+    let panel = Panel { side: .Beside }
+    assert panel.side_in(440.0) == .Beside && panel.fit(440.0, 600.0) == 120.0
+    assert panel.side_in(439.0) == .Below && panel.fit(439.0, 600.0) == 280.0
+}
+
+test "command W leaves a chat alone" {
+    let window = open_window(2)
+    window.app.terminals.focused = 0
+    window.app.terminals.orders.clear()
+    window.press('w', CMD)
+    assert window.app.terminals.orders.is_empty()
+}
+
+test "a terminal follows the theme" {
+    let window = open_window(1)
+    window.app.settings.theme = .Light
+    assert window.app.tend(window.scene, false, 0)
+    assert window.app.terminals.panes[0].state.theme_kind() == .Light
+    assert window.app.terminals.panes[0].state.theme.bg == vt.Rgb { r: 0xfb, g: 0xfa, b: 0xf9 }
+}
+
+test "a title says what runs, or else the folder" {
+    let titles = [
+        ("", ""), ("~", ""), ("me@mac:~", ""), ("me@mac: ~/code/owls", "owls"), ("/usr/local/bin/", "bin"), ("/", "/")
+        ("~/code/owls> nvim notes.md", "nvim notes.md"), ("htop", "htop"), ("…/code/owls", "owls"), ("Fix the login: tests", "Fix the login: tests")
+    ]
+    for (title, short) in titles { assert short_title(title) == short }
+}

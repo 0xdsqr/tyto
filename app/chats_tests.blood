@@ -47,24 +47,6 @@ test "a message waits in the box while an answer is coming" {
     assert chats.draft.text() == "Hello"
 }
 
-test "opening another chat keeps the name that is being typed" {
-    let chats = two_chats(.Quiet)
-    tell(mut chats, .Rename(2))
-    chats.name.set("Brown bears")
-    tell(mut chats, .Open(1))
-    assert chats.renaming == .None
-    assert chats.orders == [.Rename { chat: 2, name: "Brown bears" }, .Open(1)]
-}
-
-test "escape leaves the name as it was" {
-    let chats = two_chats(.Quiet)
-    tell(mut chats, .Rename(2))
-    chats.name.set("Oops")
-    tell(mut chats, .CancelName)
-    assert chats.renaming == .None
-    assert chats.orders.is_empty()
-}
-
 test "a model that can't think that long gets its own usual level" {
     let chats = two_chats(.Quiet)
     let levels: Vec<engine.Level> = [engine.Level { id: "low" }]
@@ -72,28 +54,6 @@ test "a model that can't think that long gets its own usual level" {
     assert chats.choice(2) == engine.Choice { model: "owl", level: "ultra" }
     tell(mut chats, .ChooseModel("wren"))
     assert chats.orders == [.Choose { chat: 2, choice: engine.Choice { model: "wren", level: "low" } }]
-}
-
-test "settling the open chat opens another" {
-    let chats = two_chats(.Quiet)
-    tell(mut chats, .Settle(1))
-    tell(mut chats, .Settle(2))
-    assert chats.orders == [.Settle(1), .Settle(2), .OpenLast]
-}
-
-test "the shelf has the one that was settled last first" {
-    let chats = two_chats(.Quiet)
-    hear(mut chats, .Chats([engine.Chat { id: 1, name: "Owls", settled: 20 }, engine.Chat { id: 2, name: "Bears" }, engine.Chat { id: 3, name: "Foxes", settled: 10 }]))
-    assert [chat.id for chat in chats.settled()] == [1, 3]
-    assert [chat.id for chat in chats.active()] == [2]
-}
-
-test "a new chat isn't listed until something was said in it" {
-    let chats = two_chats(.Quiet)
-    hear(mut chats, .Chats([engine.Chat { id: 1, name: "Owls" }, engine.Chat { id: 2 }]))
-    assert [chat.id for chat in chats.active()] == [1]
-    hear(mut chats, .Chats([engine.Chat { id: 1, name: "Owls" }, engine.Chat { id: 2, name: "Hi" }]))
-    assert [chat.id for chat in chats.active()] == [2, 1]
 }
 
 test "a chat that was answered meanwhile is marked until it is opened" {

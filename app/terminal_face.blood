@@ -1,0 +1,99 @@
+/// The font of the terminals, and how large its letters are.
+namespace tyto
+
+/// In points, before the zoom of the window.
+pub const FONT_MIN: u64 = 8
+pub const FONT_MAX: u64 = 32
+
+@derive(Copy, Eq, Show)
+pub struct FontSize {
+    pub points: u64 = 13
+}
+
+pub fn FontSize.larger(size: tyto.FontSize) -> tyto.FontSize { tyto.FontSize { points: std.num.min(size.points + 1, FONT_MAX) } }
+
+pub fn FontSize.smaller(size: tyto.FontSize) -> tyto.FontSize { tyto.FontSize { points: std.num.max(size.points - 1, FONT_MIN) } }
+
+/// Where the window keeps the chosen font: one place for each way to write it.
+priv const FACE_BOLD: u8 = ui.FACE_USER
+priv const FACE_ITALIC: u8 = ui.FACE_USER + 1
+priv const FACE_BOLD_ITALIC: u8 = ui.FACE_USER + 2
+priv const FACE_CHOSEN: u8 = ui.FACE_USER + 3
+priv const BOLD: u8 = 3
+
+/// The room around the text of a terminal.
+priv const PAD_X: f32 = 14.0
+priv const PAD_Y: f32 = 8.0
+/// How much higher a line is than its letters.
+priv const LINE_ROOM: f32 = 1.12
+
+pub struct TerminalFace {
+    /// About what they are until the window has measured the font.
+    pub metrics: ui.terminal.CellMetrics = ui.terminal.CellMetrics { cell_w: 8.0, cell_h: 17.0, ascent: 12.0, descent: 3.0, pad_x: PAD_X, pad_y: PAD_Y }
+    pub size: f32 = 13.0
+    /// The font that was asked for, or "" for the one of macOS.
+    pub font: str = ""
+    /// Whether this Mac has that font.
+    pub is_there: bool = true
+    /// The place in the window for each way to write.
+    pub plain: u8 = ui.FACE_MONO
+    pub bold: u8 = ui.FACE_MONO
+    pub italic: u8 = ui.FACE_MONO
+    pub bold_italic: u8 = ui.FACE_MONO
+    /// Whether the window has been asked for the fonts.
+    priv ready: bool = false
+}
+
+/// Follows the settings and the screen. Says whether something changed.
+pub fn TerminalFace.follow(mut face: tyto.TerminalFace, settings: tyto.Settings, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let scale = window.ui_scale() * (if window.window_display() is .Some(display) { display.scale } else { 1.0 })
+    let size = settings.font_size.points.to_f32()
+    if face.ready && face.font == settings.font && face.size == size && face.metrics.scale_factor == scale { return false }
+    if !face.ready || face.font != settings.font { face.bind(settings.font, mut window) }
+    face.ready = true
+    face.size = size
+    let usual = ui.terminal.CellMetrics.default_mono()
+    let (height, ascent, descent): (f32, f32, f32) = match window.font_metrics(size, face.plain) {
+        .Some(font) if font.valid() => (font.line_h() * LINE_ROOM, font.ascent, font.descent)
+        _ => (usual.cell_h * size / 13.0, usual.ascent, usual.descent)
+    }
+    let ten = window.measure_text("MMMMMMMMMM", size, face.plain, "")
+    face.metrics = ui.terminal.CellMetrics {
+        cell_w: if ten > 0.0 { ten / 10.0 } else { usual.cell_w }
+        cell_h: height
+        ascent
+        descent
+        pad_x: PAD_X
+        pad_y: PAD_Y
+        scale_factor: scale
+    }
+    true
+}
+
+/// Asks the window for a font. A way to write that it doesn't have looks like the plain one.
+priv fn TerminalFace.bind(mut face: tyto.TerminalFace, font: str, mut window: ui.Window) needs { ui.WindowHost } {
+    face.font = font.clone()
+    face.is_there = font == "" || window.font(FACE_CHOSEN, font, 0)
+    if font == "" || !face.is_there {
+        face.plain = ui.FACE_MONO
+        face.bold = if window.font(FACE_BOLD, "SF Mono", BOLD) || window.font(FACE_BOLD, "Menlo", BOLD) { FACE_BOLD } else { ui.FACE_MONO }
+        face.italic = if window.font(FACE_ITALIC, "SFMono-RegularItalic", 0) || window.font(FACE_ITALIC, "Menlo-Italic", 0) { FACE_ITALIC } else { ui.FACE_MONO }
+        face.bold_italic = if window.font(FACE_BOLD_ITALIC, "SFMono-BoldItalic", 0) || window.font(FACE_BOLD_ITALIC, "Menlo-BoldItalic", 0) { FACE_BOLD_ITALIC } else { face.bold }
+        return
+    }
+    // A slanted font goes by its PostScript name, which is the family without spaces.
+    let name = font.replace(" ", "")
+    face.plain = FACE_CHOSEN
+    face.bold = if window.font(FACE_BOLD, font, BOLD) { FACE_BOLD } else { FACE_CHOSEN }
+    face.italic = if window.font(FACE_ITALIC, "${name}-Italic", 0) { FACE_ITALIC } else { FACE_CHOSEN }
+    face.bold_italic = if window.font(FACE_BOLD_ITALIC, "${name}-BoldItalic", 0) { FACE_BOLD_ITALIC } else { face.bold }
+}
+
+/// Gives a pane this font.
+pub fn TerminalFace.wear(face: tyto.TerminalFace, mut pane: ui.terminal.PaneState) {
+    pane.mono_face = face.plain
+    pane.bold_face = face.bold
+    pane.italic_face = face.italic
+    pane.bold_italic_face = face.bold_italic
+    pane.set_metrics(face.metrics, face.size)
+}

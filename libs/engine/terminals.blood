@@ -1,0 +1,161 @@
+/// The terminals that are open, each with a shell. The window has the emulator: it gets the bytes that a
+/// shell prints, and sends back those of the keys.
+namespace engine
+
+/// How long all shells together are read each time, when they print without end. The rest of the time is for
+/// drawing, so that the window stays smooth.
+priv const READ_NS: u64 = 8_000_000
+
+/// How long quitting waits for the shells to end.
+priv const CLOSE_NS: u64 = 500_000_000
+
+@derive(Eq, Show)
+pub struct Terminal {
+    pub id: u64
+    /// What the user named it, or "".
+    pub name: str = ""
+    /// The chat it was opened in, or 0 for one on its own.
+    pub chat: u64 = 0
+    /// When it was opened, in seconds since 1970.
+    pub opened: i64 = 0
+    /// When it was settled, which puts it away while its shell goes on, or 0.
+    pub settled: i64 = 0
+}
+
+@derive(Eq, Show)
+pub enum TerminalOrder {
+    /// Opens one in a chat, or on its own for 0.
+    New { chat: u64 }
+    /// How much of it shows. The first time starts the shell, so that it never prints for another size.
+    Resize { terminal: u64, grid: engine.Grid }
+    Type { terminal: u64, bytes: Vec<u8> }
+    Rename { terminal: u64, name: str }
+    Settle(u64)
+    /// Takes it back.
+    Unsettle(u64)
+    /// Ends its shell with what runs in it.
+    Close(u64)
+}
+
+@derive(Eq, Show)
+pub enum TerminalNews {
+    /// All terminals, the newest last. One whose shell ended is gone.
+    All(Vec<engine.Terminal>)
+    Opened(u64)
+    Printed { terminal: u64, bytes: Vec<u8> }
+}
+
+pub linear struct Terminals {
+    priv all: Vec<engine.Terminal> = []
+    priv shells: Vec<RunningShell>
+    /// Shells that were told to end.
+    priv ending: Vec<engine.Shell>
+    priv last: u64 = 0
+    priv news: Vec<engine.TerminalNews> = []
+}
+
+priv linear struct RunningShell { terminal: u64, shell: engine.Shell }
+
+pub fn Terminals.new() -> engine.Terminals { engine.Terminals { shells: Vec.new_linear(), ending: Vec.new_linear() } }
+
+/// Ends all shells, and gives them a moment to do it themselves.
+pub fn Terminals.close(move t: engine.Terminals) needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+    let engine.Terminals { shells, ending, .. } = move t
+    shells.drain_with { move running =>
+        let RunningShell { shell, .. } = move running
+        shell.hang_up()
+        ending.push(move shell)
+    }
+    let start = std.sys.Clock.now()
+    while !ending.is_empty() && std.sys.Clock.now() - start < CLOSE_NS {
+        let rest: Vec<engine.Shell> = Vec.new_linear()
+        ending.drain_with { move shell => if shell.is_done() { shell.end() } else { rest.push(move shell) } }
+        ending = move rest
+        if !ending.is_empty() { std.sys.Clock.sleep(std.time.millis(5)) }
+    }
+    ending.drain_with { move shell => shell.end() }
+}
+
+pub fn Terminals.take_news(mut t: engine.Terminals) -> Vec<engine.TerminalNews> { std.mem.take(mut t.news) }
+
+/// Whether to call `run` often. Otherwise it is enough when one of `descriptors` can be read.
+pub fn Terminals.is_busy(t: engine.Terminals) -> bool { !t.ending.is_empty() || t.shells.any({ running => running.shell.is_behind() }) }
+
+pub fn Terminals.descriptors(t: engine.Terminals) -> Vec<i32> {
+    let all: Vec<i32> = []
+    for running in t.shells { if running.shell.descriptor() is .Some(descriptor) { all.push(descriptor) } }
+    all
+}
+
+pub fn Terminals.send(mut t: engine.Terminals, place: engine.Place, move order: engine.TerminalOrder) needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+    match order {
+        .New { chat } => {
+            t.last += 1
+            t.all.push(engine.Terminal { id: t.last, chat, opened: engine.seconds() })
+            t.tell()
+            t.news.push(.Opened(t.last))
+        }
+        .Resize { terminal, grid } => {
+            if t.find(terminal) is .None { return }
+            if t.find_shell(terminal) is .Some(at) { return t.shells[at].shell.resize(grid) }
+            match move try engine.Shell.start(place, grid) {
+                .Ok(shell) => t.shells.push(RunningShell { terminal, shell: move shell })
+                .Err(error) => t.news.push(.Printed { terminal, bytes: std.bytes.of_str("${place.shell} can't be started: ${error.kind.message()}\r\n") })
+            }
+        }
+        .Type { terminal, bytes } => if t.find_shell(terminal) is .Some(at) { t.shells[at].shell.write(bytes) }
+        .Rename { terminal, name } => {
+            t.all[t.find(terminal) ?? return].name = name.trim().clone()
+            t.tell()
+        }
+        .Settle(terminal) => {
+            t.all[t.find(terminal) ?? return].settled = engine.seconds()
+            t.tell()
+        }
+        .Unsettle(terminal) => {
+            t.all[t.find(terminal) ?? return].settled = 0
+            t.tell()
+        }
+        .Close(terminal) => t.forget({ other => other.id == terminal })
+    }
+}
+
+/// Closes the terminals of a chat that is deleted.
+pub fn Terminals.close_chat(mut t: engine.Terminals, chat: u64) needs { pty.PtySys, std.sys.Clock } { t.forget({ other => other.chat == chat }) }
+
+/// Does what there is to do now: hands over what was typed, and hears what was printed.
+pub fn Terminals.run(mut t: engine.Terminals) needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+    let ended: Vec<u64> = []
+    for at in 0..t.shells.len() {
+        let terminal = t.shells[at].terminal
+        t.shells[at].shell.write([])
+        let printed = std.bytes.Bytes.new()
+        if t.shells[at].shell.read(mut printed, READ_NS / t.shells.len()) == .Ended { ended.push(terminal) }
+        if !printed.is_empty() { t.news.push(.Printed { terminal, bytes: printed.into_vec() }) }
+    }
+    if !ended.is_empty() { t.forget({ other => ended.contains(other.id) }) }
+    let ending = std.mem.replace(mut t.ending, Vec.new_linear())
+    ending.drain_with { move shell => if shell.is_done() { shell.end() } else { t.ending.push(move shell) } }
+}
+
+priv fn Terminals.find(t: engine.Terminals, terminal: u64) -> Option<u64> { t.all.find_index({ other => other.id == terminal }) }
+
+priv fn Terminals.find_shell(t: engine.Terminals, terminal: u64) -> Option<u64> { t.shells.find_index({ running => running.terminal == terminal }) }
+
+priv fn Terminals.tell(mut t: engine.Terminals) { t.news.push(.All(t.all.clone())) }
+
+/// Takes away terminals, and lets their shells end.
+priv fn Terminals.forget(mut t: engine.Terminals, which: |engine.Terminal| -> bool) needs { pty.PtySys, std.sys.Clock } {
+    let gone = [terminal.id for terminal in t.all if which(terminal)]
+    if gone.is_empty() { return }
+    t.all.retain({ terminal => !gone.contains(terminal.id) })
+    let shells = std.mem.replace(mut t.shells, Vec.new_linear())
+    shells.drain_with { move running =>
+        if gone.contains(running.terminal) {
+            let RunningShell { shell, .. } = move running
+            shell.hang_up()
+            t.ending.push(move shell)
+        } else { t.shells.push(move running) }
+    }
+    t.tell()
+}

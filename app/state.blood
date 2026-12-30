@@ -11,22 +11,42 @@ priv struct SavedWindow {
     right_open: bool = false
     @config.Config(key: "right.width")
     right_width: u64 = 248
+    @config.Config(key: "terminals.beside")
+    terminals_beside: bool = false
+    @config.Config(key: "terminals.height")
+    terminals_height: u64 = 280
+    @config.Config(key: "terminals.width")
+    terminals_width: u64 = 420
 }
 
-/// The sidebars as they were, or as they first are when nothing readable was kept.
-pub fn load_sidebars(path: str) -> tyto.Sidebars needs { std.sys.Fs } {
+/// How the window is divided.
+@derive(Copy, Eq, Show)
+pub struct Places {
+    pub sidebars: tyto.Sidebars = tyto.Sidebars {}
+    pub panel: tyto.Panel = tyto.Panel {}
+}
+
+/// The window as it was, or as it first is when nothing readable was kept.
+pub fn load_places(path: str) -> tyto.Places needs { std.sys.Fs } {
     let saved = try {
         config.Loader.new().with_toml_file(path, true).decode<tyto.SavedWindow>()?
     } catch {
-        config.Error { .. } => return tyto.Sidebars {}
+        config.Error { .. } => return tyto.Places {}
     }
-    tyto.Sidebars {
-        left: tyto.Sidebar.restore(saved.left_open, saved.left_width.to_f32())
-        right: tyto.Sidebar.restore(saved.right_open, saved.right_width.to_f32())
+    tyto.Places {
+        sidebars: tyto.Sidebars {
+            left: tyto.Sidebar.restore(saved.left_open, saved.left_width.to_f32())
+            right: tyto.Sidebar.restore(saved.right_open, saved.right_width.to_f32())
+        }
+        panel: tyto.Panel {
+            side: if saved.terminals_beside { .Beside } else { .Below }
+            height: saved.terminals_height.to_f32()
+            width: saved.terminals_width.to_f32()
+        }
     }
 }
 
-pub fn save_sidebars(path: str, sidebars: tyto.Sidebars) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
-    let (left, right) = (sidebars.left, sidebars.right)
-    tyto.write_file(path, "[left]\nopen = ${left.state == .Open}\nwidth = ${left.width.to_u64()}\n\n[right]\nopen = ${right.state == .Open}\nwidth = ${right.width.to_u64()}\n")?
+pub fn save_places(path: str, places: tyto.Places) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let (left, right, panel) = (places.sidebars.left, places.sidebars.right, places.panel)
+    tyto.write_file(path, "[left]\nopen = ${left.state == .Open}\nwidth = ${left.width.to_u64()}\n\n[right]\nopen = ${right.state == .Open}\nwidth = ${right.width.to_u64()}\n\n[terminals]\nbeside = ${panel.side == .Beside}\nheight = ${panel.height.to_u64()}\nwidth = ${panel.width.to_u64()}\n")?
 }
