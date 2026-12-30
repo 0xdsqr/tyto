@@ -36,7 +36,7 @@ pub fn draw(_window: ui.app.Main, app: tyto.App, mut v: ui.View<tyto.Msg>) {
                             v.row("bottom", ui.Box { align: .Center, pad: ui.Insets.xy(BUTTON_IN, 0.0) }) { mut v =>
                                 tyto.icon_button(mut v, "settings", "Settings", "gearshape", .OverLeft, look, .Show(.Settings(.Appearance)))
                                 v.space()
-                                if tyto.EDITION == .Dev { tyto.words(mut v, "edition", "Dev", 11.0, ui.FACE_MEDIUM, look.quiet) }
+                                if tyto.EDITION == .Dev { v.text_box("edition", "Dev", .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(look.quiet) })) }
                             }
                         }
                         .Settings(section) => tyto.settings_sections(mut v, section, look)
